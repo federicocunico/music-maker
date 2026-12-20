@@ -12,8 +12,11 @@ from ..storage import read_json, write_json
 from ..types import KINDS
 
 TOLERANCE = 0.05
+# The model hears isolated stems well but places notes up to 100 ms away.
+STEM_TOLERANCE = 0.15
 DRUM_TOLERANCE = 0.04
-PASSES = ("mix", "lineup", "stems")
+PASSES = ("mix", "lineup", "shifted", "stems")
+ENOUGH = 2
 SUPPORTED = 0.5
 
 DRUM_PITCHES = {
@@ -41,13 +44,13 @@ def run(ctx: Context) -> None:
     for i, note in enumerate(merged):
         note["id"] = i
         note["confidence"] = confidence(len(note["passes"]), len(used), note["support"])
-        note["accepted"] = accept(len(note["passes"]), note["support"])
+        note["accepted"] = accept(len(note["passes"]), len(used), note["support"])
 
     ctx.report(0.9, "drums")
     evidence = read_json(ctx.stage("drum_hits") / "hits.json")
     sources = {
         f"muscriptor_{name}": muscriptor_hits(raw[name]["notes"])
-        for name in ("mix", "lineup")
+        for name in ("mix", "lineup", "shifted")
         if name in used
     }
     sources = {name: hits for name, hits in sources.items() if hits}
@@ -68,13 +71,16 @@ def run(ctx: Context) -> None:
 def merge(passes: dict[str, list[dict]], voiced: bool = True) -> list[dict]:
     """One note per pitch and onset. Labels and passes are kept as evidence.
 
+    The stems pass votes for the nearest note of the same pitch and never moves
+    it: written at its own time, the same note would appear twice.
+
     Voice is kept apart from instruments: a sung note and a chord tone at the
     same pitch are two notes. Other labels are too unstable to separate on. In a
     song without singers (``voiced`` false) a voice label is just a wrong label.
     """
     events = [
         {**note, "pass": name, "family": "voice" if voiced and note["label"] == "voice" else "tonal"}
-        for name, notes in passes.items() for note in notes
+        for name, notes in passes.items() for note in notes if name != "stems" or len(passes) == 1
     ]  # fmt: skip
     clusters: list[list[dict]] = []
     latest: dict[tuple[str, int], list[dict]] = {}
@@ -85,9 +91,10 @@ def merge(passes: dict[str, list[dict]], voiced: bool = True) -> list[dict]:
             cluster = latest[key] = []
             clusters.append(cluster)
         cluster.append(event)
+    if len(passes) > 1:
+        add_votes(clusters, passes.get("stems", []), voiced)
     merged = []
     for cluster in clusters:
-        # Passes over the whole mix have tighter timing than passes over stems.
         timed = [e for e in cluster if e["pass"] != "stems"] or cluster
         onset = float(np.median([e["onset"] for e in timed]))
         offset = max(float(np.median([e["offset"] for e in timed])), onset + 0.03)
@@ -97,6 +104,25 @@ def merge(passes: dict[str, list[dict]], voiced: bool = True) -> list[dict]:
             "passes": [name for name in passes if labels[name]], "labels": {k: v for k, v in labels.items() if v},
         })  # fmt: skip
     return sorted(merged, key=lambda n: (n["onset"], n["pitch"]))
+
+
+def add_votes(clusters: list[list[dict]], notes: list[dict], voiced: bool) -> None:
+    """Add each stem note to the nearest cluster, or as a candidate of its own."""
+    near: dict[tuple[str, int], list[list[dict]]] = {}
+    for cluster in clusters:
+        near.setdefault((cluster[0]["family"], cluster[0]["pitch"]), []).append(cluster)
+    for note in notes:
+        family = "voice" if voiced and note["label"] == "voice" else "tonal"
+        event = {**note, "pass": "stems", "family": family}
+        group = near.setdefault((family, note["pitch"]), [])
+        distance = [abs(c[0]["onset"] - note["onset"]) for c in group]
+        best = int(np.argmin(distance)) if group else 0
+        # Several winds in unison are several labels of one vote.
+        if group and distance[best] <= STEM_TOLERANCE:
+            group[best].append(event)
+        else:
+            group.append([event])
+            clusters.append(group[-1])
 
 
 def audio_support(audio: np.ndarray, rate: int, notes: list[dict]) -> list[float]:
@@ -126,8 +152,10 @@ def audio_support(audio: np.ndarray, rate: int, notes: list[dict]) -> list[float
     return result
 
 
-def accept(votes: int, support: float) -> bool:
-    return votes >= 2 or support >= SUPPORTED
+def accept(votes: int, passes: int, support: float) -> bool:
+    """Two passes must agree. On songs with known notes, a note heard once is
+    wrong more often than right however strong its pitch is in the audio."""
+    return votes >= ENOUGH if passes > 1 else support >= SUPPORTED
 
 
 def confidence(votes: int, passes: int, support: float) -> float:
@@ -148,9 +176,10 @@ def family_of(piece: str) -> str:
 
 
 def merge_drums(sources: dict[str, list[dict]]) -> list[dict]:
-    """Hits confirmed by at least two independent detectors are accepted.
+    """Hits found by at least two sources are accepted.
 
-    The two MuScriptor passes are one detector: they share their mistakes.
+    Each MuScriptor pass counts: the other two detectors miss most hi-hats, so
+    asking them to confirm would remove two thirds of the real ones.
     """
     events = sorted(
         ({**hit, "source": name} for name, hits in sources.items() for hit in hits), key=lambda e: e["onset"]
@@ -164,14 +193,13 @@ def merge_drums(sources: dict[str, list[dict]]) -> list[dict]:
             cluster = latest[family] = []
             clusters.append(cluster)
         cluster.append(event)
-    detectors = {name.split("_")[0] for name in sources}
     merged = []
     for cluster in clusters:
-        votes = {e["source"].split("_")[0] for e in cluster}
+        votes = {e["source"] for e in cluster}
         merged.append({
             "onset": round(float(np.median([e["onset"] for e in cluster])), 4), "piece": choose_piece(cluster),
-            "sources": sorted({e["source"] for e in cluster}), "confidence": round(len(votes) / len(detectors), 3),
-            "accepted": len(votes) >= 2 or len(detectors) == 1,
+            "sources": sorted({e["source"] for e in cluster}), "confidence": round(len(votes) / len(sources), 3),
+            "accepted": len(votes) >= ENOUGH or len(sources) == 1,
         })  # fmt: skip
     for i, hit in enumerate(merged):
         hit["id"] = i

@@ -13,6 +13,8 @@ from ..types import KINDS
 
 # The separator moves guitar between these stems, so they are read together.
 TONAL_STEMS = ("guitar", "other", "piano")
+# Half of the five seconds the model hears at a time.
+HALF_WINDOW = 2.5
 
 
 def labels_for(kinds: list[str]) -> list[str]:
@@ -47,6 +49,19 @@ def run_lineup(ctx: Context) -> None:
         save(
             ctx,
             model.notes(audio, rate, labels_for(kinds), lambda f: ctx.report(f, "mix, known instruments")),
+        )
+
+
+def run_shifted(ctx: Context) -> None:
+    """The same question with the model's five-second windows cut elsewhere."""
+    if ctx.settings["engine"] != "muscriptor" or ctx.settings["mode"] != "quality":
+        return save(ctx, [], skipped=True)
+    audio, rate = read_audio(ctx.project.mix)
+    labels = labels_for(lineup_kinds(ctx))
+    with Transcriber() as model:
+        save(
+            ctx,
+            model.notes(audio, rate, labels, lambda f: ctx.report(f, "mix, second look"), lead=HALF_WINDOW),
         )
 
 

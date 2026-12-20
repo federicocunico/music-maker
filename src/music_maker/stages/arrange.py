@@ -11,6 +11,7 @@ from ..grid import Grid, grid_from_json
 from ..pipeline import Context
 from ..storage import read_json, write_json
 from ..types import KINDS, PERCUSSION
+from .consensus import family_of
 from .parts import apply_operations, open_strings, removed_parts
 
 # Below this confidence a note in the tab is worth a second look.
@@ -35,12 +36,13 @@ def build(data: dict, assignment: dict, decision: dict, grid: Grid, title: str) 
     onsets = np.array([notes[i]["onset"] for i in accepted])
     shift = quantize.timing_shift(grid.position(onsets)) if accepted else 0.0
 
+    hits = played_hits(data["drums"], grid)
     tracks, problems = [], []
     for part in decision["parts"]:
         if part["id"] in removed_parts(operations):
             continue
         if part["kind"] == "drums":
-            tracks.append(drum_track(part, [h for h in data["drums"] if h["accepted"]], grid))
+            tracks.append(drum_track(part, hits, grid))
             continue
         mine = [
             {"id": i, **{k: notes[i][k] for k in ("onset", "offset", "pitch", "confidence")}}
@@ -62,7 +64,7 @@ def build(data: dict, assignment: dict, decision: dict, grid: Grid, title: str) 
     report = {
         "notes": len(written),
         "doubtful": sum(n["confidence"] < DOUBTFUL for n in written),
-        "candidates": sum(not n["accepted"] for n in notes) + sum(not h["accepted"] for h in data["drums"]),
+        "candidates": sum(not n["accepted"] for n in notes) + len(data["drums"]) - len(hits),
         "cross_checked": data["cross_checked"],
         "missing": data["missing"],
         "unassigned": sum(owner[i] is None and assignment["owner"][i] is None for i in accepted),
@@ -99,6 +101,25 @@ def pitched_track(part: dict, notes: list[dict], grid: Grid, shift: float) -> tu
         "bars": quantize.write_bars(events, divisions, grid.bar_count, grid.beats_per_bar),
     }
     return track, problems
+
+
+def played_hits(hits: list[dict], grid: Grid) -> list[dict]:
+    """Accepted hits, plus uncertain ones that a nearby bar has at the same place.
+
+    Drummers repeat themselves. The same rule was tried on pitched notes, where
+    it made no difference.
+    """
+    if not hits:
+        return []
+    raw = grid.position(np.array([h["onset"] for h in hits]))
+    slots = np.round((raw - quantize.timing_shift(raw)) * 4).astype(int)
+    bar = 4 * grid.beats_per_bar
+    sure = {(s, family_of(h["piece"])) for s, h in zip(slots, hits, strict=True) if h["accepted"]}
+    return [
+        h
+        for s, h in zip(slots, hits, strict=True)
+        if h["accepted"] or any((s + k * bar, family_of(h["piece"])) in sure for k in (-2, -1, 1, 2))
+    ]
 
 
 def drum_track(part: dict, hits: list[dict], grid: Grid) -> dict:

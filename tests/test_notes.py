@@ -22,6 +22,12 @@ def test_same_note_from_two_passes_is_merged_with_mix_timing():
     assert merged["passes"] == ["mix", "lineup", "stems"] and merged["onset"] == 1.01
 
 
+def test_a_late_stem_note_votes_instead_of_becoming_a_second_note():
+    [merged] = merge({"mix": [note(1.00, 40)], "stems": [note(1.10, 40)]})
+    assert merged["passes"] == ["mix", "stems"] and merged["onset"] == 1.0
+    assert len(merge({"mix": [note(1.00, 40)], "stems": [note(1.30, 40)]})) == 2
+
+
 def test_different_pitch_or_time_stays_separate():
     assert len(merge({"mix": [note(1, 40), note(1, 41), note(1.2, 40)]})) == 3
 
@@ -57,7 +63,8 @@ def test_more_votes_give_more_confidence():
 
 
 def test_acceptance_rule():
-    assert accept(2, 0) and accept(1, 0.8) and not accept(1, 0.2)
+    assert accept(2, 4, 0) and not accept(1, 4, 1.0)
+    assert accept(1, 1, 0.8) and not accept(1, 1, 0.2)  # a single pass has nobody to agree with
 
 
 def test_support_prefers_sounding_pitch():
@@ -88,14 +95,14 @@ def hit(onset, piece, **kw):
     return {"onset": onset, "piece": piece, **kw}
 
 
-def test_drums_need_two_independent_detectors():
+def test_drums_need_two_sources():
     hits = merge_drums({
-        "muscriptor_mix": [hit(1, "kick"), hit(2, "toms")], "muscriptor_lineup": [hit(1, "kick"), hit(2, "toms")],
+        "muscriptor_mix": [hit(1, "kick"), hit(2, "toms")], "muscriptor_lineup": [hit(1, "kick"), hit(3, "hihat")], "muscriptor_shifted": [hit(1, "kick"), hit(3, "hihat")],
         "adtof": [hit(1.01, "kick")], "pieces": [hit(1.02, "kick", level=-10)],
     })  # fmt: skip
-    kick, tom = hits
+    kick, tom, hihat = hits
     assert kick["accepted"] and kick["confidence"] == 1
-    assert not tom["accepted"]
+    assert not tom["accepted"] and hihat["accepted"]
 
 
 def test_cymbal_and_hihat_details():

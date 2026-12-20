@@ -27,6 +27,13 @@ STAGES = [
         decisions=("lineup",),
     ),
     Stage(
+        "notes_shifted",
+        transcribe.run_shifted,
+        needs=("separate",),
+        settings=("engine", "mode"),
+        decisions=("lineup",),
+    ),
+    Stage(
         "notes_stems",
         transcribe.run_stems,
         version=3,
@@ -38,8 +45,8 @@ STAGES = [
     Stage(
         "consensus",
         consensus.run,
-        version=2,
-        needs=("separate", "notes_mix", "notes_lineup", "notes_stems", "drum_hits"),
+        version=3,
+        needs=("separate", "notes_mix", "notes_lineup", "notes_shifted", "notes_stems", "drum_hits"),
         decisions=("lineup",),
     ),
     Stage(
@@ -51,7 +58,7 @@ STAGES = [
         checkpoint="parts",
         check=parts.check,
     ),
-    Stage("arrange", arrange.run, version=2, needs=("consensus", "parts", "grid"), decisions=("parts",)),
+    Stage("arrange", arrange.run, version=3, needs=("consensus", "parts", "grid"), decisions=("parts",)),
     Stage("export", export.run, needs=("arrange",), settings=("audio",)),
 ]
 
@@ -62,6 +69,7 @@ TITLES = {
     "grid": "Drawing the bars",
     "notes_mix": "Transcribing the mix",
     "notes_lineup": "Transcribing known instruments",
+    "notes_shifted": "Listening a second time",
     "notes_stems": "Transcribing the stems",
     "drum_hits": "Transcribing the drums",
     "consensus": "Combining the results",

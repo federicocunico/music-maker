@@ -19,7 +19,7 @@ See the measurements in the design of `add-transcription-pipeline`. Relevant her
 ### Reference and metrics
 A reference is a frozen copy of selected bars in `workspace/<song>/reference/`, or an imported `.gp` aligned to the bar grid. Metrics use `mir_eval` with a 50 ms onset tolerance, computed on detected times before quantization and on notated positions after it, so the two sources of error stay separate. Octave errors are counted separately because audio support cannot see them.
 
-The first reference is 16 bars of the sample song. Bars are corrected from a draft, which favours the pipeline that produced the draft; the correction guide therefore asks to listen to each stem and review candidates too. GuitarSet is added as a second check with different material, using its published annotations.
+The first reference is BabySlakh, already used by `scripts/score.py`. GuitarSet is added as a check on real guitar recordings, using its published annotations. No manual correction is required from the user.
 
 ### Tuning
 Only a few values are tuned: number of passes, acceptance rule, audio-support weight, drum votes. A change becomes the default only if it improves F1 on the references without lowering any track by more than 2 points. With so few songs, learned weights would overfit.
@@ -35,6 +35,6 @@ Notes are grouped into phrases; each gets stereo position, tone and register fea
 
 ## Risks / Trade-offs
 
-- [One-song reference misleads tuning] -> Warning in reports, GuitarSet as a second check, few tuned values.
+- [Synthesized or few songs mislead tuning] -> Warning in reports, GuitarSet as a second check, few tuned values.
 - [Suggestions overwhelm the user] -> Ordered by confidence, with filters and per-technique switches.
 - [Guitar splitting fails on mono or doubled parts] -> Marked as ambiguous, never forced.

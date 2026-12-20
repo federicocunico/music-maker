@@ -6,7 +6,7 @@ from hypothesis import strategies as st
 from music_maker import fingering
 from music_maker.grid import build_grid
 from music_maker.quantize import TICKS, choose_divisions, make_events, write_bars
-from music_maker.stages.arrange import build
+from music_maker.stages.arrange import build, played_hits
 from music_maker.stages.lineup import entry
 from music_maker.stages.parts import (
     apply_operations,
@@ -43,6 +43,14 @@ def note(i, onset, pitch, label="clean_electric_guitar", length=0.25, confidence
 def divide(notes, grid):
     beats = grid.bar_count * grid.beats_per_bar
     return choose_divisions(np.clip(grid.position(np.array([n["onset"] for n in notes])), 0, beats), beats)
+
+
+def test_an_uncertain_drum_hit_is_kept_when_the_next_bar_repeats_it():
+    def hit(onset, accepted):
+        return {"onset": onset, "piece": "hihat", "accepted": accepted}
+
+    sure, repeated, stray = hit(2.5, True), hit(0.5, False), hit(1.0, False)
+    assert played_hits([repeated, stray, sure], grid_of()) == [repeated, sure]
 
 
 # --- rhythm -----------------------------------------------------------------

@@ -45,7 +45,7 @@ class FakeTranscriber:
     def __exit__(self, *exc):
         pass
 
-    def notes(self, audio, rate, labels, report):
+    def notes(self, audio, rate, labels, report, lead=0.0):
         FakeTranscriber.passes += 1
         report(0.5)
         found = [(t, p, "electric_bass") for t, p in BASS] + [
@@ -113,11 +113,13 @@ def test_audio_becomes_the_expected_tab(project):
     assert track(project, "bass") == [(t / BEAT, p) for t, p in BASS]
     assert track(project, "guitar") == [(t / BEAT, p) for t, p in GUITAR]
     assert track(project, "drums") == [(float(i), 36) for i in range(32)]
-    assert report(project)["cross_checked"] and FakeTranscriber.passes == 4  # mix, lineup and two stem groups
+    assert (
+        report(project)["cross_checked"] and FakeTranscriber.passes == 5
+    )  # three over the mix, two stem groups
     assert [f.suffix for f in export.publish(project, audio=True)] == [".gp", ".mid"]
 
     again = song.make_pipeline(project).run(auto=True)
-    assert again.ran == [] and FakeTranscriber.passes == 4
+    assert again.ran == [] and FakeTranscriber.passes == 5
 
 
 @needs_node

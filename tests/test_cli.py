@@ -243,3 +243,12 @@ def test_part_commands():
 def test_bad_part_commands(command):
     with pytest.raises(EditError):
         edit("parts", decision(), command, {"uncertain": []}, grid_of())
+
+
+def test_run_goes_back_to_the_most_accurate_mode(project):
+    from music_maker.song import saved_settings
+
+    call("run", "tune", "--auto", "--mode", "fast")
+    assert saved_settings(project)["mode"] == "fast"
+    call("run", "tune", "--auto")
+    assert saved_settings(project) == {"mode": "quality", "fallback": False}

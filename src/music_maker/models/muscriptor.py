@@ -49,25 +49,35 @@ class Transcriber:
         free_gpu()
 
     def notes(
-        self, audio: np.ndarray, rate: int, labels: list[str] | None, report: Callable[[float], None]
+        self,
+        audio: np.ndarray,
+        rate: int,
+        labels: list[str] | None,
+        report: Callable[[float], None],
+        lead: float = 0.0,
     ) -> list[dict]:
-        """Detections as ``{onset, offset, pitch, label}``, restricted to ``labels`` if given."""
+        """Detections as ``{onset, offset, pitch, label}``, restricted to ``labels`` if given.
+
+        The model hears five seconds at a time. ``lead`` seconds of silence in
+        front move those cuts, which gives a fresh opinion on the same music.
+        """
         import torch
         from muscriptor import NoteEndEvent, NoteStartEvent
 
-        wave = torch.from_numpy(audio.mean(1, dtype=np.float32))[None]
+        mono = np.pad(audio.mean(1, dtype=np.float32), (round(lead * rate), 0))
+        wave = torch.from_numpy(mono)[None]
         found: dict[int, dict] = {}
         with contextlib.redirect_stderr(io.StringIO()):
             for event in self._model.transcribe((wave, rate), instruments=labels and in_model_order(labels)):
                 if isinstance(event, NoteStartEvent):
                     found[event.index] = {
-                        "onset": round(event.start_time, 4),
+                        "onset": round(max(event.start_time - lead, 0), 4),
                         "offset": None,
                         "pitch": int(event.pitch),
                         "label": event.instrument,
                     }
                 elif isinstance(event, NoteEndEvent):
-                    found[event.start_event_index]["offset"] = round(event.end_time, 4)
+                    found[event.start_event_index]["offset"] = round(event.end_time - lead, 4)
                 else:
                     report(event.completed / max(event.total, 1))
         for note in found.values():

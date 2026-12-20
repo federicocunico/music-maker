@@ -14,11 +14,15 @@ The system SHALL detect notes from the whole recording and SHALL keep a note eve
 - **THEN** the note is kept with its pitch and timing and can be assigned to the guitar
 
 ### Requirement: Combine several passes
-The system SHALL combine several transcription passes in its default quality mode, and SHALL record for each note which passes detected it. Duplicate detections of one note SHALL be merged.
+The system SHALL combine several transcription passes in its default quality mode, SHALL accept only notes detected by at least two of them, and SHALL record for each note which passes detected it. Duplicate detections of one note SHALL be merged. Every run SHALL use the quality mode unless that run asks for another.
 
 #### Scenario: Note found by several passes
 - **WHEN** two passes detect the same pitch within 50 ms
 - **THEN** one note is kept, listing both passes
+
+#### Scenario: Stem pass with loose timing
+- **WHEN** the stem pass detects a note 100 ms away from the same pitch in another pass
+- **THEN** one note is kept at the time given by the other pass
 
 #### Scenario: Fast mode
 - **WHEN** the user selects the fast mode

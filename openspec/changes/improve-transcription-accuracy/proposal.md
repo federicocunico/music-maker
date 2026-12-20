@@ -2,13 +2,13 @@
 
 ## Why
 
-Exploration could only measure how much models agree, not how often they are right, and no reference tab exists for the sample song. Once the studio makes correction practical, corrected bars can serve as a reference, and accuracy improvements can be judged by evidence.
+Exploration could only measure how much models agree, not how often they are right, and no reference tab exists for the sample song. The user cannot correct a tab by hand without one. Songs published with their exact notes (BabySlakh, GuitarSet) therefore serve as the reference, and accuracy improvements are judged on them.
 
 Depends on `add-transcription-pipeline` and `add-review-studio`.
 
 ## What Changes
 
-- Let the user mark corrected bars as a reference, and measure the pipeline against them.
+- Measure the pipeline on songs with known notes. Marking corrected bars as a reference stays possible but optional.
 - Tune the number of passes, thresholds and voting using that measurement.
 - Use repeated passages to point out suspicious notes and suggest alternatives.
 - Let the user transcribe a selected passage again with different settings.

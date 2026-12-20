@@ -58,7 +58,9 @@ def open_song(song: str) -> Project:
 def run(
     song: Song,
     auto: Annotated[bool, typer.Option("--auto", help="Accept every proposal without asking.")] = False,
-    mode: Annotated[str | None, typer.Option(help="quality (three passes) or fast (one pass).")] = None,
+    mode: Annotated[
+        str | None, typer.Option(help="quality (default, most accurate) or fast (one pass).")
+    ] = None,
     fallback: Annotated[
         bool | None,
         typer.Option(
@@ -76,7 +78,8 @@ def run(
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
     project = open_song(song)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {project.root}", soft_wrap=True)
-    advance(project, auto=auto, mode=mode, fallback=fallback)
+    # Always the most accurate way unless this run asks otherwise.
+    advance(project, auto=auto, mode=mode or "quality", fallback=bool(fallback))
 
 
 def advance(project: Project, auto: bool = False, audio: bool = True, **options) -> None:

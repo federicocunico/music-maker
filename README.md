@@ -83,7 +83,7 @@ If you edited an exported file, the new export gets a different name and yours i
 
 Also useful:
 
-- `MODE=fast` (or `--mode fast`) transcribes once instead of three times. It is quicker, but the notes are not cross-checked.
+- `make run` always uses the most accurate mode. `MODE=fast` (or `--mode fast`) transcribes once instead of four times, for a quick draft; the notes are not cross-checked.
 - `uv run music-maker export my-song --no-audio` leaves the recording out of the file, for sharing the tab.
 
 ## Time
@@ -92,7 +92,7 @@ Measured on an RTX 3090 with a song of 2 minutes and 36 seconds:
 
 | Mode | Time |
 | --- | --- |
-| quality (default) | about 14 minutes |
+| quality (default) | about 19 minutes |
 | fast | about 6 minutes |
 
 Transcription takes most of it and grows with the length of the song. It used about 11 GB of GPU memory. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
@@ -104,6 +104,7 @@ Transcription takes most of it and grows with the length of the song. It used ab
 - Strings and frets are a playable suggestion, not necessarily the ones used in the recording.
 - The shortest notes are sixteenths and eighth-note triplets.
 - Vocals, toms and cymbals are less reliable than the other parts.
+- Expect mistakes. On four test songs with known notes, about two out of three written notes were right, and about two out of three real notes were found.
 - Confidence says how well the models agree, not how likely a note is to be right.
 
 ## Terms

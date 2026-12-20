@@ -5,7 +5,7 @@
 - [ ] 1.1 Implement marking and importing references in the terminal and studio; verify a reference does not change when the tab is edited later
 - [ ] 1.2 Implement metrics with and without tracks, octave errors, and times before and after quantization; verify with constructed cases for wrong track, wrong octave and late onset
 - [ ] 1.3 Implement configuration comparison, `music-maker evaluate` and `make evaluate`; verify the table and the single-song warning, and document the commands in the README
-- [ ] 1.4 Write a short correction guide and have the user correct 16 bars of the sample song in the studio; verify the reference is stored and a first report exists
+- [ ] 1.4 Move the BabySlakh comparison from `scripts/` into `music-maker evaluate`, with songs other than the four used for tuning; verify a first report exists without any manual correction
 - [ ] 1.5 Add a GuitarSet subset as an optional download; verify evaluation runs on it
 
 ## 2. Tuning

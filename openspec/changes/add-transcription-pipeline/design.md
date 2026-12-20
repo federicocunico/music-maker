@@ -131,3 +131,21 @@ Every file is read back and compared with the score before it is delivered. This
 | CRNN bass, guitar and piano (fallback) | the library asks for full unpickling; forced to weights only, allowing NumPy array reconstruction |
 - [Embedded recordings are copyrighted] -> `data/` media and `workspace/` are git-ignored; audio-free export is available for sharing.
 - [`.gp` files validated only through alphaTab] -> A manual check in Guitar Pro or another reader is a task.
+
+### Revision after the first listening: voting measured on known songs
+
+The user found the rhythm messy, and correcting a tab by hand to obtain a reference is too much work. BabySlakh (synthesized songs with exact notes) is used instead: `scripts/benchmark.py` and `scripts/score.py`, 60 seconds each of Track00006, 10, 11 and 16. Tracks 3, 7, 13 and 14 were left out because kick and snare show that their audio and MIDI do not match.
+
+| Average F1 | First version | Now |
+| --- | --- | --- |
+| notes (pitch, 50 ms) | 0.642 | 0.667 |
+| drums | 0.484 | 0.700 |
+| written rhythm (pitch on the right sixteenth) | 0.640 | 0.658 |
+
+- The stems pass places notes up to 100 ms away (41% of voice notes by more than 50 ms), which wrote the same note twice. It now only votes.
+- A note heard by one pass is wrong more often than right, whatever its support in the audio. Two votes are required.
+- A pass with the five-second windows moved by 2.5 s was added. Five, six and seven passes were tried and were not better than four.
+- Requiring ADTOF or the separated pieces to confirm drums removed most real hi-hats. Every pass now counts, and an uncertain hit is kept when a nearby bar repeats it.
+- Tried and rejected: attack energy at the pitch, octave and held-note features with logistic regression or boosted trees (validated across songs), repetition for pitched notes, and moving bar lines in the first 30 seconds (the groove and the crashes confirm the grid, the beat detector is wrong there).
+
+Limits: four synthesized songs without vocals, possibly seen by MuScriptor in training, and the same songs were used to choose the rules. The figures compare versions; they do not predict accuracy on a real recording.
