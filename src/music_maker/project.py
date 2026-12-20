@@ -1,0 +1,150 @@
+"""A song project: one folder per song, holding the audio, results and decisions."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+from .storage import read_json, remove_tree, replace_dir, sha256_file, write_json
+
+AUDIO_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
+
+
+class ImportFailed(Exception):
+    """The file could not become a project. The message is shown to the user."""
+
+
+@dataclass(frozen=True)
+class Project:
+    root: Path
+
+    @property
+    def name(self) -> str:
+        return self.root.name
+
+    @property
+    def info(self) -> dict:
+        return read_json(self.root / "project.json")
+
+    @property
+    def original(self) -> Path:
+        return self.root / "audio" / self.info["audio"]
+
+    @property
+    def mix(self) -> Path:
+        """The song decoded once to 44.1 kHz stereo, the input of every stage."""
+        return self.root / "audio" / "mix.wav"
+
+    def stage_dir(self, stage: str) -> Path:
+        return self.root / "stages" / stage
+
+    @property
+    def decisions_file(self) -> Path:
+        return self.root / "decisions.json"
+
+    @property
+    def exports(self) -> Path:
+        return self.root / "exports"
+
+
+def slugify(text: str) -> str:
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-").lower() or "song"
+
+
+def probe_duration(path: Path) -> float:
+    """Duration in seconds, or ImportFailed with the reason."""
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=codec_type:format=duration",
+        "-of",
+        "json",
+        str(path),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    data = json.loads(result.stdout or "{}") if result.returncode == 0 else {}
+    if not data.get("streams"):
+        reason = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "no audio stream found"
+        raise ImportFailed(f"Cannot read {path} as audio: {reason}")
+    return float(data["format"].get("duration", 0))
+
+
+def import_song(source: Path, workspace: Path) -> Project:
+    """Create a project for an audio file, or return the one it already has."""
+    source = Path(source)
+    if not source.is_file():
+        raise ImportFailed(f"File not found: {source}")
+    if source.suffix.lower() not in AUDIO_SUFFIXES:
+        raise ImportFailed(
+            f"Unsupported file type {source.suffix or '(none)'}: {source}. Use {', '.join(sorted(AUDIO_SUFFIXES))}."
+        )
+    digest = sha256_file(source)
+    slug = slugify(source.stem)
+    root, n = workspace / slug, 2
+    while root.exists():
+        if (root / "project.json").exists() and read_json(root / "project.json")["sha256"] == digest:
+            return Project(root)
+        root, n = workspace / f"{slug}-{n}", n + 1
+
+    probe_duration(source)
+    tmp = workspace / f".{root.name}.tmp"
+    remove_tree(tmp)
+    (tmp / "audio").mkdir(parents=True)
+    try:
+        audio = f"original{source.suffix.lower()}"
+        shutil.copyfile(source, tmp / "audio" / audio)
+        mix = tmp / "audio" / "mix.wav"
+        cmd = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(source),
+            "-map",
+            "0:a:0",
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            "-c:a",
+            "pcm_s16le",
+            str(mix),
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode != 0 or not mix.exists():
+            raise ImportFailed(f"Cannot decode {source}: {result.stderr.strip() or 'ffmpeg failed'}")
+        duration = probe_duration(mix)
+        if duration < 1:
+            raise ImportFailed(f"{source} contains less than one second of audio")
+        write_json(
+            tmp / "project.json",
+            {"title": source.stem, "audio": audio, "sha256": digest, "duration": duration},
+        )
+        replace_dir(tmp, root)
+    except BaseException:
+        remove_tree(tmp)
+        raise
+    return Project(root)
+
+
+def find_project(name_or_file: str, workspace: Path) -> Project:
+    """Accept either an audio file or the name of an existing project."""
+    root = workspace / name_or_file
+    if re.fullmatch(r"[A-Za-z0-9-]+", name_or_file) and (root / "project.json").exists():
+        return Project(root)
+    return import_song(Path(name_or_file), workspace)
+
+
+def list_projects(workspace: Path) -> list[Project]:
+    return [Project(p.parent) for p in sorted(workspace.glob("*/project.json"))] if workspace.exists() else []

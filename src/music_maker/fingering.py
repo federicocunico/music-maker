@@ -1,0 +1,124 @@
+"""Choose strings and frets with little hand movement (a shortest path)."""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+
+from .types import MAX_FRET
+
+MAX_SPAN = 4
+MAX_SHAPES = 48
+Shape = tuple[tuple[int, int], ...]  # (string, fret) per note; string 0 is the lowest
+
+
+def shapes(pitches: list[int], strings: tuple[int, ...]) -> list[Shape]:
+    """Playable ways to hold all pitches at once, easiest first."""
+    options = [[(s, p - low) for s, low in enumerate(strings) if 0 <= p - low <= MAX_FRET] for p in pitches]
+    if len(pitches) > len(strings) or not all(options):
+        return []
+    found: list[Shape] = []
+
+    def extend(i: int, chosen: list[tuple[int, int]], low: int, high: int) -> None:
+        if i == len(options):
+            found.append(tuple(chosen))
+            return
+        for string, fret in options[i]:
+            if any(string == s for s, _ in chosen):
+                continue
+            a, b = (min(low, fret), max(high, fret)) if fret else (low, high)
+            if b - a <= MAX_SPAN:
+                extend(i + 1, [*chosen, (string, fret)], a, b)
+
+    extend(0, [], 99, 0)
+    return sorted(found, key=effort)[:MAX_SHAPES]
+
+
+def effort(shape: Shape) -> float:
+    fretted = [f for _, f in shape if f]
+    if not fretted:
+        return 0.0
+    used = [s for s, _ in shape]
+    skipped = max(used) - min(used) + 1 - len(used)
+    span = max(fretted) - min(fretted)
+    return 0.4 * span + 0.12 * min(fretted) + 0.5 * max(0, max(fretted) - 15) + 0.2 * skipped
+
+
+def position(shape: Shape) -> int | None:
+    fretted = [f for _, f in shape if f]
+    return min(fretted) if fretted else None
+
+
+def movement(a: Shape, b: Shape, gap: float) -> float:
+    """Cost of going from one shape to the next, lower when there is time."""
+    pa, pb = position(a), position(b)
+    shift = 0 if pa is None or pb is None else max(0, abs(pa - pb) - 1)
+    strings = abs(sum(s for s, _ in a) / len(a) - sum(s for s, _ in b) / len(b))
+    return shift * 0.8 / (1 + gap) + 0.15 * strings
+
+
+def assign(
+    chords: list[list[dict]], gaps: list[float], strings: tuple[int, ...]
+) -> tuple[list[list[dict]], list[dict]]:
+    """Add ``string`` and ``fret`` to the notes of each chord.
+
+    ``gaps[i]`` is the time in beats since the previous chord. Notes that cannot
+    be played are left out and returned with the reason; none is transposed.
+    """
+    problems: list[dict] = []
+    kept, choices = [], []
+
+    def refuse(note: dict, problem: str) -> None:
+        problems.append(
+            {"id": note["id"], "pitch": note["pitch"], "onset": note["onset"], "problem": problem}
+        )
+
+    for chord in chords:
+        notes = []
+        for note in chord:
+            if strings[0] <= note["pitch"] <= strings[-1] + MAX_FRET:
+                notes.append(note)
+            else:
+                refuse(note, "out of range")
+        options = shapes([n["pitch"] for n in notes], strings) if notes else []
+        if notes and not options:
+            notes, dropped = largest_playable(notes, strings)
+            for note in dropped:
+                refuse(note, "unplayable chord")
+            options = shapes([n["pitch"] for n in notes], strings)
+        kept.append(notes)
+        choices.append(options)
+
+    solid = [i for i, options in enumerate(choices) if options]
+    picked: dict[int, Shape] = {}
+    if solid:
+        best = np.array([effort(s) for s in choices[solid[0]]])
+        back: list[np.ndarray] = []
+        for before, now in itertools.pairwise(solid):
+            gap = sum(gaps[before + 1 : now + 1])
+            step = best[:, None] + np.array(
+                [[movement(a, b, gap) for b in choices[now]] for a in choices[before]]
+            )
+            back.append(step.argmin(0))
+            best = step.min(0) + np.array([effort(s) for s in choices[now]])
+        k = int(best.argmin())
+        for n in range(len(solid) - 1, -1, -1):
+            picked[solid[n]] = choices[solid[n]][k]
+            if n:
+                k = int(back[n - 1][k])
+    result = [
+        [{**note, "string": s, "fret": f} for note, (s, f) in zip(notes, picked.get(i, ()), strict=True)]
+        for i, notes in enumerate(kept)
+    ]
+    return result, problems
+
+
+def largest_playable(notes: list[dict], strings: tuple[int, ...]) -> tuple[list[dict], list[dict]]:
+    """Keep the most trusted notes that can be played together."""
+    kept: list[dict] = []
+    for note in sorted(notes, key=lambda n: -n["confidence"]):
+        if shapes([n["pitch"] for n in [*kept, note]], strings):
+            kept.append(note)
+    ids = {id(n) for n in kept}
+    return [n for n in notes if id(n) in ids], [n for n in notes if id(n) not in ids]

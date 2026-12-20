@@ -1,0 +1,245 @@
+"""The command line with fake stages: no models, no GPU."""
+
+import pytest
+from typer.testing import CliRunner
+
+from music_maker import cli, doctor, song
+from music_maker.edits import EditError, edit
+from music_maker.pipeline import PROPOSAL, Decisions, Stage
+from music_maker.project import Project
+from music_maker.stages import export, lineup
+from music_maker.storage import read_json, write_json
+from test_arrange import decision, grid_of
+
+LINEUP = {"parts": [lineup.entry(k) for k in ("guitar", "bass", "piano")]}
+DOUBT = {
+    "about": "piano",
+    "reason": "May be leakage.",
+    "options": ["-piano"],
+    "listen": ["stages/separate/piano.wav"],
+}
+
+project_runs = {}  # which fake stages ran, by song folder
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSIC_MAKER_WORKSPACE", str(tmp_path))
+    made = Project(tmp_path / "tune")
+    write_json(
+        made.root / "project.json", {"title": "Tune", "audio": "original.mp3", "sha256": "0", "duration": 8.0}
+    )
+    (made.root / "audio").mkdir()
+    made.original.write_bytes(b"song")
+
+    ran = project_runs[made.root] = []
+
+    def propose(ctx):
+        ran.append("lineup")
+        write_json(ctx.out / PROPOSAL, {"value": LINEUP, "uncertain": [DOUBT]})
+
+    def arrange(ctx):
+        ran.append("arrange")
+        kinds = [p["kind"] for p in ctx.decisions["lineup"]["parts"]]
+        empty = {
+            "notes": 0,
+            "doubtful": 0,
+            "candidates": 0,
+            "cross_checked": True,
+            "missing": [],
+            "unassigned": 0,
+            "problems": [],
+        }
+        write_json(ctx.out / "report.json", {**empty, "kinds": kinds})
+        write_json(ctx.out / "score.json", {})
+
+    def finish(ctx):
+        for name in export.FILES:
+            (ctx.out / name).write_text("result")
+
+    stages = [
+        Stage("lineup", propose, checkpoint="lineup", check=lineup.check),
+        Stage("arrange", arrange, needs=("lineup",), decisions=("lineup",)),
+        Stage("export", finish, needs=("arrange",), settings=("audio",)),
+    ]
+    monkeypatch.setattr(song, "STAGES", stages)
+    monkeypatch.setattr(song.registry, "muscriptor_access", lambda: (True, "downloaded"))
+    fine = doctor.Check("x", "ok", "")
+    monkeypatch.setattr(doctor, "check_ffmpeg", lambda: fine)
+    monkeypatch.setattr(doctor, "check_node", lambda: fine)
+    return made
+
+
+@pytest.fixture
+def ran(project):
+    return project_runs[project.root]
+
+
+@pytest.fixture
+def typed(monkeypatch):
+    """Simulates a person typing the given lines."""
+
+    def use(*lines):
+        answers = iter(lines)
+        monkeypatch.setattr(cli, "interactive", lambda: True)
+        monkeypatch.setattr(cli.console, "input", lambda prompt: next(answers))
+
+    return use
+
+
+def call(*args, code=0):
+    result = CliRunner().invoke(cli.app, list(args))
+    assert result.exit_code == code, result.output
+    return result.output
+
+
+def kinds(project):
+    return read_json(project.stage_dir("arrange") / "report.json")["kinds"]
+
+
+def test_auto_never_asks_and_lists_doubts(project, monkeypatch):
+    monkeypatch.setattr(cli.console, "input", lambda prompt: pytest.fail("automatic mode asked"))
+    output = call("run", "tune", "--auto")
+    assert "every step was reused" in call("run", "tune", "--auto")
+    assert "Tab ready" in output and "May be leakage" in output
+    assert (project.exports / "Tune.gp").exists() and Decisions(project).all() == {}
+
+
+def test_guided_change_reaches_the_next_stage(project, typed):
+    typed("piano=winds", "")
+    call("run", "tune")
+    assert kinds(project) == ["guitar", "bass", "winds"]
+
+
+def test_mistyped_change_can_be_retried(project, typed):
+    typed("piano=kazoo", "-piano", "ok")
+    assert "Unknown instrument" in call("run", "tune")
+    assert kinds(project) == ["guitar", "bass"]
+
+
+def test_quit_and_return_shows_the_same_checkpoint(project, ran, typed):
+    typed("q")
+    assert "Stopped" in call("run", "tune")
+    assert not project.stage_dir("arrange").exists()
+    typed("")
+    call("run", "tune")
+    assert ran == ["lineup", "arrange"]
+
+
+def test_without_a_terminal_it_stops_and_explains(project, monkeypatch):
+    monkeypatch.setattr(cli, "interactive", lambda: False)
+    output = call("run", "tune")
+    assert "Waiting for you to confirm the lineup" in output and "decide tune lineup" in output
+    call("decide", "tune", "lineup", "ok")
+    assert "Tab ready" in call("run", "tune")
+
+
+def test_decide_after_export_reruns_only_what_depends_on_it(project, ran):
+    call("run", "tune", "--auto")
+    call("decide", "tune", "lineup", "piano=winds")
+    call("run", "tune", "--auto")
+    assert ran == ["lineup", "arrange", "arrange"] and kinds(project)[-1] == "winds"
+    call("decide", "tune", "lineup", "--reset")
+    call("run", "tune", "--auto")
+    assert kinds(project)[-1] == "piano"
+
+
+def test_decide_refuses_nonsense(project):
+    assert "no lineup proposal yet" in call("decide", "tune", "lineup", "ok", code=1)
+    call("run", "tune", "--auto")
+    assert "not in the lineup" in call("decide", "tune", "lineup", "tuba=sax", code=1)
+    assert "Unknown checkpoint" in call("decide", "tune", "melody", code=1)
+
+
+def test_status(project):
+    call("run", "tune", "--auto")
+    assert "proposal not confirmed" in call("status", "tune")
+    assert "3/3" in call("status")
+
+
+def test_export_without_audio_has_its_own_name(project):
+    assert "no tab yet" in call("export", "tune", code=1)
+    call("run", "tune", "--auto")
+    call("export", "tune", "--no-audio")
+    assert (project.exports / "Tune (no audio).gp").exists() and (project.exports / "Tune.gp").exists()
+
+
+def test_clean_keeps_songs_choices_and_exports(project):
+    call("run", "tune", "--auto")
+    call("decide", "tune", "lineup", "ok")
+    assert "--yes" in call("clean", code=1)
+    call("clean", "--yes")
+    assert not (project.root / "stages").exists()
+    assert project.original.exists() and (project.exports / "Tune.gp").exists() and Decisions(project).all()
+
+
+def test_missing_song_and_bad_mode(project):
+    assert "not found" in call("run", "nothing here.mp3", code=1)
+    assert "Unknown mode" in call("run", "tune", "--mode", "best", code=1)
+
+
+# --- edit commands -------------------------------------------------------------
+
+RHYTHM = {"tempo": "constant", "bpm": 120, "beats_per_bar": 4, "first_downbeat": 1.0}
+
+
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        ("half", {"bpm": 60}),
+        ("double", {"bpm": 240}),
+        ("bpm 121,5", {"bpm": 121.5}),
+        ("meter 3", {"beats_per_bar": 3}),
+        ("shift 1", {"first_downbeat": 1.5}),
+        ("shift -1", {"first_downbeat": 0.5}),
+        ("first 2.35", {"first_downbeat": 2.35}),
+    ],
+)
+def test_rhythm_commands(command, expected):
+    assert edit("rhythm", RHYTHM, command, {}) == {**RHYTHM, **expected}
+
+
+def test_part_commands():
+    question = {
+        "about": "instrument",
+        "bars": [2, 3],
+        "from": 2.0,
+        "to": 6.0,
+        "options": ["guitar", "winds"],
+    }
+    proposal = {"uncertain": [question]}
+
+    def ops(command):
+        return edit("parts", decision(), command, proposal, grid_of())["operations"]
+
+    moved = {"op": "reassign", "part": "guitar", "to": "winds", "start": 2.0, "end": 6.0}
+    assert ops("move guitar winds 2-3") == [moved]
+    assert ops("answer 1 winds") == [{**moved, "doubtful": True}]
+    assert ops("answer 1 guitar") == [{**moved, "part": "winds", "to": "guitar", "doubtful": True}]
+    assert ops("merge winds guitar") == [{"op": "merge", "part": "winds", "to": "guitar"}]
+    assert (
+        edit("parts", decision(), "rename winds Horn section", proposal)["parts"][4]["name"] == "Horn section"
+    )
+    assert edit("parts", decision(), "tuning bass 23,28,33,38", proposal)["parts"][1]["tuning"] == [
+        23,
+        28,
+        33,
+        38,
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "move guitar winds 3-99",
+        "move guitar drums 1",
+        "answer 5 winds",
+        "tuning drums x",
+        "tuning bass nope",
+        "rename",
+        "dance",
+    ],
+)
+def test_bad_part_commands(command):
+    with pytest.raises(EditError):
+        edit("parts", decision(), command, {"uncertain": []}, grid_of())

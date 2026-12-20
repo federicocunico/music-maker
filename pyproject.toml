@@ -1,0 +1,71 @@
+[project]
+name = "music-maker"
+version = "0.1.0"
+description = "Turn a recording into an editable multi-track Guitar Pro tab, locally"
+readme = "README.md"
+requires-python = "==3.12.*"
+dependencies = [
+    "adtof-pytorch",
+    # audio-separator imports audioread but does not require it on Python 3.12.
+    "audioread>=3.0",
+    "audio-separator[cpu]==0.49.1",
+    "beat-this==1.1.0",
+    "hf-midi-transcription",
+    "huggingface-hub>=0.30",
+    "librosa>=0.11",
+    "mido>=1.3",
+    "muscriptor==0.4.0",
+    "numpy>=2",
+    "pretty-midi>=0.2.10",
+    "rich>=13",
+    "scipy>=1.13",
+    "soundfile>=0.13",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
+    "torchvision==0.26.0",
+    "typer>=0.12",
+]
+
+[project.scripts]
+music-maker = "music_maker.cli:main"
+
+[dependency-groups]
+dev = ["hypothesis>=6", "pytest>=8", "ruff>=0.9"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/music_maker"]
+
+[tool.uv]
+environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+adtof-pytorch = { git = "https://github.com/xavriley/ADTOF-pytorch", rev = "85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9" }
+hf-midi-transcription = { git = "https://github.com/xavriley/hf_midi_transcription", rev = "96f6797881e9497cbfc8f8e5deccea9c1f2f7adc" }
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs downloaded models and the sample song"]
+addopts = "-m 'not gpu'"

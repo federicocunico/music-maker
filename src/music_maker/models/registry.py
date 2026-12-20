@@ -1,0 +1,175 @@
+"""Where model weights come from, and proof that they are the expected files."""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..config import models_dir
+from ..storage import sha256_file
+
+MUSCRIPTOR_REPO = "MuScriptor/muscriptor-large"
+MUSCRIPTOR_PAGE = f"https://huggingface.co/{MUSCRIPTOR_REPO}"
+MUSCRIPTOR_REVISION = "8809fdfbed2affa7ade94a7059e746e3880720e7"
+CRNN_REPO = "xavriley/midi-transcription-models"
+CRNN_REVISION = "b7bec65a2b860aca72856b0feef58b5df407b777"
+
+
+class ModelRefused(Exception):
+    """A weight file is not the one this project was tested with."""
+
+
+@dataclass(frozen=True)
+class Weights:
+    """A checkpoint fetched by audio-separator, with every file it consists of."""
+
+    filename: str
+    files: dict[str, str]  # name -> SHA-256
+
+
+SIX_STEMS = Weights(
+    "BS-Roformer-SW.ckpt",
+    {
+        "BS-Roformer-SW.ckpt": "24e7d35ee9c64415673d3fd33e06a67cac2c103c5df6267ba1576459c775916e",
+        "BS-Roformer-SW.yaml": "b558996f1e25eb48798bd6502505a5de94c4f966d6edfb1a0420f06cc40b501a",
+    },
+)
+LEAD_BACKING = Weights(
+    "bs_roformer_karaoke_frazer_becruily.ckpt",
+    {
+        "bs_roformer_karaoke_frazer_becruily.ckpt": "eb90ee24c1154d83fbcfd27e96182f19e061557cc6e4746953125e08c29389f9",
+        "config_bs_roformer_karaoke_frazer_becruily.yaml": "1d3b58b473025183d0d3c91e7a444cb5f1418d9f34e8f46b8d2fb10d2cc8ab34",
+    },
+)
+DRUM_PIECES = Weights(
+    "MDX23C-DrumSep-aufr33-jarredou.ckpt",
+    {
+        "MDX23C-DrumSep-aufr33-jarredou.ckpt": "d2a4aa53eb584d21eead358a4e66d1882ad182911be018f052b5da73be9096d0",
+        "config_drumsep_mdx23c.yaml": "17d1649a227f841165bdb4c11a42082898192a1ea3ceab7e7e0b9293d6589dd6",
+    },
+)
+WINDS = Weights(
+    "17_HP-Wind_Inst-UVR.pth",
+    {"17_HP-Wind_Inst-UVR.pth": "acc6d472b4b478da9c9ab5af45b167749e05a7f65b30c7d5988b3700a513aeee"},
+)
+SEPARATION = (SIX_STEMS, LEAD_BACKING, DRUM_PIECES, WINDS)
+
+BEAT_THIS_URL = "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/final0.ckpt"
+BEAT_THIS = Weights(
+    "beat_this-final0.ckpt",
+    {"beat_this-final0.ckpt": "8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8eb8331"},
+)
+
+
+def verify(weights: Weights) -> Path:
+    """Return the checkpoint path, refusing any file with unexpected content."""
+    for name, expected in weights.files.items():
+        path = models_dir() / name
+        if not path.exists():
+            raise ModelRefused(f"{path} is missing. Run `music-maker models` to download it.")
+        if sha256_file(path) != expected:
+            raise ModelRefused(
+                f"{path} does not match its expected SHA-256 and was not loaded. Delete it and run `music-maker models`."
+            )
+    return models_dir() / weights.filename
+
+
+def ensure(weights: Weights) -> Path:
+    """Download what is missing, then verify everything before it is loaded."""
+    if any(not (models_dir() / name).exists() for name in weights.files):
+        models_dir().mkdir(parents=True, exist_ok=True)
+        if weights is BEAT_THIS:
+            import torch
+
+            torch.hub.download_url_to_file(BEAT_THIS_URL, str(models_dir() / weights.filename))
+        else:
+            from audio_separator.separator import Separator
+
+            Separator(
+                log_level=logging.WARNING, model_file_dir=str(models_dir()), info_only=True
+            ).download_model_files(weights.filename)
+    return verify(weights)
+
+
+def hub_file(repo: str, filename: str, revision: str) -> Path:
+    """A pinned Hugging Face file, from the local cache when it is there."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return Path(hf_hub_download(repo, filename, revision=revision, local_files_only=True))
+    except LocalEntryNotFoundError:
+        return Path(hf_hub_download(repo, filename, revision=revision))
+
+
+def muscriptor_cached() -> bool:
+    from huggingface_hub import try_to_load_from_cache
+
+    return all(
+        isinstance(try_to_load_from_cache(MUSCRIPTOR_REPO, f, revision=MUSCRIPTOR_REVISION), str)
+        for f in ("config.json", "model.safetensors")
+    )
+
+
+def muscriptor_access() -> tuple[bool, str]:
+    """Whether MuScriptor can be used here, and why not."""
+    if muscriptor_cached():
+        return True, "downloaded"
+    from huggingface_hub import HfApi
+    from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
+
+    try:
+        HfApi().auth_check(MUSCRIPTOR_REPO)
+        return True, "access granted, not downloaded yet"
+    except (GatedRepoError, RepositoryNotFoundError):
+        return False, "access not granted"
+    except (HfHubHTTPError, OSError) as e:
+        return False, f"could not check access ({type(e).__name__})"
+
+
+@contextlib.contextmanager
+def safe_torch_load():
+    """Force weights-only loading in libraries that ask for full unpickling.
+
+    Some checkpoints hold NumPy arrays. Rebuilding an array runs no code from the
+    file, so those few functions are allowed.
+    """
+    import numpy as np
+    import torch
+
+    original = torch.load
+    allowed = [
+        (np._core.multiarray._reconstruct, "numpy.core.multiarray._reconstruct"),
+        (np._core.multiarray.scalar, "numpy.core.multiarray.scalar"),
+        np.ndarray,
+        np.dtype,
+        *{type(np.dtype(kind)) for kind in ("f4", "f8", "i4", "i8", "?")},
+    ]
+
+    def load(*args, **kwargs):
+        return original(*args, **{**kwargs, "weights_only": True})
+
+    torch.load = load
+    try:
+        with torch.serialization.safe_globals(allowed):
+            yield
+    finally:
+        torch.load = original
+
+
+def free_gpu() -> None:
+    import gc
+
+    import torch
+
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def device() -> str:
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
