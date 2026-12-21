@@ -11,7 +11,7 @@ from pathlib import Path
 from .config import EXPORTER, models_dir, workspace_dir
 from .models import registry
 
-MIN_NODE = 18
+MIN_NODE = 22
 MIN_VRAM_GB = 11
 MIN_DISK_GB = 20
 

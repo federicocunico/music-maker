@@ -1,0 +1,200 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { api, type Song } from "../api.ts";
+import { clock, colorOf, roughly, songHref, STEM_NAMES, stepFor } from "../common.ts";
+import PlayButton from "../components/PlayButton.vue";
+import SongStrip from "../components/SongStrip.vue";
+import WaveForm from "../components/WaveForm.vue";
+import { usePlayer } from "../playback/key.ts";
+import { useSolo } from "../playback/solo.ts";
+
+const props = defineProps<{ song: Song }>();
+const emit = defineEmits<{ refresh: [] }>();
+const player = usePlayer();
+const solo = useSolo(player);
+const error = ref("");
+
+const job = computed(() => props.song.job);
+const active = computed(() => job.value?.state === "queued" || job.value?.state === "running");
+const stage = computed(() => props.song.stages.find((s) => s.name === job.value?.stage));
+const stems = computed(() => (props.song.stems ?? []).filter((s) => s.active));
+
+const title = computed(() => {
+    if (job.value?.state === "queued") {
+        return `Waiting for ${props.song.after ?? "another song"} to finish`;
+    }
+    if (active.value) {
+        return stage.value?.title ?? "Starting";
+    }
+    if (props.song.ready) {
+        return "The tab is ready";
+    }
+    if (props.song.waiting) {
+        return `Your answer is needed: the ${props.song.waiting}`;
+    }
+    return "This song is not finished";
+});
+const progress = computed(() =>
+    active.value && stage.value ? `${Math.round(100 * job.value!.fraction)}%, ${roughly(props.song.secondsLeft)} left` : "",
+);
+
+const ASKED: Record<string, string> = { lineup: "Your lineup", rhythm: "Your rhythm", parts: "Your parts" };
+const rows = computed(() =>
+    props.song.stages.flatMap((s) => {
+        const seconds = job.value?.seconds[s.name];
+        const now = active.value && stage.value?.name === s.name;
+        const note = now ? `${Math.round(100 * job.value!.fraction)}%` : seconds === undefined ? "" : clock(seconds);
+        const rows = [{ key: s.name, title: s.title, state: now ? "now" : s.done ? "done" : "next", note }];
+        if (s.name in ASKED) {
+            const confirmed = props.song.confirmed.includes(s.name as never);
+            const asks = props.song.waiting === s.name;
+            rows.push({
+                key: `${s.name}?`,
+                title: ASKED[s.name],
+                state: asks ? "now" : s.done ? "done" : "next",
+                note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || job.value?.auto ? "decided alone" : "you will be asked",
+            });
+        }
+        return rows;
+    }),
+);
+
+async function act(what: () => Promise<Song>) {
+    error.value = "";
+    try {
+        await what();
+    } catch (e) {
+        error.value = (e as Error).message;
+    }
+    emit("refresh");
+}
+const start = () => act(() => api.run(props.song.id, props.song.mode, job.value?.auto ?? false));
+const stop = () => act(() => api.stop(props.song.id));
+</script>
+
+<template>
+    <main>
+        <Teleport to="#actions">
+            <button v-if="active" type="button" class="button" @click="stop">Stop</button>
+        </Teleport>
+        <p v-if="error" role="alert" class="alert">{{ error }}</p>
+        <section v-if="job?.state === 'failed'" role="alert" class="alert">
+            <h2>The run stopped</h2>
+            <p>{{ job.error }}</p>
+            <div><button type="button" class="button primary" @click="start">Continue from here</button></div>
+        </section>
+        <section v-else class="stack">
+            <div class="row head">
+                <h2>{{ title }}</h2>
+                <span class="mono">{{ progress }}</span>
+            </div>
+            <SongStrip
+                :song="song.id"
+                :duration="song.duration"
+                :done="active && stage ? job!.fraction : undefined"
+                :position="player.state.playing ? player.state.position : undefined"
+            />
+            <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
+            <div v-else class="row">
+                <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">
+                    {{ song.ready ? "Open the tab" : "Answer" }}
+                </a>
+                <button v-else type="button" class="button primary" @click="start">Continue</button>
+            </div>
+        </section>
+        <div class="columns">
+            <section class="steps">
+                <h3>Steps</h3>
+                <ol>
+                    <li v-for="r in rows" :key="r.key" :class="r.state">
+                        <svg v-if="r.state === 'done'" width="14" height="14" viewBox="0 0 14 14" role="img" aria-label="Done">
+                            <path d="M2 7l3.5 3.5L12 3.5" fill="none" stroke="currentColor" stroke-width="2" />
+                        </svg>
+                        <span v-else class="dot" />
+                        <span>{{ r.title }}</span>
+                        <span class="mono soft">{{ r.note }}</span>
+                    </li>
+                </ol>
+            </section>
+            <section class="stems">
+                <h3>{{ stems.length ? "Already separated: listen to each one" : "The instruments will appear here once they are separated" }}</h3>
+                <ul class="stack">
+                    <li v-for="s in stems" :key="s.id">
+                        <PlayButton
+                            :name="STEM_NAMES[s.id]"
+                            :color="colorOf(s.kind)"
+                            :on="solo.playing(s.id)"
+                            :busy="player.state.loading.includes(s.id)"
+                            @click="solo.toggle(s.id, [s.id])"
+                        />
+                        <span class="name">{{ STEM_NAMES[s.id] }}</span>
+                        <div class="sound"><WaveForm :song="song.id" :stem="s.id" :color="colorOf(s.kind)" :height="36" /></div>
+                    </li>
+                </ul>
+                <p v-if="player.state.error" role="alert">{{ player.state.error }}</p>
+            </section>
+        </div>
+    </main>
+</template>
+
+<style scoped>
+.head {
+    justify-content: space-between;
+}
+.columns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 40px;
+}
+h3 {
+    margin-bottom: 12px;
+}
+.steps {
+    flex: 1 1 340px;
+}
+.steps li {
+    display: grid;
+    grid-template-columns: 20px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 0;
+}
+.steps svg {
+    color: var(--good);
+}
+.dot {
+    width: 10px;
+    height: 10px;
+    margin-left: 2px;
+    border-radius: 50%;
+    border: 1px solid var(--soft);
+}
+.next {
+    color: var(--soft);
+}
+.now {
+    color: var(--bright);
+    font-weight: 600;
+}
+.now .dot {
+    background: var(--bright);
+    border-color: var(--bright);
+}
+.stems {
+    flex: 1.6 1 520px;
+}
+.stems li {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.name {
+    width: 120px;
+    flex: none;
+    color: var(--bright);
+}
+.sound {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+</style>

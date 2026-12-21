@@ -1,6 +1,6 @@
 # music-maker
 
-Turns a recording into an editable, multi-track Guitar Pro tab, on your own computer. It separates the instruments, transcribes each one several times, keeps the notes that agree, and asks you about what it is unsure of. The exported `.gp` file contains the original recording, in sync with the tab.
+Turns a recording into an editable, multi-track Guitar Pro tab, on your own computer. It separates the instruments, transcribes each one several times, keeps the notes that agree, and asks you about what it is unsure of. The exported `.gp` file contains the original recording, in sync with the tab; a second one leaves the recording out.
 
 Expect a good draft, not a finished score: some notes will be wrong or missing, and you will want to correct it in Guitar Pro.
 
@@ -8,7 +8,7 @@ Expect a good draft, not a finished score: some notes will be wrong or missing, 
 
 - Windows 10/11 or Linux, with an NVIDIA GPU. 12 GB of memory or more is recommended.
 - About 20 GB of free disk space.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 18+](https://nodejs.org), [ffmpeg](https://ffmpeg.org/download.html) and [git](https://git-scm.com/downloads). On Windows:
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org), [ffmpeg](https://ffmpeg.org/download.html) and [git](https://git-scm.com/downloads). On Windows:
 
   ```
   winget install astral-sh.uv OpenJS.NodeJS.LTS Gyan.FFmpeg Git.Git
@@ -38,15 +38,43 @@ You can skip this step. The program then uses simpler models that only know guit
 make doctor
 ```
 
-**4. Make a tab.** MP3, WAV, FLAC, OGG and M4A files work:
+**4. Make a tab.** Open the studio and drop a song on it. MP3, WAV, FLAC, OGG and M4A files work:
+
+```
+make studio
+```
+
+The first run downloads the models (about 7 GB).
+
+## The studio
+
+![The tab screen: volumes of the recording and of the tab, the guitar tab with doubtful notes ringed, and one question about a note](docs/studio.png)
+
+The studio runs in your browser and only on your computer. It takes a song through five steps:
+
+1. **Lineup.** Listen to each separated instrument and correct the list.
+2. **Rhythm.** Hear a click over the song. Move the bar lines, or halve or double the speed, until the click is right.
+3. **Listen.** The song is transcribed. You can close the page; the work goes on.
+4. **Parts.** Hear the passages that could belong to two instruments, and choose who plays them.
+5. **Tab.** Compare the tab with the recording, settle the doubtful notes, edit, and export.
+
+On the tab screen:
+
+- **Doubtful notes** have a dashed ring. **Next** goes through them: keep, remove, or give the note to another part. Below are the notes that were heard but left out; **Add** puts them in the tab.
+- **Compare guitar only** plays the guitar of the recording together with the guitar of the tab. Use 50% speed and **Repeat** for difficult bars.
+- **Edit** has every tool for notes, rhythm, effects, bars, parts and tunings. Click a string and type a number to write a fret; `?` lists all the keys.
+- **Save a version** keeps your edits apart from the generated tab. Changing an earlier answer later never overwrites them.
+- **Export** writes the `.gp` files and a MIDI file to `workspace/<song>/exports/`.
+
+You can change the answer to any step later. The studio first tells you what has to be done again.
+
+## In the terminal
+
+Everything except listening and editing also works without the studio, on the same songs:
 
 ```
 make run SONG="path/to/song.mp3"
 ```
-
-The first run downloads the models (about 7 GB). The tab and a MIDI file are saved in `workspace/<song>/exports/`.
-
-## Confirming the choices
 
 The program stops three times. Press Enter to accept, or type a change:
 
@@ -71,20 +99,23 @@ If you edited an exported file, the new export gets a different name and yours i
 
 | With make | Without make | |
 | --- | --- | --- |
-| `make setup` | `uv sync` then `npm ci --prefix exporter` | Install |
+| `make setup` | `uv sync`, `npm ci --prefix exporter`, `npm ci --prefix web`, `npm run build --prefix web` | Install |
 | `make doctor` | `uv run music-maker doctor` | Check the computer |
 | `make models` | `uv run music-maker models` | Download all models now |
-| `make run SONG="a.mp3"` | `uv run music-maker run "a.mp3"` | Make a tab, with questions |
+| `make studio` | `uv run music-maker studio` | Open the studio |
+| `make run SONG="a.mp3"` | `uv run music-maker run "a.mp3"` | Make a tab in the terminal, with questions |
 | `make auto SONG="a.mp3"` | `uv run music-maker run "a.mp3" --auto` | Make a tab without questions |
 | `make status` | `uv run music-maker status` | List songs and progress |
-| `make test` | `uv run pytest -q` | Run the tests |
+| `make test` | `uv run pytest -q`, `npm test --prefix web` | Run the tests |
+| `make test-browser` | `npm run build --prefix web`, `npm run e2e --prefix web` | Try the studio in Chrome, without the models |
+| `make dev` | `uv run music-maker studio --dev` | Work on the studio's pages, with live reload |
 | `make lint` | `uv run ruff check .` | Check the code style |
 | `make clean` | `uv run music-maker clean` | Delete intermediate results, never songs or tabs |
 
 Also useful:
 
 - `make run` always uses the most accurate mode. `MODE=fast` (or `--mode fast`) transcribes once instead of four times, for a quick draft; the notes are not cross-checked.
-- `uv run music-maker export my-song --no-audio` leaves the recording out of the file, for sharing the tab.
+- Every run writes two tabs: `my-song.gp` with the recording inside and `my-song (no audio).gp` without it, for sharing. `uv run music-maker export my-song` writes them again.
 
 ## Time
 
@@ -92,10 +123,10 @@ Measured on an RTX 3090 with a song of 2 minutes and 36 seconds:
 
 | Mode | Time |
 | --- | --- |
-| quality (default) | about 19 minutes |
+| quality (default) | about 21 minutes |
 | fast | about 6 minutes |
 
-Transcription takes most of it and grows with the length of the song. It used about 11 GB of GPU memory. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
+Transcription takes most of it and grows with the length of the song. It used about 11 GB of GPU memory. A song of 8 minutes and 20 seconds took 20 minutes in fast mode. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
 
 ## Limits
 
@@ -109,4 +140,4 @@ Transcription takes most of it and grows with the length of the song. It used ab
 
 ## Terms
 
-The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git.
+The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).

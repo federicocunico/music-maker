@@ -1,0 +1,56 @@
+"""The studio with stand-ins for the models, for the server and browser tests.
+
+    python tests/fake_studio.py serve WORKSPACE PORT
+    python tests/fake_studio.py work PROJECT MODE auto|ask      started by the server
+
+A song called "Slow" waits in its first transcription; "Broken" fails there.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+from fakes import RATE, FakeTranscriber, doubtful_song, install
+
+WORKER = (sys.executable, str(Path(__file__).resolve()), "work")
+
+
+def work() -> None:
+    from music_maker.studio import worker
+
+    root = Path(sys.argv[1])
+    install(setattr, doubtful_song())
+    hear = FakeTranscriber.notes
+
+    def notes(self, audio, rate, labels, report, lead=0.0):
+        if root.name.startswith("broken") and not (root / "repaired").exists():
+            raise RuntimeError("the model file is damaged")
+        if root.name.startswith("slow"):
+            report(0.3)
+            time.sleep(60)
+        return hear(self, audio, rate, labels, report, lead)
+
+    FakeTranscriber.notes = notes
+    worker.main()
+
+
+def serve(workspace: Path, port: int) -> None:
+    import uvicorn
+
+    from music_maker.audio import write_audio
+    from music_maker.studio.app import create_app
+
+    workspace.mkdir(parents=True, exist_ok=True)
+    for name in ("Tune", "Slow", "Broken"):
+        write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)
+    uvicorn.run(create_app(workspace, WORKER), host="127.0.0.1", port=port, log_level="warning")
+
+
+if __name__ == "__main__":
+    command = sys.argv.pop(1)
+    if command == "work":
+        work()
+    else:
+        serve(Path(sys.argv[1]), int(sys.argv[2]))

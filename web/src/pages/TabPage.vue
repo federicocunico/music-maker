@@ -1,0 +1,620 @@
+<script setup lang="ts">
+/** The finished tab: hear it against the recording, settle doubts, edit, save and export. */
+import * as alphaTab from "@coderline/alphatab";
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
+import { api, type Kinds, type ScoreInfo, type Song, type Version } from "../api.ts";
+import { clock, colorOf, count, go, guard, STEM_NAMES } from "../common.ts";
+import ModalDialog from "../components/ModalDialog.vue";
+import PlayButton from "../components/PlayButton.vue";
+import SongStrip from "../components/SongStrip.vue";
+import { KeyboardController } from "../editor/keyboard-controller.ts";
+import { usePlayer } from "../playback/key.ts";
+import { clickTrack } from "../playback/wav.ts";
+import { commands } from "../review/commands.ts";
+import type { Beat, Note } from "../review/notes.ts";
+import { Session } from "../review/session.ts";
+import { synthesize } from "../review/synth.ts";
+import CheckPanel from "../tab/CheckPanel.vue";
+import EditPanel from "../tab/EditPanel.vue";
+import MixerPanel, { type Channel } from "../tab/MixerPanel.vue";
+import ScoreView from "../tab/ScoreView.vue";
+import TabDialogs, { type DialogName } from "../tab/TabDialogs.vue";
+
+const props = defineProps<{ song: Song }>();
+const player = usePlayer();
+const view = ref<InstanceType<typeof ScoreView>>();
+const session = shallowRef<Session | null>(null);
+const info = shallowRef<ScoreInfo | null>(null);
+const kinds = shallowRef<Kinds>({ kinds: [], tunings: [] });
+const versions = ref<Version[]>([]);
+const open = ref("generated");
+const error = ref("");
+const panel = ref<"check" | "edit">("check");
+const dialog = ref<DialogName | null>(null);
+const state = computed(() => session.value?.state ?? null);
+const shown = computed(() => state.value?.tracks[state.value.track] ?? null);
+
+// --- opening a version ---
+
+async function load(version: string) {
+    error.value = "";
+    try {
+        const [file, saved] = await Promise.all([api.tab(props.song.id, version), version === "generated" ? null : api.version(props.song.id, version)]);
+        const scoreInfo = info.value!;
+        const settings = view.value!.api!.settings;
+        const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(file, settings);
+        const review = saved?.review ?? scoreInfo;
+        const keep = state.value?.track ?? 0;
+        session.value = new Session(score, settings, review, { render: (next) => view.value?.draw(next, session.value?.controller.cursor.trackIndex ?? 0) });
+        open.value = version;
+        range.first = range.last = 0;
+        session.value.showTrack(Math.min(keep, score.tracks.length - 1));
+        view.value!.draw(score, session.value.state.track);
+        refreshSounds();
+    } catch (e) {
+        error.value = (e as Error).message;
+    }
+}
+
+onMounted(async () => {
+    try {
+        const [score, list, all] = await Promise.all([api.score(props.song.id), api.versions(props.song.id), api.kinds()]);
+        info.value = score;
+        versions.value = list;
+        kinds.value = all;
+    } catch (e) {
+        error.value = (e as Error).message;
+        return;
+    }
+    // The last edited version, unless the tab was written again after it.
+    const edited = versions.value.filter((v) => v.id !== "generated" && !v.outdated);
+    await load(edited.at(-1)?.id ?? "generated");
+});
+
+const outdated = computed(() => versions.value.filter((v) => v.outdated));
+const isOutdated = computed(() => versions.value.find((v) => v.id === open.value)?.outdated ?? false);
+function versionName(v: Version): string {
+    if (v.id === "generated") {
+        return "As transcribed";
+    }
+    const when = v.created ? new Date(v.created).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    return `Version ${v.id}, ${when}${v.outdated ? " (earlier tab)" : ""}`;
+}
+
+// --- unsaved changes ---
+
+const leaving = ref<(() => void) | null>(null);
+function chooseVersion(e: Event) {
+    const select = e.target as HTMLSelectElement;
+    const next = select.value;
+    select.value = open.value;
+    if (state.value?.dirty) {
+        leaving.value = () => load(next);
+    } else {
+        void load(next);
+    }
+}
+guard.leave = () => {
+    if (!state.value?.dirty) {
+        return true;
+    }
+    const wanted = location.hash;
+    leaving.value = () => {
+        guard.leave = null;
+        go(wanted);
+    };
+    return false;
+};
+const warn = (e: BeforeUnloadEvent) => state.value?.dirty && e.preventDefault();
+window.addEventListener("beforeunload", warn);
+function leave() {
+    const next = leaving.value;
+    leaving.value = null;
+    next?.();
+}
+
+// --- saving and exporting ---
+
+const busy = ref<"save" | "export" | null>(null);
+const exported = ref<{ folder: string; files: string[] } | null>(null);
+
+function base64(bytes: Uint8Array): string {
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(text);
+}
+
+async function store(): Promise<void> {
+    const it = session.value!;
+    const { gp, sync, review } = it.export();
+    const revision = it.state.revision;
+    const { id } = await api.save(props.song.id, { gp: base64(gp), score: info.value!.score, sync, review });
+    if (it.state.revision === revision) {
+        it.controller.markSaved();
+        it.state.dirty = false;
+    }
+    open.value = id;
+    versions.value = await api.versions(props.song.id);
+}
+
+async function act(what: "save" | "export") {
+    if (busy.value || !session.value) {
+        return;
+    }
+    busy.value = what;
+    error.value = "";
+    try {
+        if (session.value.state.dirty || (what === "save" && open.value === "generated")) {
+            await store();
+        }
+        if (what === "export") {
+            exported.value = await api.export(props.song.id, open.value);
+        }
+    } catch (e) {
+        error.value = (e as Error).message;
+    }
+    busy.value = null;
+}
+
+// --- sound ---
+
+const channel = (id: string, name: string, color: string, volume: number, mute: boolean): Channel => ({ id, name, color, volume, solo: false, mute });
+const recording = reactive((props.song.stems ?? []).filter((s) => s.active).map((s) => channel(s.id, STEM_NAMES[s.id], colorOf(s.kind), 80, false)));
+const tabChannels = reactive(new Map<string, Channel>());
+const tab = computed(() =>
+    (state.value?.tracks ?? []).map((t) => {
+        const id = `tab:${t.id}`;
+        if (!tabChannels.has(id)) {
+            tabChannels.set(id, channel(id, t.name, colorOf(t.kind), 60, true));
+        }
+        const c = tabChannels.get(id)!;
+        c.name = t.name;
+        return c;
+    }),
+);
+const metronome = ref(false);
+
+/** Solo the shown part, in the recording and in the tab, and follow it from part to part. */
+const only = ref(false);
+function compare() {
+    const stem = kinds.value.kinds.find((k) => k.id === shown.value?.kind)?.stem;
+    for (const c of recording) {
+        c.solo = only.value && c.id === stem;
+    }
+    for (const c of tab.value) {
+        c.solo = only.value && c.id === `tab:${shown.value?.id}`;
+        if (c.solo) {
+            c.mute = false;
+        }
+    }
+}
+watch(dialog, () => (state.value!.message = ""));
+watch([only, () => shown.value?.id], ([on], [was]) => (on || was) && compare());
+
+watch(
+    [recording, tab, metronome, () => [...tabChannels.values()].map((c) => [c.volume, c.solo, c.mute])],
+    () => {
+        const all = [...recording, ...tab.value];
+        const solo = all.some((c) => c.solo);
+        const volumes = Object.fromEntries(all.map((c) => [c.id, c.mute || (solo && !c.solo) ? 0 : c.volume / 100]));
+        player.mix({ ...volumes, click: metronome.value ? 0.6 : 0 });
+    },
+    { immediate: true },
+);
+
+/** Parts that changed are played again by the synthesizer, the next time they are heard. */
+function refreshSounds() {
+    const it = session.value;
+    if (!it) {
+        return;
+    }
+    for (const id of it.silent) {
+        player.make(`tab:${id}`, () => {
+            const index = it.state.tracks.findIndex((t) => t.id === id);
+            return synthesize(view.value!.api!, it.score, index, it.times(), player.duration);
+        });
+    }
+    it.silent.clear();
+    const bars = it.score.masterBars.map((b) => b.timeSignatureNumerator).join();
+    if (bars !== clicked) {
+        clicked = bars;
+        player.make("click", async () => {
+            const times = it.times();
+            const firsts = new Set<number>();
+            const beats = it.score.masterBars.flatMap((b, i) => {
+                const n = b.timeSignatureNumerator;
+                return Array.from({ length: n }, (_, k) => times[i] + ((times[i + 1] - times[i]) * k) / n);
+            });
+            let at = 0;
+            for (const b of it.score.masterBars) {
+                firsts.add(at);
+                at += b.timeSignatureNumerator;
+            }
+            return clickTrack(beats, (n) => firsts.has(n), player.duration);
+        });
+    }
+}
+let clicked = "";
+let waiting = 0;
+watch(
+    () => state.value?.revision,
+    () => {
+        clearTimeout(waiting);
+        waiting = window.setTimeout(refreshSounds, 250);
+    },
+);
+
+// --- where we are ---
+
+const range = reactive({ first: 0, last: 0 });
+const looping = computed(() => player.state.loop !== null);
+const bars = computed(() => (state.value && state.value.revision >= 0 ? session.value!.score.masterBars.length : 0));
+const times = computed(() => (state.value && state.value.revision >= 0 ? session.value!.times() : null));
+const place = computed(() => {
+    if (!session.value || !bars.value) {
+        return "";
+    }
+    const { bar, tick } = session.value.placeAt(player.state.position);
+    return `bar ${bar + 1}, beat ${Math.floor(tick / (3840 / session.value.score.masterBars[bar].timeSignatureDenominator)) + 1}`;
+});
+const rangeName = computed(() => (range.first === range.last ? `bar ${range.first + 1}` : `bars ${range.first + 1} to ${range.last + 1}`));
+const doubts = computed(() => {
+    const counts = new Array<number>(bars.value).fill(0);
+    if (state.value && state.value.revision >= 0) {
+        session.value!.marksHere().forEach((m) => counts[m.bar]++);
+    }
+    return counts;
+});
+
+function setRange(first: number, last: number) {
+    const top = bars.value - 1;
+    range.first = Math.max(0, Math.min(first, last, top));
+    range.last = Math.max(0, Math.min(Math.max(first, last), top));
+    if (looping.value) {
+        loop(true);
+    }
+}
+function loop(on: boolean) {
+    const t = times.value!;
+    player.setLoop(on ? { start: Math.max(0, t[range.first]), end: t[range.last + 1] } : null);
+}
+function typed(e: Event, which: "first" | "last") {
+    const value = Number((e.target as HTMLInputElement).value) - 1;
+    setRange(which === "first" ? value : Math.min(range.first, value), which === "last" ? value : Math.max(range.last, value));
+}
+
+/** The cursor moved: the sound goes there too, unless it is playing a chosen place. */
+watch(
+    () => [state.value?.bar, state.value?.beat, state.value?.track],
+    () => {
+        const it = session.value;
+        const r = it?.controller.cursor.resolve();
+        if (!it || !r) {
+            return;
+        }
+        if (!looping.value && (range.first === range.last || it.state.bar < range.first || it.state.bar > range.last)) {
+            setRange(it.state.bar, it.state.bar);
+        }
+        if (!player.state.playing) {
+            player.seek(Math.max(0, it.secondsAt(it.state.bar, r.beat.playbackStart)));
+        }
+    },
+);
+
+function pick(beat: Beat, note: Note | null, string: number | undefined, extend: boolean) {
+    const it = session.value!;
+    const { index } = beat.voice.bar;
+    if (extend) {
+        setRange(Math.min(it.state.bar, index), Math.max(it.state.bar, index));
+        return;
+    }
+    it.goTo(beat, note, string);
+    if (!looping.value) {
+        setRange(index, index);
+    } else if (index < range.first || index > range.last) {
+        setRange(index, index + range.last - range.first);
+    }
+    player.seek(Math.max(0, it.secondsAt(index, beat.playbackStart)));
+}
+/** A click on the strip also moves the cursor, so that the score shows that place. */
+function seek(seconds: number) {
+    const it = session.value;
+    player.seek(seconds);
+    if (it) {
+        const { bar, tick } = it.placeAt(seconds);
+        const { beats } = it.score.tracks[it.state.track].staves[0].bars[bar].voices[0];
+        it.goTo(beats.findLast((b) => b.playbackStart <= tick + 1) ?? beats[0]);
+    }
+}
+function hear() {
+    const { bar } = state.value!;
+    setRange(bar, bar);
+    loop(true);
+    void player.play();
+}
+
+// --- commands ---
+
+const needsNote = (name: DialogName) => () => {
+    if (session.value!.controller.cursor.resolve()?.note) {
+        dialog.value = name;
+    } else {
+        state.value!.message = "Put the cursor on a note first.";
+    }
+};
+const outside = {
+    playPause: () => player.toggle(),
+    playFromBarStart: () => {
+        player.seek(Math.max(0, times.value![state.value!.bar]));
+        void player.play();
+    },
+    escape: () => player.pause(),
+    save: () => void act("save"),
+    export: () => void act("export"),
+    bendDialog: needsNote("bendDialog"),
+    trillDialog: needsNote("trillDialog"),
+    barDialog: () => (dialog.value = "barDialog"),
+    tracksDialog: () => (dialog.value = "tracksDialog"),
+    help: () => (dialog.value = "help"),
+};
+const run = computed(() => (session.value ? commands(session.value, outside as Record<string, () => void>) : () => {}));
+const keyboard = new KeyboardController((command, arg) => run.value(command, arg));
+function key(e: KeyboardEvent) {
+    const at = e.target as HTMLElement;
+    // Space and Enter belong to the button that has the focus.
+    const taken = !!at.closest?.("button, a") && ["Space", "Enter", "NumpadEnter"].includes(e.code);
+    if (session.value && !taken && !dialog.value && !leaving.value && !exported.value) {
+        keyboard.handleKeydown(e);
+    }
+}
+window.addEventListener("keydown", key);
+
+onUnmounted(() => {
+    clearTimeout(waiting);
+    guard.leave = null;
+    window.removeEventListener("beforeunload", warn);
+    window.removeEventListener("keydown", key);
+    player.mix({});
+});
+</script>
+
+<template>
+    <div class="tab">
+        <Teleport to="#actions">
+            <span v-if="state?.dirty" class="small soft">Not saved</span>
+            <select class="field small" :value="open" aria-label="Version" @change="chooseVersion">
+                <option v-for="v in versions" :key="v.id" :value="v.id">{{ versionName(v) }}</option>
+            </select>
+            <button type="button" class="button" :disabled="!state?.dirty || !!busy" @click="act('save')">{{ busy === "save" ? "Saving…" : "Save a version" }}</button>
+            <button type="button" class="button primary" :disabled="!state || !!busy" @click="act('export')">{{ busy === "export" ? "Exporting…" : "Export" }}</button>
+        </Teleport>
+
+        <p v-if="error" role="alert" class="alert notice">{{ error }}</p>
+        <p v-if="isOutdated" class="notice small">This version was edited before the tab was written again. Newer answers are not in it.</p>
+        <p v-else-if="outdated.length && open === 'generated'" class="notice small">
+            The tab was written again. Your earlier edits are safe in the list of versions: {{ count(outdated.length, "version") }}.
+        </p>
+
+        <section class="transport" aria-label="Playback">
+            <div class="row">
+                <PlayButton name="from here" :on="player.state.playing" :busy="player.state.loading.length > 0 && !player.state.playing" @click="player.toggle()" />
+                <span class="mono time">{{ clock(player.state.position) }}</span>
+                <span class="small place">{{ place }}</span>
+                <div class="row" role="group" aria-label="Speed">
+                    <button v-for="s in [0.5, 0.75, 1]" :key="s" type="button" class="button" :aria-pressed="player.state.speed === s" @click="player.setSpeed(s)">
+                        {{ 100 * s }}%
+                    </button>
+                </div>
+                <div class="row bars small">
+                    <label>Bars <input class="field" type="number" min="1" :max="bars" :value="range.first + 1" @change="typed($event, 'first')" /></label>
+                    <label>to <input class="field" type="number" min="1" :max="bars" :value="range.last + 1" @change="typed($event, 'last')" /></label>
+                    <button type="button" class="button" :aria-pressed="looping" :aria-label="`Repeat ${rangeName}`" @click="loop(!looping)">Repeat</button>
+                </div>
+                <button type="button" class="button" :aria-pressed="metronome" @click="metronome = !metronome">Metronome</button>
+                <span class="legend small"><span class="hatch" />doubtful notes in each bar</span>
+            </div>
+            <SongStrip
+                :song="song.id"
+                :duration="song.duration"
+                :position="player.state.position"
+                :bar-times="times"
+                :doubts="doubts"
+                :ranges="looping && times ? [{ start: times[range.first], end: times[range.last + 1], name: rangeName }] : []"
+                seekable
+                @seek="seek"
+            />
+            <p v-if="player.state.error" role="alert" class="small">{{ player.state.error }}</p>
+        </section>
+
+        <div class="columns">
+            <MixerPanel :recording="recording" :tab="tab" :loading="player.state.loading" :part="shown?.name.toLowerCase() ?? ''" :only="only" @only="only = $event" />
+            <section class="score">
+                <div class="parts" role="tablist" aria-label="Parts">
+                    <button
+                        v-for="(t, i) in state?.tracks ?? []"
+                        :key="t.id"
+                        type="button"
+                        role="tab"
+                        :aria-selected="i === state!.track"
+                        @click="session!.showTrack(i)"
+                    >
+                        {{ t.name }}
+                    </button>
+                </div>
+                <ScoreView
+                    ref="view"
+                    :session="session"
+                    :position="player.state.position"
+                    :playing="player.state.playing"
+                    :range="looping || range.first !== range.last ? range : null"
+                    :label="`Tab of ${shown?.name ?? 'the song'}. Arrow keys move, numbers write frets, question mark lists all keys.`"
+                    @pick="pick"
+                />
+            </section>
+            <aside v-if="session && state" aria-label="Check and edit" class="side">
+                <div class="row">
+                    <button type="button" class="button" :aria-pressed="panel === 'check'" @click="panel = 'check'">Check</button>
+                    <button type="button" class="button" :aria-pressed="panel === 'edit'" @click="panel = 'edit'">Edit</button>
+                    <span class="undo row">
+                        <button type="button" class="button" :disabled="!state.canUndo" title="Undo (Ctrl+Z)" @click="session.undo()">Undo</button>
+                        <button type="button" class="button" :disabled="!state.canRedo" title="Redo (Ctrl+Y)" @click="session.redo()">Redo</button>
+                    </span>
+                </div>
+                <p v-if="state.message" role="status" class="small message">{{ state.message }}</p>
+                <CheckPanel v-if="panel === 'check'" :session="session" :passes="info!.passes" @hear="hear" />
+                <EditPanel v-else :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
+            </aside>
+        </div>
+
+        <TabDialogs v-if="dialog && session" :name="dialog" :session="session" :kinds="kinds" @close="dialog = null" />
+        <ModalDialog v-if="leaving" title="Leave without saving?" @close="leaving = null">
+            <p>The changes after the last saved version are lost.</p>
+            <template #actions>
+                <button type="button" class="button" @click="leave">Leave</button>
+                <button type="button" class="button primary" @click="leaving = null">Stay here</button>
+            </template>
+        </ModalDialog>
+        <ModalDialog v-if="exported" title="The tab is exported" @close="exported = null">
+            <p>The files are in <span class="mono folder">{{ exported.folder }}</span></p>
+            <ul class="stack">
+                <li v-for="f in exported.files" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
+            </ul>
+            <p class="small soft">The file with audio plays the recording in Guitar Pro 8. The other one is small and opens in every program that reads .gp files.</p>
+            <template #actions><button type="button" class="button primary" @click="exported = null">Done</button></template>
+        </ModalDialog>
+    </div>
+</template>
+
+<style scoped>
+.tab {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.notice {
+    max-width: none;
+    margin: 0;
+    padding: 10px 28px;
+    border-bottom: 1px solid var(--line);
+    color: var(--doubt);
+}
+.notice.alert {
+    border: 0;
+    border-bottom: 1px solid var(--danger);
+    border-radius: 0;
+    color: var(--danger);
+}
+.transport {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 28px 8px;
+    border-bottom: 1px solid var(--line);
+}
+.transport > .row {
+    gap: 10px 18px;
+}
+.time {
+    font-size: 16px;
+    color: var(--bright);
+    min-width: 4ch;
+}
+.place {
+    min-width: 11ch;
+    color: var(--soft);
+}
+.bars .field {
+    width: 68px;
+    margin-left: 4px;
+}
+.legend {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.hatch {
+    width: 22px;
+    height: 12px;
+    background: var(--hatch);
+}
+.columns {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 250px minmax(0, 1fr) 360px;
+    grid-template-rows: minmax(0, 1fr);
+}
+.score {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--paper);
+    color: var(--ink);
+}
+.parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 10px 20px;
+    border-bottom: 1px solid #d7dbe2;
+}
+.parts button {
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 14px;
+    cursor: pointer;
+}
+.parts button:hover {
+    background: #e3e6ec;
+}
+.parts button[aria-selected="true"] {
+    background: var(--ink);
+    color: #fff;
+}
+.parts button:focus-visible {
+    outline-color: var(--primary);
+}
+.side {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px 28px 24px 20px;
+    overflow-y: auto;
+}
+.undo {
+    margin-left: auto;
+}
+.message {
+    padding: 10px 12px;
+    border: 1px solid var(--doubt);
+    border-radius: 6px;
+}
+.folder {
+    overflow-wrap: anywhere;
+}
+@media (min-width: 1101px) {
+    /* Each column scrolls by itself, so that playback stays on the screen. */
+    :global(.page:has(.tab)) {
+        height: 100vh;
+        min-height: 620px;
+    }
+}
+@media (max-width: 1100px) {
+    .columns {
+        display: flex;
+        flex-direction: column;
+    }
+    .score {
+        height: 70vh;
+        order: -1;
+    }
+}
+</style>

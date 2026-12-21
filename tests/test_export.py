@@ -110,10 +110,10 @@ def test_edited_export_is_kept(tmp_path):
     def produce(text):
         for name in export.FILES:
             (results / name).write_text(text)
-        return [p.name for p in export.publish(project, audio=True)]
+        return [p.name for p in export.publish(project)]
 
-    assert produce("one") == ["My song.gp", "My song.mid"]
-    assert produce("two") == ["My song.gp", "My song.mid"]  # untouched files are replaced
+    assert produce("one") == ["My song.gp", "My song (no audio).gp", "My song.mid"]
+    assert produce("two") == produce("one")  # untouched files are replaced
     (project.exports / "My song.gp").write_text("edited by hand")
-    assert produce("three") == ["My song 2.gp", "My song.mid"]
+    assert produce("three") == ["My song 2.gp", "My song (no audio).gp", "My song.mid"]
     assert (project.exports / "My song.gp").read_text() == "edited by hand"

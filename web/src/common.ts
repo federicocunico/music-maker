@@ -1,0 +1,101 @@
+/** Small things every screen uses: colours, times, and the address of a screen. */
+import { ref } from "vue";
+import type { Checkpoint, Song } from "./api.ts";
+
+const COLORS: Record<string, string> = {
+    guitar: "#f08a5d",
+    bass: "#6fb1ee",
+    drums: "#c3ccd6",
+    voice: "#f2a3c4",
+    backing_voice: "#ab98ee",
+    winds: "#56c7ac",
+    trumpet: "#56c7ac",
+    trombone: "#8fcf7a",
+    sax: "#56c7ac",
+    other: "#56c7ac",
+    piano: "#8fa0b3",
+    organ: "#d9b36c",
+    synth: "#7fd1de",
+    strings: "#d58fd8",
+};
+export const colorOf = (kind: string): string => COLORS[kind] ?? "#8fa0b3";
+
+export function clock(seconds: number): string {
+    const whole = Math.max(0, Math.floor(seconds));
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+export function roughly(seconds: number): string {
+    if (seconds < 50) {
+        return "less than a minute";
+    }
+    const minutes = Math.round(seconds / 60);
+    return minutes === 1 ? "about 1 minute" : `about ${minutes} minutes`;
+}
+
+export function count(n: number, one: string, many = `${one}s`): string {
+    return `${n} ${n === 1 ? one : many}`;
+}
+
+const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+export const pitchName = (pitch: number): string => NAMES[pitch % 12];
+
+// --- address ---
+
+export type Step = Checkpoint | "listen" | "tab";
+export interface Route {
+    song: string | null;
+    step: Step | null;
+}
+
+function read(): Route {
+    const [, kind, song, step] = location.hash.split("/");
+    return { song: kind === "song" && song ? decodeURIComponent(song) : null, step: (step as Step) || null };
+}
+
+export const route = ref<Route>(read());
+/** Returns a reason to stay, for example unsaved work. */
+export const guard = { leave: null as (() => boolean) | null };
+
+let current = location.hash;
+window.addEventListener("hashchange", () => {
+    const next = read();
+    if (guard.leave && (next.song !== route.value.song || next.step !== route.value.step) && !guard.leave()) {
+        history.replaceState(null, "", current || "#/");
+        return;
+    }
+    current = location.hash;
+    route.value = next;
+});
+
+export const songHref = (song: string, step?: Step): string => `#/song/${encodeURIComponent(song)}${step ? `/${step}` : ""}`;
+export function go(href: string): void {
+    location.hash = href;
+}
+
+/** The screen that matters now for a song. */
+export function stepFor(song: Song): Step {
+    if (song.job?.state === "queued" || song.job?.state === "running") {
+        return "listen";
+    }
+    return song.ready ? "tab" : (song.waiting ?? "listen");
+}
+
+/** A question can be opened once its stage has proposed an answer. */
+export function reached(song: Song, step: Step): boolean {
+    if (step === "listen") {
+        return true;
+    }
+    return step === "tab" ? song.ready : song.stages.some((s) => s.name === step && s.done);
+}
+
+export const STEM_NAMES: Record<string, string> = {
+    guitar: "Guitar",
+    bass: "Bass",
+    drums: "Drums",
+    lead_vocals: "Voice",
+    backing_vocals: "Backing vocals",
+    other: "Everything else",
+    piano: "Piano",
+    mix: "Whole recording",
+};

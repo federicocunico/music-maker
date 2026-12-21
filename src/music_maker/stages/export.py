@@ -17,7 +17,8 @@ from ..quantize import TICKS
 from ..storage import read_json, sha256_file, write_json
 
 TICKS_PER_BEAT = 480
-FILES = ("song.gp", "song.mid")
+# Each result and what its published name adds to the title.
+FILES = {"song.gp": "", "song-no-audio.gp": " (no audio)", "song.mid": ""}
 
 
 class ExportFailed(Exception):
@@ -27,16 +28,14 @@ class ExportFailed(Exception):
 def run(ctx: Context) -> None:
     score_file = ctx.stage("arrange") / "score.json"
     score = read_json(score_file)
-    audio = None
-    if ctx.settings["audio"]:
-        ctx.report(0.1, "preparing audio")
-        audio = embedded_audio(ctx.project, ctx.out)
-    ctx.report(0.3, "Guitar Pro file")
-    write_gp(score_file, ctx.out / "song.gp", audio)
-    ctx.report(0.8, "checking the file")
-    problems = compare(score, read_gp(ctx.out / "song.gp"), with_audio=audio is not None)
-    if problems:
-        raise ExportFailed("The Guitar Pro file does not match the score: " + "; ".join(problems[:5]))
+    ctx.report(0.1, "preparing audio")
+    recording = embedded_audio(ctx.project, ctx.out)
+    for done, (name, audio) in enumerate([("song.gp", recording), ("song-no-audio.gp", None)]):
+        ctx.report(0.2 + 0.4 * done, "Guitar Pro file" + ("" if audio else " without audio"))
+        write_gp(score_file, ctx.out / name, audio)
+        problems = compare(score, read_gp(ctx.out / name), with_audio=audio is not None)
+        if problems:
+            raise ExportFailed("The Guitar Pro file does not match the score: " + "; ".join(problems[:5]))
     write_midi(score, ctx.out / "song.mid")
     (ctx.out / "audio.mp3").unlink(missing_ok=True)
 
@@ -131,8 +130,8 @@ def write_midi(score: dict, out: Path) -> None:
         sounding: dict[int, list[int]] = {}
         for number, bar in enumerate(track["bars"]):
             for beat in bar:
-                start = number * bar_length + beat["start"] * unit
-                end = start + beat["ticks"] * unit
+                start = number * bar_length + round(beat["start"] * unit)
+                end = start + round(beat["ticks"] * unit)
                 for note in beat["notes"]:
                     pitch = note.get("percussion", note.get("pitch"))
                     if note["tie"] and pitch in sounding:
@@ -160,22 +159,22 @@ def latin(text: str) -> str:
     return text.encode("latin-1", "replace").decode("latin-1")
 
 
-def publish(project: Project, audio: bool) -> list[Path]:
+def publish(project: Project, results: Path | None = None, label: str = "") -> list[Path]:
     """Copy the results to ``exports/`` without touching files the user edited."""
+    results = results or project.stage_dir("export")
     record_file = project.exports / ".exported.json"
     record = read_json(record_file) if record_file.exists() else {}
     title = "".join(c for c in project.info["title"] if c not in '<>:"/\\|?*').strip(" .") or project.name
-    if not audio:
-        title += " (no audio)"
     project.exports.mkdir(exist_ok=True)
     written = []
-    for name in FILES:
-        source = project.stage_dir("export") / name
+    for name, extra in FILES.items():
+        source = results / name
+        extra = label + extra
         digest = sha256_file(source)
         n = 1
         while True:
             target = project.exports / (
-                f"{title}{source.suffix}" if n == 1 else f"{title} {n}{source.suffix}"
+                f"{title}{extra}{source.suffix}" if n == 1 else f"{title}{extra} {n}{source.suffix}"
             )
             current = sha256_file(target) if target.exists() else None
             if current in (None, digest) or current == record.get(target.name):

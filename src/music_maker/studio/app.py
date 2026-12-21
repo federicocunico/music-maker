@@ -1,0 +1,331 @@
+"""The HTTP interface of the studio. It serves this computer only."""
+
+import asyncio
+import json
+import re
+import sys
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .. import checkpoints, song
+from ..config import MODES, REPO
+from ..edits import EditError
+from ..pipeline import Decisions
+from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_projects
+from ..stages.export import ExportFailed
+from ..stages.lineup import NAMES
+from ..types import KINDS, TUNINGS
+from . import review, songs
+from .jobs import Jobs
+
+WORKER = (sys.executable, "-m", "music_maker.studio.worker")
+PAGES = REPO / "web" / "dist"
+LOCAL = {"127.0.0.1", "localhost"}
+
+
+class RunOptions(BaseModel):
+    mode: str = "quality"
+    auto: bool = False
+
+
+class Edit(BaseModel):
+    value: dict
+    commands: list[str] = []
+
+
+class Version(BaseModel):
+    gp: str
+    score: str
+    sync: list[dict]
+    review: dict
+
+
+class Listener:
+    """One open page: the songs it has not heard about yet."""
+
+    def __init__(self):
+        self.names: set[str] = set()
+        self.wake = asyncio.Event()
+
+    def tell(self, name: str) -> None:
+        self.names.add(name)
+        self.wake.set()
+
+    async def next(self) -> set[str]:
+        await self.wake.wait()
+        self.wake.clear()
+        names, self.names = self.names, set()
+        return names
+
+
+def allowed(request: Request) -> bool:
+    """Refuse other websites, which can reach this port through the user's browser."""
+    if urlsplit(f"//{request.headers.get('host', '')}").hostname not in LOCAL:
+        return False
+    origin = request.headers.get("origin")
+    if origin is not None and urlsplit(origin).hostname not in LOCAL:
+        return False
+    return request.headers.get("sec-fetch-site") != "cross-site"
+
+
+def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PAGES) -> FastAPI:
+    listeners: set[Listener] = set()
+    loop: asyncio.AbstractEventLoop | None = None
+
+    def announce(name: str) -> None:
+        """Called from any thread."""
+        if loop and not loop.is_closed():
+            for listener in list(listeners):
+                loop.call_soon_threadsafe(listener.tell, name)
+
+    jobs = Jobs(worker, lambda job: announce(job.project.name))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        nonlocal loop
+        loop = asyncio.get_running_loop()
+        yield
+        await asyncio.to_thread(jobs.close)
+
+    app = FastAPI(title="Music Maker Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.jobs = jobs
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if not allowed(request):
+            return JSONResponse({"detail": "Only this computer can use the studio."}, status_code=403)
+        return await call_next(request)
+
+    for kind in (ImportFailed, EditError, review.VersionError, ExportFailed):
+        app.add_exception_handler(kind, lambda _, e: JSONResponse({"detail": str(e)}, status_code=422))
+
+    def open_song(name: str) -> Project:
+        if not re.fullmatch(r"[A-Za-z0-9-]+", name) or not (workspace / name / "project.json").is_file():
+            raise HTTPException(404, "This song does not exist.")
+        return Project(workspace / name)
+
+    Song = Annotated[Project, Depends(open_song)]
+
+    def question(project: Project, checkpoint: str) -> checkpoints.Question:
+        found = checkpoints.load(project, checkpoint) if checkpoint in song.CHECKPOINTS else None
+        if found is None:
+            raise HTTPException(404, "This question has not been reached yet.")
+        return found
+
+    def not_running(project: Project) -> None:
+        job = jobs.of(project.name)
+        if job and job.active:
+            raise HTTPException(409, "Stop the run before changing this song.")
+
+    # --- songs ---
+
+    @app.get("/api/songs")
+    def all_songs() -> list[dict]:
+        return [songs.summary(p, jobs) for p in list_projects(workspace)]
+
+    @app.get("/api/kinds")
+    def kinds() -> dict:
+        return {
+            "kinds": [
+                {
+                    "id": k.name,
+                    "name": NAMES[k.name],
+                    "stem": max(k.stems, key=k.stems.get),
+                    "program": k.program,
+                }
+                for k in KINDS.values()
+            ],
+            "tunings": [{"name": n, "kind": k, "strings": s} for n, (k, s) in TUNINGS.items()],
+        }
+
+    @app.post("/api/songs")
+    async def add_song(request: Request, filename: str) -> dict:
+        """The body is the file itself. Its name only gives the title."""
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(filename.replace("\\", "/")).name)
+        if Path(name).suffix.lower() not in AUDIO_SUFFIXES:
+            raise ImportFailed(
+                f"{name} is not a supported recording. Use {', '.join(sorted(AUDIO_SUFFIXES))}."
+            )
+        folder = workspace / f".upload-{uuid.uuid4().hex}"
+        folder.mkdir(parents=True)
+        try:
+            with (folder / name).open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            project = await asyncio.to_thread(import_song, folder / name, workspace)
+        finally:
+            for file in folder.iterdir():
+                file.unlink()
+            folder.rmdir()
+        return songs.summary(project, jobs)
+
+    @app.get("/api/songs/{name}")
+    def one_song(project: Song) -> dict:
+        return {**songs.summary(project, jobs), "stems": songs.stems(project)}
+
+    @app.post("/api/songs/{name}/run")
+    def run(project: Song, options: RunOptions) -> dict:
+        if options.mode not in MODES:
+            raise HTTPException(422, f"Unknown mode {options.mode!r}.")
+        jobs.submit(project, options.mode, options.auto)
+        return songs.summary(project, jobs)
+
+    @app.post("/api/songs/{name}/stop")
+    def stop(project: Song) -> dict:
+        jobs.cancel(project.name)
+        return songs.summary(project, jobs)
+
+    @app.get("/api/events")
+    async def events(request: Request) -> StreamingResponse:
+        """The names of songs whose state changed."""
+
+        async def stream() -> AsyncIterator[str]:
+            listener = Listener()
+            listeners.add(listener)
+            try:
+                yield ": connected\n\n"
+                while not await request.is_disconnected():
+                    try:
+                        names = await asyncio.wait_for(listener.next(), 15)
+                        yield f"data: {json.dumps(sorted(names))}\n\n"
+                    except TimeoutError:
+                        yield ": still here\n\n"
+            finally:
+                listeners.discard(listener)
+
+        return StreamingResponse(
+            stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+        )
+
+    # --- sound ---
+
+    @app.get("/api/songs/{name}/audio/{stem}")
+    def audio(project: Song, stem: str) -> FileResponse:
+        file = songs.audio_file(project, stem)
+        if file is None:
+            raise HTTPException(404, "This recording does not exist.")
+        return FileResponse(file, media_type="audio/wav")
+
+    @app.get("/api/songs/{name}/peaks/{stem}")
+    def peaks(project: Song, stem: str, start: float = 0, end: float | None = None, points: int = 800):
+        file = songs.audio_file(project, stem)
+        if file is None:
+            raise HTTPException(404, "This recording does not exist.")
+        return songs.peaks(file, start, end, min(max(points, 1), 4000))
+
+    # --- questions ---
+
+    def answer_view(project: Project, checkpoint: str, value: dict) -> dict:
+        view = {"value": value}
+        if checkpoint == "rhythm":
+            view["beats"] = [round(float(b), 4) for b in checkpoints.rhythm_grid(project, value).beats]
+        if checkpoint == "parts":
+            view["owners"] = songs.owners(project, value)
+        return view
+
+    @app.get("/api/songs/{name}/questions/{checkpoint}")
+    def get_question(project: Song, checkpoint: str) -> dict:
+        found = question(project, checkpoint)
+        grid = checkpoints.load_grid(project) if checkpoint == "parts" else None
+        return {
+            **answer_view(project, checkpoint, found.value),
+            "proposal": found.proposal,
+            "confirmed": found.confirmed,
+            "problem": found.problem,
+            "barTimes": [round(float(t), 4) for t in grid.bar_times] if grid else None,
+            "notes": songs.accepted_notes(project) if checkpoint == "parts" else None,
+        }
+
+    @app.post("/api/songs/{name}/questions/{checkpoint}/change")
+    def change(project: Song, checkpoint: str, body: Edit) -> dict:
+        """Apply commands to an answer without saving it."""
+        found, value = question(project, checkpoint), body.value
+        for command in body.commands:
+            value = checkpoints.change(project, checkpoint, value, command, found.proposal)
+        checkpoints.verify(checkpoint, value, found.proposal)
+        return answer_view(project, checkpoint, value)
+
+    @app.post("/api/songs/{name}/questions/{checkpoint}/consequences")
+    def consequences(project: Song, checkpoint: str, body: Edit) -> dict:
+        """What saving this answer would run again. Nothing is changed."""
+        found = question(project, checkpoint)
+        checkpoints.verify(checkpoint, body.value, found.proposal)
+        done = {name for name, finished in songs.stage_rows(project) if finished}
+        again = [] if body.value == found.value else checkpoints.affected(checkpoint)
+        again = [name for name in again if name in done]
+        mode = song.saved_settings(project)["mode"]
+        rates = songs.seconds_left(project, mode, again)
+        return {
+            "stages": [
+                {"name": s.name, "title": song.TITLES[s.name], "again": s.name in again} for s in song.STAGES
+            ],
+            "again": bool(again),
+            "seconds": round(rates),
+            "edited": bool([v for v in review.versions(project) if v["id"] != review.GENERATED]),
+        }
+
+    @app.put("/api/songs/{name}/questions/{checkpoint}")
+    def answer(project: Song, checkpoint: str, body: Edit) -> dict:
+        not_running(project)
+        found = question(project, checkpoint)
+        checkpoints.verify(checkpoint, body.value, found.proposal)
+        Decisions(project).set(checkpoint, body.value)
+        announce(project.name)
+        return songs.summary(project, jobs)
+
+    # --- tab ---
+
+    def has_tab(project: Project) -> None:
+        if not (project.stage_dir("arrange") / "score.json").exists():
+            raise HTTPException(404, "There is no tab yet.")
+
+    @app.get("/api/songs/{name}/score")
+    def score(project: Song) -> dict:
+        has_tab(project)
+        return review.describe(project)
+
+    @app.get("/api/songs/{name}/versions")
+    def versions(project: Song) -> list[dict]:
+        return review.versions(project)
+
+    @app.post("/api/songs/{name}/versions")
+    def save(project: Song, body: Version) -> dict:
+        has_tab(project)
+        return {"id": review.save_version(project, body.gp, body.score, body.sync, body.review)}
+
+    @app.get("/api/songs/{name}/versions/{version}")
+    def version_data(project: Song, version: str) -> dict | None:
+        return review.version_data(project, version)
+
+    @app.get("/api/songs/{name}/versions/{version}/file")
+    def version_file(project: Song, version: str) -> FileResponse:
+        return FileResponse(
+            review.version_file(project, version),
+            media_type="application/octet-stream",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/songs/{name}/versions/{version}/export")
+    def export_version(project: Song, version: str) -> dict:
+        files = review.export_version(project, version)
+        return {"folder": str(project.exports), "files": [f.name for f in files]}
+
+    @app.get("/api/songs/{name}/exports/{file}")
+    def download(project: Song, file: str) -> FileResponse:
+        path = next((p for p in project.exports.glob("*") if p.is_file() and p.name == file), None)
+        if path is None or path.name.startswith("."):
+            raise HTTPException(404, "This file does not exist.")
+        return FileResponse(path, filename=path.name)
+
+    if pages.is_dir():
+        app.mount("/", StaticFiles(directory=pages, html=True))
+    return app

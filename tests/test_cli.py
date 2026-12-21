@@ -60,7 +60,7 @@ def project(tmp_path, monkeypatch):
     stages = [
         Stage("lineup", propose, checkpoint="lineup", check=lineup.check),
         Stage("arrange", arrange, needs=("lineup",), decisions=("lineup",)),
-        Stage("export", finish, needs=("arrange",), settings=("audio",)),
+        Stage("export", finish, needs=("arrange",)),
     ]
     monkeypatch.setattr(song, "STAGES", stages)
     monkeypatch.setattr(song.registry, "muscriptor_access", lambda: (True, "downloaded"))
@@ -157,11 +157,14 @@ def test_status(project):
     assert "3/3" in call("status")
 
 
-def test_export_without_audio_has_its_own_name(project):
+def test_export_always_includes_a_tab_without_audio(project):
     assert "no tab yet" in call("export", "tune", code=1)
     call("run", "tune", "--auto")
-    call("export", "tune", "--no-audio")
-    assert (project.exports / "Tune (no audio).gp").exists() and (project.exports / "Tune.gp").exists()
+    names = {"Tune.gp", "Tune (no audio).gp", "Tune.mid"}
+    assert {p.name for p in project.exports.glob("Tune*")} == names
+    (project.exports / "Tune (no audio).gp").unlink()
+    call("export", "tune")
+    assert {p.name for p in project.exports.glob("Tune*")} == names
 
 
 def test_clean_keeps_songs_choices_and_exports(project):

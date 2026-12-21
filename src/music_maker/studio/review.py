@@ -1,0 +1,220 @@
+"""What the score view needs beside the Guitar Pro file: doubts, candidates, versions."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+
+from .. import quantize
+from ..checkpoints import load_grid
+from ..pipeline import MANIFEST, Decisions
+from ..project import Project
+from ..stages import export
+from ..stages.arrange import DOUBTFUL
+from ..stages.parts import apply_operations
+from ..storage import read_json, write_json
+from ..types import PERCUSSION
+
+# alphaTab counts 960 ticks in a quarter note.
+SCALE = 960 // quantize.TICKS
+GENERATED = "generated"
+
+
+class VersionError(Exception):
+    """The message is shown to the user."""
+
+
+def score_id(project: Project) -> str | None:
+    """Changes whenever the pipeline writes another tab."""
+    file = project.stage_dir("arrange") / MANIFEST
+    return read_json(file)["fingerprint"][:16] if file.exists() else None
+
+
+def describe(project: Project) -> dict:
+    """Tracks, bar times, doubtful notes and detections left out of the tab."""
+    score = read_json(project.stage_dir("arrange") / "score.json")
+    consensus = read_json(project.stage_dir("consensus") / "notes.json")
+    grid = load_grid(project)
+    sources = {
+        False: {n["id"]: n for n in consensus["notes"]},
+        True: {h["id"]: h for h in consensus["drums"]},
+    }
+    marks, written, keys = [], set(), set()
+    for track in score["tracks"]:
+        drums = track["percussion"]
+        for bar, beats in enumerate(track["bars"]):
+            for beat in beats:
+                for note in beat["notes"]:
+                    pitch = note["percussion"] if drums else note["pitch"]
+                    written.add((drums, note["id"]))
+                    keys.add((track["id"], bar, beat["start"], pitch))
+                    if note["tie"] or note["confidence"] >= DOUBTFUL:
+                        continue
+                    marks.append(
+                        {
+                            "id": f"{'d' if drums else 'n'}{note['id']}",
+                            "track": track["id"],
+                            "bar": bar,
+                            "tick": beat["start"] * SCALE,
+                            "pitch": pitch,
+                            "confidence": note["confidence"],
+                            "heard": heard(sources[drums][note["id"]]),
+                        }
+                    )
+    problems = {p["id"] for p in read_json(project.stage_dir("arrange") / "report.json")["problems"]}
+    return {
+        "score": score_id(project),
+        "title": score["title"],
+        "beatsPerBar": score["beats_per_bar"],
+        "barTimes": score["bar_times"],
+        "passes": len(consensus["passes"]),
+        "tracks": [
+            {k: t[k] for k in ("id", "kind", "name", "percussion", "strings")} for t in score["tracks"]
+        ],
+        "marks": marks,
+        "candidates": candidates(project, score, consensus, grid, written, keys, problems),
+    }
+
+
+def heard(source: dict) -> list[str]:
+    """Which instrument each pass reported, or the drum detectors that agree."""
+    if "sources" in source:
+        return source["sources"]
+    return [source["labels"].get(p, ["?"])[0] for p in source["passes"]]
+
+
+def candidates(
+    project: Project, score: dict, consensus: dict, grid, written: set, keys: set, problems: set
+) -> list[dict]:
+    notes, drums = consensus["notes"], consensus["drums"]
+    operations = (Decisions(project).all().get("parts") or {}).get("operations", [])
+    owner = apply_operations(notes, read_json(project.stage_dir("parts") / "assignment.json"), operations)
+    tracks = {t["id"] for t in score["tracks"]}
+    drum_track = next((t["id"] for t in score["tracks"] if t["percussion"]), None)
+    bar_ticks = score["beats_per_bar"] * quantize.TICKS
+    last = (len(score["bar_times"]) - 1) * bar_ticks - 3
+
+    def collect(items: list[dict], accepted: list[float], place) -> list[dict]:
+        if not items:
+            return []
+        shift = quantize.timing_shift(grid.position(np.array(accepted))) if accepted else 0.0
+        found = []
+        for item in items:
+            track, pitch, end = place(item)
+            if track not in tracks:
+                continue
+            at = round((float(grid.position(item["onset"])) - shift) * 4) * 3
+            at = min(max(at, 0), last)
+            length = max(3, round((float(grid.position(end)) - shift) * 4) * 3 - at)
+            bar, tick = divmod(at, bar_ticks)
+            if (track, bar, tick, pitch) in keys:
+                continue
+            keys.add((track, bar, tick, pitch))
+            found.append(
+                {
+                    "id": f"{'d' if 'piece' in item else 'n'}{item['id']}",
+                    "track": track,
+                    "bar": bar,
+                    "tick": tick * SCALE,
+                    "length": length * SCALE,
+                    "pitch": pitch,
+                    "confidence": item["confidence"],
+                    "heard": heard(item),
+                    "unplayable": "piece" not in item and item["id"] in problems,
+                }
+            )
+        return found
+
+    left_notes = sorted((n for n in notes if (False, n["id"]) not in written), key=lambda n: -n["confidence"])
+    left_hits = sorted((h for h in drums if (True, h["id"]) not in written), key=lambda h: -h["confidence"])
+    return collect(
+        left_notes,
+        [n["onset"] for n in notes if n["accepted"]],
+        lambda n: (owner[n["id"]], n["pitch"], n["offset"]),
+    ) + collect(
+        left_hits,
+        [h["onset"] for h in drums if h["accepted"]],
+        lambda h: (drum_track, PERCUSSION["tom_mid" if h["piece"] == "toms" else h["piece"]], h["onset"]),
+    )
+
+
+# --- versions ------------------------------------------------------------------
+
+
+def edits_dir(project: Project) -> Path:
+    return project.root / "edits"
+
+
+def versions(project: Project) -> list[dict]:
+    """The generated tab, then the saved edits, newest first."""
+    current = score_id(project)
+    found = []
+    for file in edits_dir(project).glob("*.json"):
+        data = read_json(file)
+        found.append(
+            {
+                "id": file.stem,
+                "created": data["created"],
+                "open": len(data["review"]["marks"]),
+                "outdated": data["score"] != current,
+            }
+        )
+    found.sort(key=lambda v: -int(v["id"]))
+    if current and (project.stage_dir("export") / "song-no-audio.gp").exists():
+        found.insert(0, {"id": GENERATED, "created": None, "open": None, "outdated": False})
+    return found
+
+
+def version_file(project: Project, version: str) -> Path:
+    file = (
+        project.stage_dir("export") / "song-no-audio.gp"
+        if version == GENERATED
+        else edits_dir(project) / f"{version}.gp"
+    )
+    if (version != GENERATED and not version.isdigit()) or not file.exists():
+        raise VersionError("This version does not exist.")
+    return file
+
+
+def version_data(project: Project, version: str) -> dict | None:
+    version_file(project, version)
+    return None if version == GENERATED else read_json(edits_dir(project) / f"{version}.json")
+
+
+def save_version(project: Project, gp: str, score: str, sync: list, review: dict) -> str:
+    """Keep an edited tab. Nothing the pipeline does touches this folder."""
+    try:
+        content = base64.b64decode(gp, validate=True)
+    except binascii.Error:
+        content = b""
+    if not content.startswith(b"PK"):
+        raise VersionError("The edited tab arrived damaged and was not saved.")
+    folder = edits_dir(project)
+    folder.mkdir(exist_ok=True)
+    number = max((int(f.stem) for f in folder.glob("*.gp") if f.stem.isdigit()), default=0) + 1
+    (folder / f"{number}.gp").write_bytes(content)
+    created = datetime.now(UTC).isoformat(timespec="seconds")
+    write_json(
+        folder / f"{number}.json", {"created": created, "score": score, "sync": sync, "review": review}
+    )
+    return str(number)
+
+
+def export_version(project: Project, version: str) -> list[Path]:
+    """Write the version as Guitar Pro, with and without the recording, and MIDI."""
+    source = version_file(project, version)
+    if version == GENERATED:
+        return export.publish(project)
+    folder = edits_dir(project) / ".export"
+    folder.mkdir(exist_ok=True)
+    results = [folder / name for name in export.FILES]
+    with_audio, without_audio, midi = results
+    audio = export.embedded_audio(project, folder)
+    export.node("attach", source, edits_dir(project) / f"{version}.json", audio, with_audio)
+    without_audio.write_bytes(source.read_bytes())
+    export.write_midi(export.read_gp(source), midi)
+    return export.publish(project, folder, f" (edit {version})")

@@ -12,7 +12,7 @@ Depends on `add-transcription-pipeline`.
 - Turn the lineup, rhythm and parts checkpoints into visual steps with audio to listen to, alternatives to pick and values to change.
 - Show the tab next to the recording, with synced playback of original, stems and synthesized tab.
 - Highlight doubtful notes and let the user accept, reject or replace them with stored candidates.
-- Edit the tab in the browser, reusing the editing engine and studio components of its-mytabs.
+- Edit the tab in the browser, reusing the editing engine of its-mytabs.
 
 Out of scope: user accounts, remote access, cloud processing and mobile layouts.
 

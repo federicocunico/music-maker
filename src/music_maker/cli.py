@@ -82,7 +82,7 @@ def run(
     advance(project, auto=auto, mode=mode or "quality", fallback=bool(fallback))
 
 
-def advance(project: Project, auto: bool = False, audio: bool = True, **options) -> None:
+def advance(project: Project, auto: bool = False, **options) -> None:
     """Run as far as possible, asking at checkpoints when there is someone to ask."""
     from .pipeline import Decisions
     from .song import make_pipeline
@@ -90,7 +90,7 @@ def advance(project: Project, auto: bool = False, audio: bool = True, **options)
 
     started = time.monotonic()
     while True:
-        pipeline = make_pipeline(project, audio=audio, **options)
+        pipeline = make_pipeline(project, **options)
         if pipeline.settings["engine"] == "fallback":
             announce_fallback(project)
         try:
@@ -121,7 +121,7 @@ def advance(project: Project, auto: bool = False, audio: bool = True, **options)
         Decisions(project).set(outcome.waiting_for, value)
     if not outcome.ran:
         console.print("Nothing changed: every step was reused.")
-    files = publish(project, audio)
+    files = publish(project)
     summary(project, files, outcome.accepted, time.monotonic() - started)
 
 
@@ -189,13 +189,6 @@ class progress:
 # --- checkpoints ---------------------------------------------------------------
 
 
-def load_grid(project: Project):
-    from .grid import grid_from_json
-
-    file = project.stage_dir("grid") / "grid.json"
-    return grid_from_json(read_json(file)) if file.exists() else None
-
-
 def clock(seconds: float) -> str:
     seconds = max(seconds, 0)
     return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
@@ -256,6 +249,7 @@ def ask(
     project: Project, checkpoint: str, value: dict, proposal: dict, problem: str | None = None
 ) -> dict | None:
     """Let the user change the value. None means they want to stop here."""
+    from .checkpoints import change
     from .edits import HELP, EditError
 
     console.rule(f"Confirm the {checkpoint}")
@@ -275,7 +269,7 @@ def ask(
         if command.lower() in ("q", "quit"):
             return None
         try:
-            value = apply(project, checkpoint, value, command, proposal)
+            value = change(project, checkpoint, value, command, proposal)
         except EditError as e:
             console.print(f"[red]{escape(str(e))}[/]")
             continue
@@ -284,26 +278,13 @@ def ask(
             console.print(f"[dim]With your change: {preview(project, value)}[/]")
 
 
-def apply(project: Project, checkpoint: str, value: dict, command: str, proposal: dict) -> dict:
-    """One edit, checked the same way the pipeline will check it."""
-    from .edits import EditError, edit
-    from .song import STAGES
-
-    changed = edit(checkpoint, value, command, proposal, load_grid(project))
-    problem = next(s for s in STAGES if s.checkpoint == checkpoint).check(changed, proposal)
-    if problem:
-        raise EditError(problem)
-    return changed
-
-
 def preview(project: Project, value: dict) -> Path:
     """The song with clicks for a rhythm that is not confirmed yet."""
-    from .grid import build_grid
+    from .checkpoints import rhythm_grid
     from .stages.rhythm import write_click
 
-    start = read_json(project.stage_dir("rhythm") / "detected.json")["music_start"]
     path = project.root / "rhythm-preview.wav"
-    write_click(project.mix, build_grid(value, project.info["duration"], start), path)
+    write_click(project.mix, rhythm_grid(project, value), path)
     return path
 
 
@@ -319,9 +300,10 @@ def decide(
     ] = False,
 ) -> None:
     """Change an earlier choice. Put -- before a command that starts with a dash."""
+    from .checkpoints import change, load
     from .edits import EditError
-    from .pipeline import PROPOSAL, Decisions
-    from .song import CHECKPOINTS, STAGES
+    from .pipeline import Decisions
+    from .song import CHECKPOINTS
 
     if checkpoint not in CHECKPOINTS:
         raise fail(f"Unknown checkpoint {checkpoint!r}. Use {', '.join(CHECKPOINTS)}.")
@@ -330,19 +312,15 @@ def decide(
     if reset:
         console.print("Choice removed." if decisions.reset(checkpoint) else "There was no saved choice.")
         return
-    stage = next(s for s in STAGES if s.checkpoint == checkpoint)
-    file = project.stage_dir(stage.name) / PROPOSAL
-    if not file.exists():
+    question = load(project, checkpoint)
+    if question is None:
         raise fail(f"There is no {checkpoint} proposal yet. Run `music-maker run {project.name}` first.")
-    proposal = read_json(file)
-    stored = decisions.all().get(checkpoint)
-    problem = stage.check(stored, proposal) if stored is not None else None
-    value = proposal["value"] if stored is None or problem else stored
+    proposal, value, problem = question.proposal, question.value, question.problem
     if commands:
         try:
             for command in commands:
                 if command.lower() != "ok":
-                    value = apply(project, checkpoint, value, command, proposal)
+                    value = change(project, checkpoint, value, command, proposal)
         except EditError as e:
             raise fail(str(e)) from None
         show(project, checkpoint, value, {**proposal, "uncertain": []})
@@ -391,17 +369,27 @@ def summary(project: Project, files: list[Path], accepted: dict, seconds: float)
 
 
 @app.command()
-def export(
-    song: Song,
-    no_audio: Annotated[
-        bool, typer.Option("--no-audio", help="Leave the recording out of the Guitar Pro file.")
-    ] = False,
-) -> None:
-    """Export the tab again, with or without the recording inside."""
+def export(song: Song) -> None:
+    """Export the tab again, with and without the recording inside."""
     project = open_song(song)
     if not (project.stage_dir("arrange") / "score.json").exists():
         raise fail(f"There is no tab yet. Run `music-maker run {project.name}` first.")
-    advance(project, auto=True, audio=not no_audio)
+    advance(project, auto=True)
+
+
+@app.command()
+def studio(
+    port: Annotated[int, typer.Option(help="Port on this computer.")] = 4310,
+    browser: Annotated[bool, typer.Option(help="Open the page in the browser.")] = True,
+    dev: Annotated[bool, typer.Option("--dev", help="Serve the pages from source, for development.")] = False,
+) -> None:
+    """Open the studio: run songs, answer questions and correct tabs in the browser."""
+    from .studio.serve import StudioError, serve
+
+    try:
+        serve(workspace_dir(), port, browser, dev, console.print)
+    except StudioError as e:
+        raise fail(str(e)) from None
 
 
 @app.command()

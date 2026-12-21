@@ -2,11 +2,13 @@
 //
 //   node export.mjs write SCORE.json OUT.gp [AUDIO]
 //   node export.mjs read FILE.gp
+//   node export.mjs attach FILE.gp VERSION.json AUDIO OUT.gp   adds the recording to an edited tab
 import fs from "node:fs";
 import * as alphaTab from "@coderline/alphatab";
 
 const { model, exporter, importer } = alphaTab;
 const TUPLETS = { 3: 2 };
+const TICK = 80; // alphaTab counts 960 ticks in a quarter note, the pipeline 12
 
 // Notes refer to drum sounds by their index in the track's own list, so the list
 // must be explicit. The AlphaTex importer is the public way to obtain the sounds.
@@ -123,14 +125,32 @@ function drumPitch(track, note) {
   return track.percussionArticulations[note.percussionArticulation]?.outputMidiNumber ?? -1;
 }
 
-function read(path) {
+function load(path) {
   const bytes = new Uint8Array(fs.readFileSync(path));
-  const score = importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+  return importer.ScoreLoader.loadScoreFromBytes(bytes, new alphaTab.Settings());
+}
+
+function attach(path, versionPath, audioPath, outPath) {
+  const score = load(path);
+  score.backingTrack = new model.BackingTrack();
+  score.backingTrack.rawAudioFile = new Uint8Array(fs.readFileSync(audioPath));
+  score.applyFlatSyncPoints(JSON.parse(fs.readFileSync(versionPath, "utf8")).sync);
+  fs.writeFileSync(outPath, new exporter.Gp7Exporter().export(score, new alphaTab.Settings()));
+}
+
+// Tempo of every bar: a bar without its own keeps the one before it.
+function tempos(score) {
+  let tempo = score.tempo;
+  return score.masterBars.map((bar) => (tempo = bar.tempoAutomations[0]?.value ?? tempo));
+}
+
+function read(path) {
+  const score = load(path);
   return {
     title: score.title,
     bars: score.masterBars.length,
     beats_per_bar: score.masterBars[0].timeSignatureNumerator,
-    tempo: score.tempo,
+    tempos: tempos(score),
     audio_bytes: score.backingTrack?.rawAudioFile?.length ?? 0,
     sync_ms: score.exportFlatSyncPoints().map((p) => p.millisecondOffset),
     tracks: score.tracks.map((track) => {
@@ -145,6 +165,8 @@ function read(path) {
             value: beat.duration,
             dots: beat.dots,
             tuplet: beat.hasTuplet ? beat.tupletNumerator : 0,
+            start: beat.playbackStart / TICK,
+            ticks: beat.playbackDuration / TICK,
             notes: beat.notes.map((note) => ({
               tie: note.isTieDestination,
               ...(staff.isPercussion
@@ -161,4 +183,5 @@ function read(path) {
 const [command, ...args] = process.argv.slice(2);
 if (command === "write") write(...args);
 else if (command === "read") process.stdout.write(JSON.stringify(read(...args)));
-else throw new Error("Use: write SCORE.json OUT.gp [AUDIO] | read FILE.gp");
+else if (command === "attach") attach(...args);
+else throw new Error("Use: write, read or attach. The first lines of this file explain them.");

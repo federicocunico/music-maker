@@ -1,0 +1,250 @@
+"""The studio server: what it refuses, the queue, questions, and saved versions."""
+
+import base64
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fake_studio import WORKER
+from fakes import RATE, doubtful_song
+from music_maker.audio import write_audio
+from music_maker.pipeline import Decisions
+from music_maker.project import Project
+from music_maker.stages import export
+from music_maker.storage import read_json
+from music_maker.studio.app import create_app
+from test_cli import call
+from test_export import needs_node
+
+HOME = "http://127.0.0.1:4310"
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("MUSIC_MAKER_WORKSPACE", str(tmp_path / "workspace"))
+    return tmp_path / "workspace"
+
+
+@pytest.fixture
+def studio(workspace):
+    with TestClient(create_app(workspace, WORKER), base_url=HOME) as client:
+        yield client
+
+
+def add(studio, tmp_path, name="Tune"):
+    write_audio(tmp_path / f"{name}.wav", doubtful_song().mix, RATE)
+    data = (tmp_path / f"{name}.wav").read_bytes()
+    answer = studio.post("/api/songs", params={"filename": f"{name}.wav"}, content=data)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["id"]
+
+
+def until(studio, song, *states, stage=None, seconds=60):
+    limit = time.time() + seconds
+    while time.time() < limit:
+        job = studio.get(f"/api/songs/{song}").json()["job"]
+        if job["state"] in states and (stage is None or job["stage"] == stage):
+            return job
+        assert job["state"] in ("queued", "running"), job
+        time.sleep(0.1)
+    raise AssertionError(f"still {job}")
+
+
+def run(studio, song, auto=True, *states):
+    studio.post(f"/api/songs/{song}/run", json={"auto": auto})
+    return until(studio, song, *(states or (("finished",) if auto else ("waiting",))))
+
+
+# --- files and refusals --------------------------------------------------------
+
+
+def test_only_this_computer_is_served(studio):
+    assert studio.get("/api/songs").status_code == 200
+    assert studio.get("/api/songs", headers={"Origin": "http://localhost:4311"}).status_code == 200
+    assert studio.get("/api/songs", headers={"Origin": "https://example.com"}).status_code == 403
+    assert studio.get("/api/songs", headers={"Origin": "null"}).status_code == 403
+    assert studio.get("/api/songs", headers={"Host": "example.com:4310"}).status_code == 403
+    assert studio.get("/api/songs", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+
+
+def test_a_dropped_file_becomes_a_song_with_playable_audio(studio, tmp_path, workspace):
+    song = add(studio, tmp_path)
+    assert [s["id"] for s in studio.get("/api/songs").json()] == [song] == ["tune"]
+    assert add(studio, tmp_path) == song  # the same file again
+    part = studio.get(f"/api/songs/{song}/audio/mix", headers={"Range": "bytes=0-99"})
+    assert part.status_code == 206 and len(part.content) == 100
+    assert max(studio.get(f"/api/songs/{song}/peaks/mix", params={"points": 50}).json()) > 0.1
+    assert not list(workspace.glob(".*"))
+
+
+def test_files_that_are_not_songs_are_refused_with_a_reason(studio, workspace):
+    answer = studio.post("/api/songs", params={"filename": "notes.txt"}, content=b"x")
+    assert answer.status_code == 422 and "notes.txt" in answer.json()["detail"]
+    answer = studio.post("/api/songs", params={"filename": "../../x.mp3"}, content=b"not audio")
+    assert answer.status_code == 422 and "Cannot" in answer.json()["detail"]
+    assert studio.get("/api/songs").json() == [] and not list(workspace.parent.glob("x*"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "songs/..%2F..%2Fsecret",
+        "songs/tune/audio/..%2Fproject.json",
+        "songs/tune/audio/..%5C..%5Cproject",
+        "songs/tune/versions/..%2F..%2Fproject/file",
+        "songs/tune/exports/..%2Fproject.json",
+        "songs/tune/exports/..%5Cproject.json",
+        "songs/tune/questions/nothing",
+    ],
+)
+def test_paths_cannot_leave_the_song(studio, tmp_path, path):
+    add(studio, tmp_path)
+    assert studio.get(f"/api/{path}").status_code in (404, 422)
+
+
+# --- queue ---------------------------------------------------------------------
+
+
+def test_one_song_at_a_time_and_stopping_keeps_finished_steps(studio, tmp_path):
+    slow, tune = add(studio, tmp_path, "Slow"), add(studio, tmp_path)
+    studio.post(f"/api/songs/{slow}/run", json={"auto": True})
+    until(studio, slow, "running", stage="notes_mix")
+    waiting = studio.post(f"/api/songs/{tune}/run", json={"auto": True}).json()
+    assert waiting["job"]["state"] == "queued" and waiting["after"] == "Slow"
+
+    process = studio.app.state.jobs.of(slow).process
+    stopped = studio.post(f"/api/songs/{slow}/stop").json()
+    assert process.poll() is not None and stopped["job"]["state"] == "stopped"
+    done = [s["name"] for s in stopped["stages"] if s["done"]]
+    assert done == ["separate", "lineup", "rhythm", "grid"]
+    until(studio, tune, "running", "finished")
+
+
+def test_the_expected_time_depends_on_the_mode(studio, tmp_path):
+    slow, tune = add(studio, tmp_path, "Slow"), add(studio, tmp_path)
+    studio.post(f"/api/songs/{slow}/run", json={"auto": True})
+    left = {}
+    for mode in ("quality", "fast"):
+        left[mode] = studio.post(f"/api/songs/{tune}/run", json={"auto": True, "mode": mode}).json()[
+            "secondsLeft"
+        ]
+        studio.post(f"/api/songs/{tune}/stop")
+    assert 0 < left["fast"] < left["quality"] / 2
+    studio.post(f"/api/songs/{slow}/stop")
+
+
+def test_the_worker_ends_with_the_server(workspace, tmp_path):
+    with TestClient(create_app(workspace, WORKER), base_url=HOME) as studio:
+        slow = add(studio, tmp_path, "Slow")
+        studio.post(f"/api/songs/{slow}/run", json={"auto": True})
+        until(studio, slow, "running", stage="notes_mix")
+        process = studio.app.state.jobs.of(slow).process
+    assert process.poll() is not None
+
+
+@needs_node
+def test_a_failure_shows_its_reason_and_the_run_continues_from_there(studio, tmp_path, workspace):
+    song = add(studio, tmp_path, "Broken")
+    job = run(studio, song, True, "failed")
+    assert "the model file is damaged" in job["error"]
+    (workspace / song / "repaired").touch()
+    job = run(studio, song)
+    assert "separate" not in job["seconds"] and "notes_mix" in job["seconds"]
+
+
+# --- questions -----------------------------------------------------------------
+
+
+def answer(studio, song, checkpoint, *commands):
+    url = f"/api/songs/{song}/questions/{checkpoint}"
+    value = studio.get(url).json()["value"]
+    changed = studio.post(f"{url}/change", json={"value": value, "commands": commands})
+    assert changed.status_code == 200, changed.text
+    assert studio.put(url, json={"value": changed.json()["value"]}).status_code == 200
+
+
+@needs_node
+def test_terminal_and_browser_share_their_answers(studio, tmp_path, workspace):
+    song = add(studio, tmp_path)
+    run(studio, song, False)
+    assert studio.get(f"/api/songs/{song}").json()["waiting"] == "lineup"
+    answer(studio, song, "lineup", "+organ")
+    assert Decisions(Project(workspace / song)).all()["lineup"]["parts"][-1]["id"] == "organ"
+    assert "organ" in call("decide", song, "lineup")
+
+    run(studio, song, False)
+    assert studio.get(f"/api/songs/{song}").json()["waiting"] == "rhythm"
+    call("decide", song, "rhythm", "shift 1")
+    question = studio.get(f"/api/songs/{song}/questions/rhythm").json()
+    assert question["confirmed"] and question["value"]["first_downbeat"] > 0.4
+    assert question["beats"][1] - question["beats"][0] == pytest.approx(0.5, abs=0.01)
+
+
+@needs_node
+def test_changing_an_answer_says_what_runs_again_and_changes_nothing_yet(studio, tmp_path):
+    song = add(studio, tmp_path)
+    run(studio, song)
+    url = f"/api/songs/{song}/questions/rhythm"
+    value = studio.get(url).json()["value"]
+    same = studio.post(f"{url}/consequences", json={"value": value}).json()
+    assert not same["again"]
+    other = {**value, "first_downbeat": value["first_downbeat"] + 0.5}
+    change = studio.post(f"{url}/consequences", json={"value": other}).json()
+    assert [s["name"] for s in change["stages"] if s["again"]] == ["grid", "parts", "arrange", "export"]
+    assert studio.get(f"/api/songs/{song}").json()["ready"]
+    assert studio.put(url, json={"value": {"bpm": 3}}).status_code == 422
+
+    studio.put(url, json={"value": other})
+    after = studio.get(f"/api/songs/{song}").json()
+    assert not after["ready"] and not after["job"]["seconds"].get("later")
+    assert set(run(studio, song)["seconds"]) == {"grid", "parts", "arrange", "export"}
+
+
+# --- tab -----------------------------------------------------------------------
+
+
+@needs_node
+def test_doubts_and_left_out_notes_have_a_place_in_the_tab(studio, tmp_path):
+    song = add(studio, tmp_path)
+    run(studio, song)
+    score = studio.get(f"/api/songs/{song}/score").json()
+    marks = {(m["track"], m["bar"], m["tick"], m["pitch"]) for m in score["marks"]}
+    # 2.125 s at two beats a second is a sixteenth after the second bar's first beat.
+    assert ("guitar", 1, 240, 64) in marks
+    left = {(c["track"], c["bar"], c["tick"], c["pitch"]) for c in score["candidates"]}
+    assert ("guitar", 3, 240, 62) in left and not left & marks
+
+
+@needs_node
+def test_saved_versions_survive_a_rerun_and_export_with_the_recording(studio, tmp_path, workspace):
+    song = add(studio, tmp_path)
+    run(studio, song)
+    folder = f"/api/songs/{song}/versions"
+    gp = studio.get(f"{folder}/generated/file").content
+    body = {
+        "gp": base64.b64encode(gp).decode(),
+        "score": studio.get(f"/api/songs/{song}/score").json()["score"],
+        "sync": [{"barIndex": 0, "barPosition": 0, "barOccurence": 0, "millisecondOffset": 0}],
+        "review": {"marks": [{"id": "n1"}], "candidates": []},
+    }
+    assert studio.post(folder, json={**body, "gp": "bm90aGluZw=="}).status_code == 422
+    assert studio.post(folder, json=body).json() == {"id": "1"}
+
+    url = f"/api/songs/{song}/questions/rhythm"
+    value = studio.get(url).json()["value"]
+    studio.put(url, json={"value": {**value, "first_downbeat": value["first_downbeat"] + 0.5}})
+    run(studio, song)
+    found = studio.get(folder).json()
+    assert [(v["id"], v["outdated"], v["open"]) for v in found] == [
+        ("generated", False, None),
+        ("1", True, 1),
+    ]
+    assert studio.get(f"{folder}/1/file").content == gp
+
+    files = studio.post(f"{folder}/1/export").json()["files"]
+    with_audio, without_audio, midi = (workspace / song / "exports" / f for f in files)
+    assert export.read_gp(with_audio)["audio_bytes"] and not export.read_gp(without_audio)["audio_bytes"]
+    assert midi.suffix == ".mid" and "edit 1" in midi.name
+    assert studio.get(f"/api/songs/{song}/exports/{files[0]}").status_code == 200
+    assert read_json(workspace / song / "edits" / "1.json")["review"]["marks"]

@@ -59,7 +59,7 @@ STAGES = [
         check=parts.check,
     ),
     Stage("arrange", arrange.run, version=3, needs=("consensus", "parts", "grid"), decisions=("parts",)),
-    Stage("export", export.run, needs=("arrange",), settings=("audio",)),
+    Stage("export", export.run, version=2, needs=("arrange",)),
 ]
 
 TITLES = {
@@ -88,7 +88,6 @@ def make_pipeline(
     project: Project,
     mode: str | None = None,
     fallback: bool | None = None,
-    audio: bool = True,
     on_event: Callable[[Event], None] = lambda e: None,
 ) -> Pipeline:
     """The pipeline for a song. Mode and models stay as last chosen for it."""
@@ -100,5 +99,5 @@ def make_pipeline(
     if chosen != saved:
         write_json(project.root / "settings.json", chosen)
     usable = not chosen["fallback"] and registry.muscriptor_access()[0]
-    settings = {"mode": chosen["mode"], "engine": "muscriptor" if usable else "fallback", "audio": audio}
+    settings = {"mode": chosen["mode"], "engine": "muscriptor" if usable else "fallback"}
     return Pipeline(project, STAGES, settings, on_event)

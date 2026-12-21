@@ -14,15 +14,15 @@ The system SHALL export one `.gp` file with a named track per part, including tu
 - **THEN** its tracks, tunings, bar count and notes match the arranged score
 
 ### Requirement: Include the original audio
-The system SHALL embed the original audio in the `.gp` file with synchronization points, and SHALL offer an export without audio.
+The system SHALL embed the original audio in the `.gp` file with synchronization points, and SHALL always write a second `.gp` file without audio.
 
 #### Scenario: Synced playback
 - **WHEN** the exported file is played with its audio track
 - **THEN** each bar line falls within 50 ms of its position in the recording
 
 #### Scenario: Export without audio
-- **WHEN** the user asks for an export without audio
-- **THEN** the file contains the score and no recording
+- **WHEN** export completes
+- **THEN** a file named `(no audio)` with the same score and no recording is next to the first one
 
 ### Requirement: Export MIDI
 The system SHALL export a multi-track MIDI file with the same notes and tempo as the tab.

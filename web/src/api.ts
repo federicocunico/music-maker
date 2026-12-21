@@ -1,0 +1,256 @@
+/** The studio server. Every function fails with a message that can be shown. */
+
+export interface Stage {
+    name: string;
+    title: string;
+    done: boolean;
+}
+
+export interface Job {
+    state: "queued" | "running" | "waiting" | "finished" | "failed" | "stopped";
+    stage: string | null;
+    fraction: number;
+    message: string;
+    error: string | null;
+    seconds: Record<string, number>;
+    mode: string;
+    auto: boolean;
+}
+
+export type Checkpoint = "lineup" | "rhythm" | "parts";
+
+export interface Stem {
+    id: string;
+    kind: string;
+    seconds: number;
+    active: boolean;
+}
+
+export interface Song {
+    id: string;
+    title: string;
+    duration: number;
+    mode: string;
+    stages: Stage[];
+    ready: boolean;
+    waiting: Checkpoint | null;
+    confirmed: Checkpoint[];
+    notes: number | null;
+    doubtful: number | null;
+    job: Job | null;
+    after: string | null;
+    secondsLeft: number;
+    stems?: Stem[];
+}
+
+export interface Part {
+    id: string;
+    kind: string;
+    name: string;
+    tuning?: string | number[];
+}
+
+export interface LineupValue {
+    parts: Part[];
+}
+
+export interface RhythmValue {
+    tempo: "constant" | "variable";
+    bpm: number;
+    beats_per_bar: number;
+    first_downbeat: number;
+    beats?: number[];
+}
+
+export interface Operation {
+    op: "reassign" | "merge" | "remove";
+    part: string;
+    to?: string;
+    start?: number;
+    end?: number;
+    doubtful?: boolean;
+}
+
+export interface PartsValue {
+    parts: Part[];
+    operations: Operation[];
+}
+
+export interface Doubt {
+    about: string;
+    reason: string;
+    options?: string[];
+    part?: string;
+    from?: number;
+    to?: number;
+    bars?: [number, number];
+    notes?: number;
+}
+
+export interface AnswerView<V> {
+    value: V;
+    /** Rhythm: the beats of this answer. */
+    beats?: number[];
+    /** Parts: the owner of each note under this answer. */
+    owners?: (string | null)[];
+}
+
+export interface Question<V> extends AnswerView<V> {
+    proposal: { value: V; uncertain: Doubt[]; counts?: Record<string, number> };
+    confirmed: boolean;
+    problem: string | null;
+    barTimes: number[] | null;
+    notes: { on: number; off: number; pitch: number; second: string | null }[] | null;
+}
+
+export interface Consequences {
+    stages: { name: string; title: string; again: boolean }[];
+    again: boolean;
+    seconds: number;
+    edited: boolean;
+}
+
+export interface Kinds {
+    kinds: { id: string; name: string; stem: string; program: number }[];
+    tunings: { name: string; kind: string; strings: number[] }[];
+}
+
+/** A note of the tab that needs a look. The key is track, bar, tick and pitch. */
+export interface Mark {
+    id: string;
+    track: string;
+    bar: number;
+    tick: number;
+    pitch: number;
+    confidence: number;
+    heard: string[];
+}
+
+/** A note that was heard but left out of the tab. */
+export interface Candidate extends Mark {
+    length: number;
+    unplayable: boolean;
+}
+
+export interface ScoreInfo {
+    score: string;
+    title: string;
+    beatsPerBar: number;
+    barTimes: number[];
+    passes: number;
+    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null }[];
+    marks: Mark[];
+    candidates: Candidate[];
+}
+
+export interface Version {
+    id: string;
+    created: string | null;
+    open: number | null;
+    outdated: boolean;
+}
+
+export interface Review {
+    marks: Mark[];
+    candidates: Candidate[];
+    barTimes: number[];
+    tracks: { id: string; kind: string }[];
+    passes: number;
+}
+
+export interface SyncPoint {
+    barIndex: number;
+    barPosition: number;
+    barOccurence: number;
+    millisecondOffset: number;
+}
+
+async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    let answer: Response;
+    try {
+        answer = await fetch(`/api${path}`, {
+            method,
+            headers: body === undefined ? {} : { "Content-Type": "application/json" },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        });
+    } catch {
+        throw new Error("The studio is not running. Start it again with make studio, then reload this page.");
+    }
+    const data = await answer.json().catch(() => null);
+    if (!answer.ok) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : "The studio could not do this.");
+    }
+    return data as T;
+}
+
+const at = (song: string) => `/songs/${encodeURIComponent(song)}`;
+
+export const api = {
+    songs: () => call<Song[]>("/songs"),
+    song: (id: string) => call<Song>(at(id)),
+    kinds: () => call<Kinds>("/kinds"),
+    run: (id: string, mode: string, auto: boolean) => call<Song>(`${at(id)}/run`, "POST", { mode, auto }),
+    stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
+    audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,
+    peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>
+        call<number[]>(`${at(id)}/peaks/${stem}?points=${points}&start=${start}${end === undefined ? "" : `&end=${end}`}`),
+
+    question: <V>(id: string, name: Checkpoint) => call<Question<V>>(`${at(id)}/questions/${name}`),
+    change: <V>(id: string, name: Checkpoint, value: V, commands: string[] = []) =>
+        call<AnswerView<V>>(`${at(id)}/questions/${name}/change`, "POST", { value, commands }),
+    consequences: (id: string, name: Checkpoint, value: unknown) =>
+        call<Consequences>(`${at(id)}/questions/${name}/consequences`, "POST", { value }),
+    answer: (id: string, name: Checkpoint, value: unknown) => call<Song>(`${at(id)}/questions/${name}`, "PUT", { value }),
+
+    score: (id: string) => call<ScoreInfo>(`${at(id)}/score`),
+    versions: (id: string) => call<Version[]>(`${at(id)}/versions`),
+    version: (id: string, version: string) =>
+        call<{ score: string; review: Review } | null>(`${at(id)}/versions/${version}`),
+    save: (id: string, body: { gp: string; score: string; sync: SyncPoint[]; review: Review }) =>
+        call<{ id: string }>(`${at(id)}/versions`, "POST", body),
+    export: (id: string, version: string) =>
+        call<{ folder: string; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
+    exportUrl: (id: string, file: string) => `/api${at(id)}/exports/${encodeURIComponent(file)}`,
+
+    async tab(id: string, version: string): Promise<Uint8Array> {
+        const answer = await fetch(`/api${at(id)}/versions/${version}/file`);
+        if (!answer.ok) {
+            throw new Error("This version could not be opened.");
+        }
+        return new Uint8Array(await answer.arrayBuffer());
+    },
+
+    /** ``progress`` goes from 0 to 1 while the file is sent. */
+    upload(file: File, progress: (fraction: number) => void): Promise<Song> {
+        return new Promise((resolve, reject) => {
+            const request = new XMLHttpRequest();
+            request.open("POST", `/api/songs?filename=${encodeURIComponent(file.name)}`);
+            request.upload.onprogress = (e) => progress(e.loaded / e.total);
+            request.onerror = () => reject(new Error("The studio is not running. Start it again with make studio."));
+            request.onload = () => {
+                const data = JSON.parse(request.responseText || "null");
+                if (request.status === 200) {
+                    resolve(data);
+                } else {
+                    reject(new Error(data?.detail ?? "The file could not be added."));
+                }
+            };
+            request.send(file);
+        });
+    },
+};
+
+/** Calls back with the songs that changed, and after a lost connection returns. */
+export function watch(changed: (songs: string[] | "all") => void): () => void {
+    const events = new EventSource("/api/events");
+    let lost = false;
+    events.onmessage = (e) => changed(JSON.parse(e.data));
+    events.onerror = () => (lost = true);
+    events.onopen = () => {
+        if (lost) {
+            lost = false;
+            changed("all");
+        }
+    };
+    return () => events.close();
+}

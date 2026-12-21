@@ -27,7 +27,7 @@ def main(dataset: Path, workspace: Path, names: list[str]) -> None:
             sf.write(clip, audio, rate)
         project = import_song(clip, workspace)
         started = time.monotonic()
-        make_pipeline(project, mode="quality", audio=False).run(auto=True, until="arrange")
+        make_pipeline(project, mode="quality").run(auto=True, until="arrange")
         print(name, f"{time.monotonic() - started:.0f} s", flush=True)
 
 
