@@ -1,0 +1,72 @@
+{
+  "about": "Every file of the Windows program folder belongs to one of these components. packaging/build.py stops when a file does not. Only software that may be redistributed is listed; everything else is downloaded by the user's computer from its authors, see 'downloaded'.",
+  "included": [
+    {
+      "name": "Music Maker",
+      "licence": "not chosen yet",
+      "source": "this repository",
+      "files": ["app/src/*", "app/pyproject.toml", "app/uv.lock", "app/.python-version", "app/README.md", "app/exporter/export.mjs", "app/exporter/package.json", "app/web/dist/index.html", "app/web/dist/assets/*", "app/web/THIRD_PARTY.md", "launch.ps1", "version.txt", "components.json"]
+    },
+    {
+      "name": "uv 0.10.2",
+      "licence": "MIT or Apache-2.0",
+      "source": "https://github.com/astral-sh/uv",
+      "files": ["tools/uv.exe"],
+      "notice": "licences/uv.txt"
+    },
+    {
+      "name": "Node.js 22.23.5",
+      "licence": "MIT, and the licences of its parts in the notice",
+      "source": "https://nodejs.org",
+      "files": ["tools/node.exe"],
+      "notice": "licences/node.txt"
+    },
+    {
+      "name": "alphaTab 1.8.0, unchanged, also inside app/web/dist/assets",
+      "licence": "MPL-2.0",
+      "source": "https://github.com/CoderLine/alphaTab",
+      "files": ["app/exporter/node_modules/@coderline/alphatab/*"],
+      "notice": "app/exporter/node_modules/@coderline/alphatab/LICENSE"
+    },
+    {
+      "name": "Bravura",
+      "licence": "OFL-1.1",
+      "source": "https://github.com/steinbergmedia/bravura",
+      "files": ["app/web/dist/font/*"],
+      "notice": "app/web/dist/font/Bravura-OFL.txt"
+    },
+    {
+      "name": "SONiVOX sound bank",
+      "licence": "Apache-2.0",
+      "source": "https://github.com/pedrolcl/sonivox",
+      "files": ["app/web/dist/soundfont/*"],
+      "notice": "app/web/dist/soundfont/LICENSE"
+    },
+    {
+      "name": "Vue 3.5, inside app/web/dist/assets",
+      "licence": "MIT",
+      "source": "https://github.com/vuejs/core",
+      "files": [],
+      "notice": "licences/vue.txt"
+    },
+    {
+      "name": "IBM Plex, inside app/web/dist/assets",
+      "licence": "OFL-1.1",
+      "source": "https://github.com/IBM/plex",
+      "files": [],
+      "notice": "licences/ibm-plex.txt"
+    },
+    {
+      "name": "Editor of its-mytabs, inside app/web/dist/assets",
+      "licence": "MIT",
+      "source": "https://github.com/louislam/its-mytabs",
+      "files": [],
+      "notice": "app/web/THIRD_PARTY.md"
+    }
+  ],
+  "downloaded": [
+    { "name": "Python 3.12 and the packages of app/uv.lock", "from": "GitHub, PyPI and the PyTorch index, by uv with its checksums" },
+    { "name": "ffmpeg 8.0.1", "licence": "GPL-3.0", "from": "https://github.com/GyanD/codexffmpeg/releases, with the checksum in launch.ps1" },
+    { "name": "Separation, beat and transcription models", "from": "their authors, with the checksums and versions in app/src/music_maker/models/registry.py" }
+  ]
+}

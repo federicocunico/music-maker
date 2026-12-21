@@ -41,6 +41,10 @@ build-backend = "hatchling.build"
 packages = ["src/music_maker"]
 
 [tool.uv]
+# hf-midi-transcription asks for this one from git; the archive holds the same files and needs no git.
+override-dependencies = [
+    "piano-transcription-inference @ https://github.com/xavriley/piano_transcription_inference/archive/7568dc7f78b625e40cf9776e2806d164006610e3.tar.gz",
+]
 environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
@@ -55,8 +59,8 @@ explicit = true
 torch = { index = "pytorch-cu128" }
 torchaudio = { index = "pytorch-cu128" }
 torchvision = { index = "pytorch-cu128" }
-adtof-pytorch = { git = "https://github.com/xavriley/ADTOF-pytorch", rev = "85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9" }
-hf-midi-transcription = { git = "https://github.com/xavriley/hf_midi_transcription", rev = "96f6797881e9497cbfc8f8e5deccea9c1f2f7adc" }
+adtof-pytorch = { url = "https://github.com/xavriley/ADTOF-pytorch/archive/85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9.tar.gz" }
+hf-midi-transcription = { url = "https://github.com/xavriley/hf_midi_transcription/archive/96f6797881e9497cbfc8f8e5deccea9c1f2f7adc.tar.gz" }
 
 [tool.ruff]
 line-length = 110

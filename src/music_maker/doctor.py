@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import EXPORTER, models_dir, workspace_dir
+from .config import EXPORTER, in_client, in_container, models_dir, shown, workspace_dir
 from .models import registry
 
 MIN_NODE = 22
 MIN_VRAM_GB = 11
 MIN_DISK_GB = 20
+# Main memory that a run was measured to need; see docs/evaluation.md.
+MIN_MEMORY_GB = {"cuda": 8, "cpu": 12}
+# The first NVIDIA driver for the CUDA 12 libraries that PyTorch brings.
+MIN_DRIVER = 525
 
 
 @dataclass(frozen=True)
@@ -69,16 +74,67 @@ def gpu() -> tuple[str, float] | None:
     return properties.name, properties.total_memory / 2**30
 
 
+def nvidia_card() -> tuple[str, str] | None:
+    """Name and driver of the first NVIDIA card, whether or not PyTorch can use it."""
+    tool = shutil.which("nvidia-smi")
+    if not tool:
+        return None
+    query = [tool, "--query-gpu=name,driver_version", "--format=csv,noheader"]
+    answer = subprocess.run(query, capture_output=True, text=True)
+    first = answer.stdout.strip().splitlines()[:1] if answer.returncode == 0 else []
+    name, _, driver = first[0].rpartition(", ") if first else ("", "", "")
+    return (name, driver) if name else None
+
+
+def gpu_works() -> str | None:
+    """None when the card can calculate, else the reason it cannot."""
+    import torch
+
+    try:
+        torch.ones(8, device="cuda").sum().item()
+    except Exception as e:  # PyTorch has no common class for these
+        return str(e).strip().splitlines()[0]
+    return None
+
+
+def unusable(card: tuple[str, str]) -> Check:
+    import torch
+
+    name, driver = card
+    if torch.version.cuda is None:
+        why, fix = "this PyTorch is made for the CPU only", "Run `uv sync` to install the right one."
+    elif driver.split(".")[0].isdigit() and int(driver.split(".")[0]) < MIN_DRIVER:
+        why = f"its driver {driver} is too old"
+        fix = f"Install driver {MIN_DRIVER} or newer from https://www.nvidia.com/drivers."
+    else:
+        why = "PyTorch cannot reach it"
+        fix = "Install the current driver from https://www.nvidia.com/drivers and restart the computer."
+    return Check("GPU", "warning", f"{name} is present, but {why}; the CPU will be used", fix)
+
+
 def check_gpu() -> Check:
-    found = gpu()
+    found, card = gpu(), nvidia_card()
+    if found is None and card:
+        return unusable(card)
     if found is None:
         return Check(
             "GPU",
             "warning",
-            "no CUDA GPU; transcription will take hours",
-            "Use an NVIDIA GPU and install its current driver.",
+            "no NVIDIA GPU; on the CPU a song takes much longer",
+            "If this computer has an NVIDIA GPU, use `make` with GPU=1, or add `-f compose.yaml -f compose.gpu.yaml` "
+            "after `docker compose`. On Linux, Docker also needs the NVIDIA Container Toolkit."
+            if in_container()
+            else "Use an NVIDIA GPU and install its current driver.",
         )
     name, memory = found
+    if reason := gpu_works():
+        return Check(
+            "GPU",
+            "problem",
+            f"{name} was found, but it does not work: {reason}",
+            "Install its current driver. If the card is too old for this PyTorch, use the CPU: GPU=0 with Docker, "
+            "otherwise set CUDA_VISIBLE_DEVICES to -1.",
+        )
     if memory < MIN_VRAM_GB:
         return Check(
             "GPU",
@@ -87,6 +143,40 @@ def check_gpu() -> Check:
             "12 GB or more is recommended. If memory runs out, try `--mode fast`.",
         )
     return Check("GPU", "ok", f"{name}, {memory:.0f} GB")
+
+
+def memory_gb() -> float:
+    """Main memory this program may use: that of the computer, of WSL2 or of the container."""
+    if os.name == "nt":
+        import ctypes
+
+        kilobytes = ctypes.c_ulonglong()
+        ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kilobytes))
+        return kilobytes.value / 2**20
+    total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    limit = Path("/sys/fs/cgroup/memory.max")
+    if limit.exists() and (text := limit.read_text().strip()).isdigit():
+        total = min(total, int(text))
+    return total / 2**30
+
+
+def in_wsl() -> bool:
+    version = Path("/proc/version")
+    return version.exists() and "microsoft" in version.read_text().lower()
+
+
+def check_memory() -> Check:
+    memory, needed = memory_gb(), MIN_MEMORY_GB["cpu" if gpu() is None else "cuda"]
+    if memory >= needed - 0.5:  # the system keeps a little for itself
+        return Check("Memory", "ok", f"{memory:.0f} GB")
+    fix = "Close other programs during a run, or use a computer with more memory."
+    if in_wsl():
+        fix = (
+            f"Write `memory={needed + 4}GB` under `[wsl2]` in the file .wslconfig of your Windows user folder, "
+            "then run `wsl --shutdown` and start Docker Desktop again. This stops all containers."
+        )
+    where = "WSL2 is limited to" if in_wsl() else "this computer has"
+    return Check("Memory", "warning", f"{where} {memory:.0f} GB, and a run needs {needed}", fix)
 
 
 def free_gb(path: Path) -> float:
@@ -102,12 +192,17 @@ def check_disk() -> Check:
     if not registry.muscriptor_cached():
         places["Hugging Face cache"] = Path(HF_HUB_CACHE)
     low = [
-        f"{free_gb(path):.0f} GB free for {name} ({path})"
+        f"{free_gb(path):.0f} GB free for {name} ({shown(path)})"
         for name, path in places.items()
         if free_gb(path) < MIN_DISK_GB
     ]
     if low:
-        fix = "Free some space, or move folders with MUSIC_MAKER_MODELS, MUSIC_MAKER_WORKSPACE and HF_HOME."
+        names = (
+            "MM_MODELS and MM_WORKSPACE"
+            if in_container()
+            else "MUSIC_MAKER_MODELS, MUSIC_MAKER_WORKSPACE and HF_HOME"
+        )
+        fix = f"Free some space, or move folders with {names}."
         return Check("Disk", "warning", "; ".join(low), fix)
     return Check("Disk", "ok", f"at least {MIN_DISK_GB} GB free where needed")
 
@@ -116,7 +211,10 @@ def check_muscriptor() -> Check:
     usable, reason = registry.muscriptor_access()
     if usable:
         return Check("MuScriptor", "ok", reason)
-    fix = f"Accept the terms at {registry.MUSCRIPTOR_PAGE}, then run `uv run hf auth login`."
+    sign_in = "run `make docker-login`" if in_container() else "run `uv run hf auth login`"
+    if in_client():
+        sign_in = "open “Sign in to the main model” in the Start menu"
+    fix = f"Accept the terms at {registry.MUSCRIPTOR_PAGE}, then {sign_in}."
     return Check(
         "MuScriptor",
         "warning",
@@ -126,4 +224,4 @@ def check_muscriptor() -> Check:
 
 
 def run_checks() -> list[Check]:
-    return [check_ffmpeg(), check_node(), check_gpu(), check_disk(), check_muscriptor()]
+    return [check_ffmpeg(), check_node(), check_gpu(), check_memory(), check_disk(), check_muscriptor()]

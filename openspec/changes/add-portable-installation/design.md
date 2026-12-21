@@ -30,6 +30,18 @@ The program needs Python 3.12 with the locked packages, Node 22 and `exporter/no
 - Memory needed. A native run of a song of 4:05 reached 8.5 GB of working set while still running; Windows and Linux count differently.
 - Speed of Windows folders from the container, final size of the image, and whether notes are identical.
 
+### Found while building, 21 December 2026
+
+| Finding | Measured |
+|---|---|
+| The locked packages install and run on Linux | All five imports work, `diffq` compiles; 199 Python tests and 230 page tests pass in the `dev` image |
+| Size | 13.3 GB in Docker's list, 7.9 GB of it Python packages (more than the estimate of 9 to 12) |
+| Build time | About 12 minutes the first time; 7 seconds after a change to the code. The packages are a layer of their own, linked, because a change below them wrote 8 GB again and took 5 minutes |
+| Archives instead of git | On Linux every installed file is identical. On Windows only line endings differ, because git converted them |
+| The port | `127.0.0.1` answers; the network address of the computer refuses the connection; other hosts and origins get 403 |
+| Memory of a GPU run | 4.3 GB at most, without file cache. The 8.5 GB seen natively counted the model file mapped into memory. 8 GB for WSL2 are enough for the GPU |
+| Notes differed at first | See "Same attention on both systems" |
+
 ### This computer
 
 | | State |
@@ -131,6 +143,10 @@ A song must not be processed natively and in the container at the same time; the
 
 - Same notes: done, and documented.
 - Different notes: `evaluate` on the 16 BabySlakh songs in both. The container is accepted if the written F1 differs by at most 0.005; the evaluation already treats a difference of 0.001 as noise. Otherwise the cause is found before the container is recommended.
+
+### Same attention on both systems
+
+The first container run separated the instruments identically, sample by sample, but MuScriptor gave different notes: of 4,800 notes of the mix 3,664 were the same, 500 moved, 636 were missing and 546 were new. PyTorch contains the "flash" attention only on Linux. Its last digits differ, and since each five seconds of music continue from the notes before them, small differences grow. With this variant switched off on the GPU, 40 seconds of music gave bit-identical notes in both, with and without a lineup, at the same speed. On Windows nothing changes. On the CPU the switch stays as it is, because both systems have the variant there and it is faster.
 
 ### Client: compared options
 

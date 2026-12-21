@@ -1,0 +1,10 @@
+# Used together with compose.yaml on computers with an NVIDIA GPU.
+services:
+  app:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

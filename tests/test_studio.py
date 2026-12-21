@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from fake_studio import WORKER
 from fakes import RATE, doubtful_song
 from music_maker.audio import write_audio
+from music_maker.models import registry
 from music_maker.pipeline import Decisions
 from music_maker.project import Project
 from music_maker.stages import export
@@ -23,6 +24,8 @@ HOME = "http://127.0.0.1:4310"
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSIC_MAKER_WORKSPACE", str(tmp_path / "workspace"))
+    # The worker has stand-ins for the models; the server must not ask whether this computer has them.
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "downloaded"))
     return tmp_path / "workspace"
 
 
@@ -132,6 +135,29 @@ def test_the_expected_time_depends_on_the_mode(studio, tmp_path):
         studio.post(f"/api/songs/{tune}/stop")
     assert 0 < left["fast"] < left["quality"] / 2
     studio.post(f"/api/songs/{slow}/stop")
+
+
+@pytest.mark.parametrize("given, used", [(None, "127.0.0.1"), ("0.0.0.0", "0.0.0.0")])
+def test_the_studio_listens_on_this_computer_unless_told_otherwise(
+    workspace, monkeypatch, tmp_path, given, used
+):
+    from music_maker.studio import serve
+
+    (tmp_path / "index.html").write_text("pages")
+    monkeypatch.setattr(serve, "PAGES", tmp_path)
+    monkeypatch.setattr(serve, "in_use", lambda port: False)
+    started = {}
+    monkeypatch.setattr(serve.uvicorn, "run", lambda app, **options: started.update(options, app=app))
+    monkeypatch.delenv("MUSIC_MAKER_HOST", raising=False)
+    if given:
+        monkeypatch.setenv("MUSIC_MAKER_HOST", given)
+    call("studio", "--no-browser")
+    assert started["host"] == used
+    # Other computers and other websites are refused whatever the address.
+    with TestClient(started["app"], base_url="http://127.0.0.1:4310") as client:
+        assert client.get("/api/songs").status_code == 200
+        assert client.get("/api/songs", headers={"Host": "192.168.1.20:4310"}).status_code == 403
+        assert client.get("/api/songs", headers={"Origin": "https://example.com"}).status_code == 403
 
 
 def test_the_worker_ends_with_the_server(workspace, tmp_path):

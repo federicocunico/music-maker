@@ -1,6 +1,6 @@
 import pytest
 
-from music_maker import doctor
+from music_maker import config, doctor
 from music_maker.models import registry
 
 
@@ -12,6 +12,9 @@ def healthy(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor.shutil, "which", lambda tool: tool)
     monkeypatch.setattr(doctor, "node_version", lambda: 22)
     monkeypatch.setattr(doctor, "gpu", lambda: ("Test GPU", 24))
+    monkeypatch.setattr(doctor, "gpu_works", lambda: None)
+    monkeypatch.setattr(doctor, "nvidia_card", lambda: ("Test GPU", "610.88"))
+    monkeypatch.setattr(doctor, "memory_gb", lambda: 32)
     monkeypatch.setattr(doctor, "free_gb", lambda path: 100)
     monkeypatch.setattr(registry, "muscriptor_cached", lambda: False)
     monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "downloaded"))
@@ -58,3 +61,80 @@ def test_missing_access_shows_the_page_and_the_fallback(monkeypatch):
     monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "access not granted"))
     check = doctor.check_muscriptor()
     assert check.state == "warning" and "fallback" in check.detail and registry.MUSCRIPTOR_PAGE in check.fix
+
+
+@pytest.mark.parametrize(
+    "outside, expected",
+    [
+        ("workspace", "workspace/tune/exports"),
+        ("/home/me/songs", "/home/me/songs/tune/exports"),
+        (r"D:\Songs", r"D:\Songs\tune\exports"),
+        ("D:/Songs", r"D:\Songs\tune\exports"),
+    ],
+)
+def test_a_container_names_folders_as_the_computer_does(monkeypatch, tmp_path, outside, expected):
+    monkeypatch.setenv("MUSIC_MAKER_WORKSPACE", str(tmp_path))
+    here = tmp_path / "tune" / "exports"
+    monkeypatch.delenv("MUSIC_MAKER_SHOWN_WORKSPACE", raising=False)
+    assert config.shown(here) == str(here)
+    monkeypatch.setenv("MUSIC_MAKER_SHOWN_WORKSPACE", outside)
+    assert config.shown(here) == expected
+    assert config.shown(tmp_path.parent) == str(tmp_path.parent)  # not a song: left as it is
+
+
+def test_fixes_fit_the_container(monkeypatch):
+    monkeypatch.setattr(doctor, "gpu", lambda: None)
+    monkeypatch.setattr(doctor, "nvidia_card", lambda: None)
+    monkeypatch.setattr(doctor, "free_gb", lambda path: 1)
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "not signed in"))
+    monkeypatch.delenv("MUSIC_MAKER_SHOWN_WORKSPACE", raising=False)
+    native = " ".join(c.fix for c in doctor.run_checks())
+    assert "uv run hf auth login" in native and "MUSIC_MAKER_MODELS" in native and "docker" not in native
+    monkeypatch.setenv("MUSIC_MAKER_SHOWN_WORKSPACE", "workspace")
+    inside = " ".join(c.fix for c in doctor.run_checks())
+    assert "make docker-login" in inside and "MM_MODELS" in inside and "GPU=1" in inside
+    assert "uv run" not in inside
+
+
+@pytest.mark.parametrize(
+    "driver, cuda, words, fix",
+    [
+        ("610.88", None, "made for the CPU only", "uv sync"),
+        ("470.10", "12.8", "470.10 is too old", "525 or newer"),
+        ("610.88", "12.8", "cannot reach it", "restart"),
+    ],
+)
+def test_a_card_that_pytorch_cannot_use_is_reported(monkeypatch, driver, cuda, words, fix):
+    import torch
+
+    monkeypatch.setattr(doctor, "gpu", lambda: None)
+    monkeypatch.setattr(doctor, "nvidia_card", lambda: ("GeForce", driver))
+    monkeypatch.setattr(torch.version, "cuda", cuda)
+    check = doctor.check_gpu()
+    assert check.state == "warning" and "GeForce" in check.detail and words in check.detail
+    assert "CPU will be used" in check.detail and fix in check.fix
+
+
+def test_a_card_that_fails_when_used_is_a_problem(monkeypatch):
+    monkeypatch.setattr(doctor, "gpu_works", lambda: "no kernel image is available")
+    check = doctor.check_gpu()
+    assert check.state == "problem" and "no kernel image" in check.detail and "GPU=0" in check.fix
+
+
+@pytest.mark.parametrize("found, device", [(("Test GPU", 24), "cuda"), (None, "cpu")])
+def test_too_little_memory_names_the_setting(monkeypatch, found, device):
+    needed = doctor.MIN_MEMORY_GB[device]
+    monkeypatch.setattr(doctor, "gpu", lambda: found)
+    monkeypatch.setattr(doctor, "memory_gb", lambda: needed)
+    assert doctor.check_memory().state == "ok"
+    monkeypatch.setattr(doctor, "memory_gb", lambda: needed - 2)
+    monkeypatch.setattr(doctor, "in_wsl", lambda: True)
+    check = doctor.check_memory()
+    assert check.state == "warning" and f"limited to {needed - 2} GB" in check.detail
+    assert (
+        f"needs {needed}" in check.detail
+        and ".wslconfig" in check.fix
+        and "stops all containers" in check.fix
+    )
+    monkeypatch.setattr(doctor, "in_wsl", lambda: False)
+    assert ".wslconfig" not in doctor.check_memory().fix

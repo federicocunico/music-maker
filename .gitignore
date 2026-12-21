@@ -1,5 +1,7 @@
 # Songs, generated projects and model weights stay local
-/workspace/
+/workspace/*
+# Kept so that Docker does not create the folder as root.
+!/workspace/.gitkeep
 /models/
 /data/**
 !/data/.gitkeep
@@ -22,3 +24,8 @@ __pycache__/
 .ruff_cache/
 .hypothesis/
 dist/
+/build/
+/installer/
+
+# Local choices for Docker Compose, and possibly a token
+.env

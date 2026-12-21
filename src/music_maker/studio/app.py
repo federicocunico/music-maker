@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .. import checkpoints, song
-from ..config import MODES, REPO
+from ..config import MODES, REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
 from ..pipeline import Decisions
@@ -355,7 +355,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     @app.post("/api/songs/{name}/versions/{version}/export")
     def export_version(project: Song, version: str) -> dict:
         files = review.export_version(project, version)
-        return {"folder": str(project.exports), "files": [f.name for f in files]}
+        return {"folder": shown(project.exports), "files": [f.name for f in files]}
 
     @app.get("/api/songs/{name}/references")
     def list_references(project: Song) -> list[dict]:

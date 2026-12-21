@@ -15,7 +15,7 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
-from .config import MODES, workspace_dir
+from .config import MODES, shown, workspace_dir
 from .project import ImportFailed, Project, find_project, list_projects
 from .storage import read_json, remove_tree
 
@@ -77,7 +77,7 @@ def run(
         if check.state == "problem":
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
     project = open_song(song)
-    console.print(f"[bold]{escape(project.info['title'])}[/]  {project.root}", soft_wrap=True)
+    console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
     # Always the most accurate way unless this run asks otherwise.
     advance(project, auto=auto, mode=mode or "quality", fallback=bool(fallback))
 
@@ -346,7 +346,7 @@ def summary(project: Project, files: list[Path], accepted: dict, seconds: float)
     report = read_json(project.stage_dir("arrange") / "report.json")
     console.rule("Tab ready")
     for file in files:
-        console.print(f"  {file}", soft_wrap=True)
+        console.print(f"  {shown(file)}", soft_wrap=True)
     console.print(
         f"{report['notes']} notes, {report['doubtful']} of them doubtful; {report['candidates']} weaker detections left out."
     )
@@ -360,11 +360,11 @@ def summary(project: Project, files: list[Path], accepted: dict, seconds: float)
         )
     if report["problems"]:
         places = sorted({(p["part"], p["bar"]) for p in report["problems"]})
-        shown = ", ".join(f"{part} bar {bar}" for part, bar in places[:8]) + (
+        listed = ", ".join(f"{part} bar {bar}" for part, bar in places[:8]) + (
             ", ..." if len(places) > 8 else ""
         )
         console.print(
-            f"[yellow]{len(report['problems'])} notes do not fit the instrument and were left out: {shown}.[/]"
+            f"[yellow]{len(report['problems'])} notes do not fit the instrument and were left out: {listed}.[/]"
         )
     for checkpoint, proposal in accepted.items():
         if proposal["uncertain"] or proposal["problem"]:
@@ -388,12 +388,18 @@ def studio(
     port: Annotated[int, typer.Option(help="Port on this computer.")] = 4310,
     browser: Annotated[bool, typer.Option(help="Open the page in the browser.")] = True,
     dev: Annotated[bool, typer.Option("--dev", help="Serve the pages from source, for development.")] = False,
+    host: Annotated[
+        str,
+        typer.Option(
+            envvar="MUSIC_MAKER_HOST", help="Address to listen on; the default is this computer only."
+        ),
+    ] = "127.0.0.1",
 ) -> None:
     """Open the studio: run songs, answer questions and correct tabs in the browser."""
     from .studio.serve import StudioError, serve
 
     try:
-        serve(workspace_dir(), port, browser, dev, console.print)
+        serve(workspace_dir(), port, browser, dev, console.print, host)
     except StudioError as e:
         raise fail(str(e)) from None
 
@@ -411,7 +417,7 @@ def status(
     for project in projects:
         rows = make_pipeline(project).status()
         if song:
-            console.print(f"[bold]{escape(project.info['title'])}[/]  {project.root}")
+            console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}")
             for name, state in rows:
                 console.print(f"  {TITLES[name]:<32} {state}")
         else:
@@ -676,6 +682,17 @@ def models() -> None:
             console.print(f"{name}...")
             registry.hub_file(registry.CRNN_REPO, name, registry.CRNN_REVISION)
     console.print("[green]All models are ready.[/]")
+
+
+@app.command(hidden=True)
+def welcome(
+    again: Annotated[bool, typer.Option("--again", help="Offer the sign-in even if it was skipped.")] = False,
+    skip: Annotated[bool, typer.Option("--skip", help="Skip without asking.")] = False,
+) -> None:
+    """First start of the installed program: sign in to the main model, or skip it."""
+    from . import welcome as first
+
+    first.welcome(console.print, console.input, again, skip)
 
 
 @app.command()

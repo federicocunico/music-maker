@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess
@@ -15,7 +16,7 @@ import uvicorn
 from ..config import REPO
 from .app import PAGES, create_app
 
-HOST = "127.0.0.1"
+HOST = "127.0.0.1"  # this computer only
 DEV_PORT = 4311
 
 
@@ -23,7 +24,15 @@ class StudioError(Exception):
     """The message is shown to the user."""
 
 
-def serve(workspace: Path, port: int, browser: bool, dev: bool, say: Callable[[str], None]) -> None:
+def serve(
+    workspace: Path, port: int, browser: bool, dev: bool, say: Callable[[str], None], host: str = HOST
+) -> None:
+    """Run the studio until it is closed.
+
+    ``host`` is the address to listen on. A container listens on all of its own
+    and publishes the port to this computer alone. Requests that name another
+    host are refused in either case.
+    """
     if not dev and not (PAGES / "index.html").exists():
         raise StudioError("The studio is not built yet. Run `make setup` first.")
     if in_use(port):
@@ -37,7 +46,9 @@ def serve(workspace: Path, port: int, browser: bool, dev: bool, say: Callable[[s
         npm = shutil.which("npm")
         if not npm:
             raise StudioError("npm was not found. It comes with Node.js.")
-        pages = subprocess.Popen([npm, "run", "dev", "--prefix", str(REPO / "web")])
+        pages = subprocess.Popen(
+            [npm, "run", "dev", "--prefix", str(REPO / "web")], env={**os.environ, "MUSIC_MAKER_HOST": host}
+        )
     url = f"http://{HOST}:{DEV_PORT if dev else port}"
     say(
         f"The studio is at [bold]{url}[/]. Press Ctrl+C to close it; a running song stops and can be resumed."
@@ -46,7 +57,7 @@ def serve(workspace: Path, port: int, browser: bool, dev: bool, say: Callable[[s
         threading.Timer(3 if dev else 1, webbrowser.open, [url]).start()
     try:
         uvicorn.run(
-            create_app(workspace), host=HOST, port=port, log_level="warning", timeout_graceful_shutdown=1
+            create_app(workspace), host=host, port=port, log_level="warning", timeout_graceful_shutdown=1
         )
     finally:
         if pages:

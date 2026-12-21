@@ -24,6 +24,20 @@ def in_model_order(labels: list[str]) -> list[str]:
     return sorted(set(labels), key=order.__getitem__)
 
 
+def same_everywhere():
+    """Calculate attention the same way on Windows and Linux.
+
+    PyTorch has the "flash" variant only on Linux. Its results differ in the
+    last digits, but every five seconds of music continue from the notes before
+    them, so one note in eight ended up different. Without it the notes are identical.
+    """
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    if device() != "cuda":
+        return contextlib.nullcontext()
+    return sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH])
+
+
 class Transcriber:
     """Holds the model on the GPU; use as a context manager to release it."""
 
@@ -67,7 +81,7 @@ class Transcriber:
         mono = np.pad(audio.mean(1, dtype=np.float32), (round(lead * rate), 0))
         wave = torch.from_numpy(mono)[None]
         found: dict[int, dict] = {}
-        with contextlib.redirect_stderr(io.StringIO()):
+        with contextlib.redirect_stderr(io.StringIO()), same_everywhere():
             for event in self._model.transcribe((wave, rate), instruments=labels and in_model_order(labels)):
                 if isinstance(event, NoteStartEvent):
                     found[event.index] = {

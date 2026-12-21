@@ -6,7 +6,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
     plugins: [vue(), alphaTab()],
     server: {
-        host: "127.0.0.1",
+        // The studio passes the address it listens on; a container needs all of its own.
+        host: process.env.MUSIC_MAKER_HOST ?? "127.0.0.1",
         port: 4311,
         strictPort: true,
         proxy: { "/api": "http://127.0.0.1:4310" },

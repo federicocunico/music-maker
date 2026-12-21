@@ -8,13 +8,15 @@ Expect a good draft, not a finished score: some notes will be wrong or missing, 
 
 - Windows 10/11 or Linux, with an NVIDIA GPU. 12 GB of memory or more is recommended.
 - About 20 GB of free disk space.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org), [ffmpeg](https://ffmpeg.org/download.html) and [git](https://git-scm.com/downloads). On Windows:
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and [ffmpeg](https://ffmpeg.org/download.html). On Windows:
 
   ```
-  winget install astral-sh.uv OpenJS.NodeJS.LTS Gyan.FFmpeg Git.Git
+  winget install astral-sh.uv OpenJS.NodeJS.LTS Gyan.FFmpeg
   ```
 
 - Optional: `make` (`winget install GnuWin32.Make` on Windows). Every command below also has a version without it.
+
+If you prefer not to install these, use [Docker](#with-docker) instead: it brings all of them.
 
 ## Quickstart
 
@@ -45,6 +47,42 @@ make studio
 ```
 
 The first run downloads the models (about 7 GB).
+
+## With Docker
+
+The same program in a container, with the same songs folder. It uses the NVIDIA GPU when there is one and the CPU otherwise.
+
+You need [Docker](https://docs.docker.com/get-started/get-docker/) 28 or newer and about 35 GB of free disk space. On Windows, use Docker Desktop with WSL2; for the GPU, a current NVIDIA driver on Windows is enough. On Linux, the GPU also needs the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+
+```
+make docker-setup
+make docker-login
+make docker-studio
+```
+
+The first command builds the container (about 4 GB of downloads). The second signs in to Hugging Face with a code; accept the terms of the [main model](https://huggingface.co/MuScriptor/muscriptor-large) first, or skip it to use the simpler models. Then open http://127.0.0.1:4310 and drop a song on the page. The first song downloads the models (about 7 GB).
+
+| With make | Without make | |
+| --- | --- | --- |
+| `make docker-setup` | `docker compose build` | Build, also after an update |
+| `make docker-login` | `docker compose run --rm --entrypoint hf app auth login` | Sign in to Hugging Face |
+| `make docker-doctor` | `docker compose run --rm app doctor` | Check the container: GPU, memory, models |
+| `make docker-models` | `docker compose run --rm app models` | Download all models now |
+| `make docker-studio` | `docker compose up` | Open the studio |
+| `make docker-run SONG="data/a.mp3"` | `docker compose run --rm app run "data/a.mp3"` | Make a tab in the terminal; the song must be in `data/` |
+| `make docker-auto SONG="data/a.mp3"` | `docker compose run --rm app run "data/a.mp3" --auto` | The same without questions |
+| `make docker-dev` | `docker compose -f compose.yaml -f compose.dev.yaml up --build --watch` | Work on the project at http://127.0.0.1:4311; changed files are used at once |
+| `make docker-test` | see the `Makefile` | Run the tests in the container |
+
+`DOCKER=1` is another way to write the same: `make dev DOCKER=1` is `make docker-dev`. `make` looks for the GPU by itself; add `GPU=0` or `GPU=1` to decide. Without make, the GPU has to be asked for: put `-f compose.yaml -f compose.gpu.yaml` after `docker compose`.
+
+Good to know:
+
+- Songs and tabs are in `workspace/`, as without Docker. Do not work on one song in both at the same time.
+- Models and the sign-in are in the Docker volume `music-maker-models`; `docker compose down` keeps them. To put them elsewhere, write a file named `.env` in this folder, for example with `MM_MODELS=D:/music-maker-models`. `MM_WORKSPACE` moves the songs and `MM_PORT` changes the port.
+- WSL2 takes half of the computer's memory unless `.wslconfig` says otherwise. If it is too little, `make docker-doctor` says what to write there.
+- Only this computer can open the studio.
+- Do not publish the image: some packages in it may not be redistributed.
 
 ## The studio
 
@@ -109,7 +147,8 @@ If you edited an exported file, the new export gets a different name and yours i
 | `make evaluate` | `uv run music-maker evaluate` | Measure accuracy on songs with known notes |
 | `make test` | `uv run pytest -q`, `npm test --prefix web` | Run the tests |
 | `make test-browser` | `npm run build --prefix web`, `npm run e2e --prefix web` | Try the studio in Chrome, without the models |
-| `make dev` | `uv run music-maker studio --dev` | Work on the studio's pages, with live reload |
+| `make dev` | `uv run music-maker studio --dev` | Start everything here with live reload, to work on the project |
+| `make installer` | `uv run python packaging/build.py --installer`, after `make setup` | Make the Windows installer in `installer/`; needs [Inno Setup](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) |
 | `make lint` | `uv run ruff check .` | Check the code style |
 | `make clean` | `uv run music-maker clean` | Delete intermediate results, never songs or tabs |
 

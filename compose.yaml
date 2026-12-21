@@ -1,0 +1,28 @@
+# The project in a container, for this computer only. It works everywhere, on the
+# CPU; compose.gpu.yaml adds the NVIDIA GPU. The Makefile chooses between them.
+name: music-maker
+
+services:
+  app:
+    build:
+      context: .
+      target: runtime
+    image: music-maker:local
+    init: true # a stopped run ends its worker too
+    user: "${MM_USER:-1000:1000}"
+    environment:
+      MUSIC_MAKER_HOST: 0.0.0.0 # inside the container; see ports
+      # Where the songs are outside the container, for messages.
+      MUSIC_MAKER_SHOWN_WORKSPACE: "${MM_WORKSPACE:-${MM_HERE:-}workspace}"
+      HF_TOKEN: # passed on only when it is set on this computer
+    volumes:
+      - "${MM_MODELS:-models}:/models"
+      - "${MM_WORKSPACE:-./workspace}:/app/workspace"
+      - ./data:/app/data:ro
+    ports:
+      - "127.0.0.1:${MM_PORT:-4310}:4310"
+    command: [studio, --no-browser]
+
+volumes:
+  models:
+    name: music-maker-models

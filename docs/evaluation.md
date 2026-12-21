@@ -262,3 +262,23 @@ A hand may now reach five frets between the 5th and the 15th, only for chords th
 cannot be played otherwise; octaves are left out before any other note; and a
 repeated chord is judged with its neighbours. GuitarSet stays at 0.766 and
 BabySlakh at 0.416 (it was 0.417).
+
+## Windows and the container
+
+The same song (6_Pacco, 2:36) was processed on Windows and in the container on 21
+December 2026, on the same RTX 3090, and compared with
+`uv run python scripts/compare_workspaces.py`. Every step is identical: the
+separated instruments, all 4,800 to 6,107 notes of each pass, the 5,449 notes of
+the tab, and the Guitar Pro and MIDI files. BabySlakh was therefore not repeated
+in the container.
+
+This needed one change. PyTorch has a variant of attention only on Linux, and with
+it the container heard about one note in eight differently. It is now switched off.
+
+| | Time | Most memory, without file cache |
+| --- | --- | --- |
+| Container, songs in a Docker volume | 30.7 min | 3.9 GB |
+| Container, songs in a Windows folder | 35.1 min | 4.3 GB |
+
+The two times are single runs on a computer that was also doing other work, and
+the second was made before that change, so they do not show what the folder costs.

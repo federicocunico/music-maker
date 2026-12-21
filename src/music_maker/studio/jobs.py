@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from ..config import shown
 from ..project import Project
 from ..storage import read_json, write_json
 
@@ -169,7 +170,9 @@ class Jobs:
         end(job.process)
         if job.state == "running":
             job.state = "failed"
-            job.error = f"The run ended unexpectedly. The details are in {job.project.root / 'run.log'}."
+            job.error = (
+                f"The run ended unexpectedly. The details are in {shown(job.project.root / 'run.log')}."
+            )
             self._changed(job)
 
 

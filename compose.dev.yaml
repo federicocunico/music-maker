@@ -1,0 +1,31 @@
+# Used together with compose.yaml to change the project: make docker-dev
+services:
+  app:
+    build:
+      target: dev
+    image: music-maker:dev
+    command: [studio, --dev, --no-browser]
+    ports:
+      - "127.0.0.1:4311:4311" # the pages, reloaded when they change
+    develop:
+      # Docker copies changed files into the container. It looks at them on this
+      # computer, because containers are not told about changes on Windows drives.
+      watch:
+        - action: sync # a run starts a new process, so the next one uses the change
+          path: ./src
+          target: /app/src
+          ignore: ["**/__pycache__/"]
+        - action: sync
+          path: ./web/src
+          target: /app/web/src
+        - action: sync
+          path: ./tests
+          target: /app/tests
+          ignore: ["**/__pycache__/"]
+        - action: rebuild
+          path: ./uv.lock
+        - action: rebuild
+          path: ./web/package-lock.json
+        - action: rebuild
+          path: ./exporter
+          ignore: [node_modules/]
