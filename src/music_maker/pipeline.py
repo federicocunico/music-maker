@@ -175,8 +175,10 @@ class Pipeline:
         )
 
     def _is_complete(self, stage: Stage, expected: str) -> bool:
-        manifest = self.project.stage_dir(stage.name) / MANIFEST
-        return manifest.exists() and read_json(manifest)["fingerprint"] == expected
+        try:
+            return read_json(self.project.stage_dir(stage.name) / MANIFEST)["fingerprint"] == expected
+        except (FileNotFoundError, PermissionError):
+            return False  # missing, or being replaced at this moment by a run in progress
 
     def _execute(self, stage: Stage, expected: str, decisions: dict[str, Any]) -> None:
         final = self.project.stage_dir(stage.name)

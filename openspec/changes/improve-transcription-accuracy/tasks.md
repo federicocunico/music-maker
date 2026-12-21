@@ -26,10 +26,10 @@
 
 ## 5. Several guitars
 
-- [ ] 5.1 Assemble test material with two guitars: synthetic panned, centred and doubled mixes, plus one real song chosen by the user; verify the true division is known for the synthetic ones
+- [x] 5.1 Assemble test material with two guitars: synthetic panned, centred and doubled mixes, plus one real song chosen by the user; verify the true division is known for the synthetic ones
 - [x] 5.2 Implement the division and ambiguous passages; verify on that material and record the results, including failures
 - [x] 5.3 Implement swap, merge and reassign by range in the studio; verify notes are unchanged
 
 ## 6. Integration checks
 
-- [ ] 6.1 Run the sample song and the two-guitar song with the final defaults; verify accuracy is not lower than the first report and update the limits in the README
+- [x] 6.1 Run the sample song and the two-guitar song with the final defaults; verify accuracy is not lower than the first report and update the limits in the README

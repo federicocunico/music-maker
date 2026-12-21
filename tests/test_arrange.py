@@ -95,6 +95,47 @@ def test_long_note_is_tied_across_the_bar_line():
 # --- fingering ---------------------------------------------------------------
 
 
+def test_a_wider_reach_is_used_only_up_the_neck_and_only_when_needed():
+    close = fingering.shapes([58, 62, 63, 67], GUITAR)  # B flat, D, E flat and G need five frets
+    assert close and all(
+        min(f for _, f in s if f) >= fingering.WIDE_FROM for s in close if 0 not in dict(s).values()
+    )
+    spans = [
+        max(f for _, f in s) - min(f for _, f in s)
+        for s in fingering.shapes([57, 60, 64], GUITAR)
+        if all(f for _, f in s)
+    ]
+    assert max(spans) <= fingering.MAX_SPAN
+
+
+def test_no_open_strings_inside_a_chord_far_up_the_neck():
+    high = [
+        [note(i, i, p) for i, p in enumerate(c)]
+        for c in ([60, 63, 67, 72], [55, 59, 62, 65], [60, 63, 67, 72])
+    ]
+    result, _ = fingering.assign(high, [0.25] * 3, GUITAR)
+    assert all(n["fret"] for n in result[1])
+
+
+def test_an_octave_is_left_out_before_another_note_of_the_chord():
+    chord = [
+        {**note(i, 0, p), "confidence": c}
+        for i, (p, c) in enumerate([(55, 0.9), (59, 0.5), (62, 0.8), (65, 0.8), (67, 0.9)])
+    ]
+    [kept], problems = fingering.assign([chord], [0], GUITAR)
+    assert {n["pitch"] % 12 for n in kept} == {7, 11, 2, 5} and [p["pitch"] % 12 for p in problems] == [7]
+
+
+def test_repeated_chords_leave_out_the_same_note():
+    pitches = [55, 59, 62, 65, 67, 74]  # too many to play at once
+    chords = [
+        [{**note(10 * i + k, i, p), "confidence": 0.8 - 0.1 * ((i + k) % 3)} for k, p in enumerate(pitches)]
+        for i in range(8)
+    ]
+    result, problems = fingering.assign(chords, [0.25] * 8, GUITAR)
+    assert problems and len({tuple(n["pitch"] for n in chord) for chord in result}) == 1
+
+
 @settings(max_examples=60, deadline=None)
 @given(st.lists(st.lists(st.integers(36, 90), min_size=1, max_size=7, unique=True), min_size=1, max_size=12))
 def test_positions_reproduce_pitches(chords):
@@ -104,7 +145,8 @@ def test_positions_reproduce_pitches(chords):
         assert all(GUITAR[n["string"]] + n["fret"] == n["pitch"] for n in chord)
         assert len({n["string"] for n in chord}) == len(chord)
         frets = [n["fret"] for n in chord if n["fret"]]
-        assert not frets or max(frets) - min(frets) <= fingering.MAX_SPAN
+        wider = 1 if frets and min(frets) >= fingering.WIDE_FROM else 0
+        assert not frets or max(frets) - min(frets) <= fingering.MAX_SPAN + wider
     assert sum(map(len, result)) + len(problems) == sum(map(len, chords))  # nothing vanishes silently
 
 

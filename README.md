@@ -146,9 +146,9 @@ A note is right when its pitch is right and it starts within 50 ms of the real o
 
 ## Limits
 
-- A second guitar is not found by itself: add it to the lineup, and its notes are divided from the first one's by where they sit between left and right. Guitars that are not panned apart are not divided; their notes stay in one part, and the Parts screen lets you move, swap or merge bars. Several wind instruments are one part unless you name them.
+- A second guitar is not found by itself: add it to the lineup. Its notes are divided from the first one's only when the two sit clearly apart between left and right, and on the real songs tried so far that was never clear enough. Otherwise all the notes stay in one part, and the Parts screen lets you move, swap or merge bars. Several wind instruments are one part unless you name them.
 - Bends, slides, hammer-ons, pull-offs, vibrato and palm mutes are suggested in the Check panel and written only when you accept them. They were measured on synthetic strings, which are easier than real ones.
-- Strings and frets are a playable suggestion, not necessarily the ones used in the recording.
+- Strings and frets are a playable suggestion, not necessarily the ones used in the recording. When a chord cannot be played by one hand, the notes that do not fit are left out, octaves first.
 - The shortest notes are sixteenths and eighth-note triplets.
 - Vocals, toms and cymbals are less reliable than the other parts.
 - Expect mistakes. On songs with known notes, about three written notes in four were right. Four real notes in five were found when a guitar played alone, and three in five in full songs. About one right note in three was given to the wrong instrument. See [docs/evaluation.md](docs/evaluation.md).

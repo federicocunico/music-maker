@@ -103,8 +103,11 @@ def compare(score: dict, found: dict, with_audio: bool) -> list[str]:
 
 
 def shape(beat: dict) -> tuple:
-    """What must survive the file format: note value and notes."""
-    notes = sorted((n.get("percussion", n.get("pitch")), n["tie"]) for n in beat["notes"])
+    """What must survive the file format: note value and notes, with string and fret when there are any."""
+    notes = sorted(
+        (n.get("percussion", n.get("pitch")), n["tie"], n.get("string", -1), n.get("fret", -1))
+        for n in beat["notes"]
+    )
     return beat["value"], beat["dots"], beat["tuplet"], notes
 
 

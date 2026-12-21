@@ -54,6 +54,21 @@ def test_second_run_does_no_work(project):
     assert fake.calls == [] and outcome.ran == [] and len(outcome.reused) == 4
 
 
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_a_stage_replaced_while_it_is_looked_at_counts_as_not_done(project, monkeypatch, error):
+    fake = Fake()
+    make(project, fake).run(auto=True)
+
+    def vanished(path):
+        if path.name == "manifest.json":
+            raise error(path)
+        return read_json(path)
+
+    monkeypatch.setattr("music_maker.pipeline.read_json", vanished)
+    pipeline = make(project, fake)
+    assert not any(pipeline._is_complete(stage, "any") for stage in pipeline.stages)
+
+
 def test_guided_waits_then_continues_after_confirmation(project):
     fake = Fake()
     outcome = make(project, fake).run()

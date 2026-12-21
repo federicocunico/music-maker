@@ -206,13 +206,59 @@ With the final rule, on real material:
 | 6_Pacco (stereo) | one guitar, a second added to the lineup by hand | left to you: right, there is one |
 | BabySlakh Track00005 (mono) | steel acoustic and overdriven | left to you |
 | BabySlakh Track00012 (mono) | two muted electrics | left to you |
+| Great British Summer (stereo) | an acoustic recorded twice, left and right, and an electric with another part in the middle | left to you |
 
-Not measured yet: a real stereo song with two guitars, the case the division is
-made for. Failures to expect there:
+The last one is a song of the album published as
+[AlbumDB](https://zenodo.org/records/19683001) (Tom McKenzie, CC BY 4.0), whose
+separate tracks tell which guitar plays each note. Two of those tracks, with
+different parts, were also placed at chosen positions, without any separation:
 
-- a guitar recorded twice and panned apart (double tracking) sounds in the
-  middle and should come out as a doubled passage, a question on the Parts
-  screen; with the two takes slightly out of time the transcription may give
-  both notes, and then they would be divided into two almost equal parts;
-- the division uses the guitar and "other" stems, so a keyboard panned to one
-  side can pull guitar notes towards it.
+| Acoustic and electric at | Result | Right if notes were simply cut by side |
+| --- | --- | --- |
+| -0.8 and +0.8 | left to you | 97% |
+| -0.4 and +0.4 | left to you | 97% |
+| -0.2 and +0.2 | left to you | 97% |
+| both in the middle | left to you | - |
+
+So on real playing the division gives up even where the position would be enough.
+Two guitars that strum all the time pull each other's notes towards the middle,
+and the whole song then counts as unclear. The rule was kept, because nothing
+measured tells this case safely from one guitar with a wide sound: the two groups
+of notes are 0.64 apart with the pair at -0.4 and +0.4, and 0.54 apart in 6_Pacco,
+where dividing would split one guitar at random. In practice, expect to divide two
+guitars by hand on the Parts screen.
+
+### Giving notes to instruments
+
+On the 16 BabySlakh songs, 81% of the right notes go to the right instrument,
+counting only instruments that are in the lineup. Fifteen variants of the rule,
+in these groups, were compared on 21 December 2026, and none was better:
+
+| Rule | Right instrument |
+| --- | --- |
+| now | 80.5% |
+| less weight to the instrument heard in the stem | 78.0-78.8% |
+| less weight to the energy in each stem | 78.5-78.9% |
+| notes struck together stay together | 79.8-80.1% |
+| no trust in a stem that is silent while the instrument is heard | 78.7-79.3% |
+| neighbours up to a wider interval | 79.5% |
+
+Most of the errors are keyboards written as guitar. The rule can still split a
+chord between two parts where the separation put a guitar in the "other" stem, as
+in 6_Pacco, bars 42 to 64: look there for the questions of the Parts screen.
+
+### Chords that a hand cannot hold
+
+A chord that does not fit on the neck loses notes. In 6_Pacco, before and after
+the change of 21 December 2026:
+
+| | Before | After |
+| --- | --- | --- |
+| Guitar notes left out | 226 | 174 |
+| of which not an octave of a note that stays | 152 | 38 |
+| Chords above the 15th fret | 8 | 3 |
+
+A hand may now reach five frets between the 5th and the 15th, only for chords that
+cannot be played otherwise; octaves are left out before any other note; and a
+repeated chord is judged with its neighbours. GuitarSet stays at 0.766 and
+BabySlakh at 0.416 (it was 0.417).

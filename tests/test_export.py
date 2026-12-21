@@ -1,3 +1,4 @@
+import copy
 import shutil
 import subprocess
 
@@ -62,6 +63,20 @@ def test_compare_notices_a_changed_note(score):
     broken = [dict(t) for t in score["tracks"]]
     broken[0]["bars"] = [[], *broken[0]["bars"][1:]]
     assert export.compare(score, {**found, "tracks": broken}, with_audio=False) == ["Guitar: bar 1 differs"]
+
+
+def test_compare_notices_a_note_on_another_string(score):
+    moved = copy.deepcopy(score["tracks"])
+    first = next(n for bar in moved[0]["bars"] for beat in bar for n in beat["notes"])
+    first["string"], first["fret"] = first["string"] + 1, first["fret"] + 5
+    found = {
+        "bars": len(score["tempos"]),
+        "beats_per_bar": 4,
+        "audio_bytes": 0,
+        "sync_ms": [],
+        "tracks": moved,
+    }
+    assert export.compare(score, found, with_audio=False) == ["Guitar: bar 1 differs"]
 
 
 def test_midi_has_the_same_notes(tmp_path, score):

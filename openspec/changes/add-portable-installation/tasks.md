@@ -1,0 +1,53 @@
+# Tasks
+
+Groups 1 to 4 give a complete container setup. Groups 5 and 6 are the client and can wait.
+
+GPU runs, image builds and downloads need a computer that is not busy with another song. Check free disk space first; never delete Docker data of other projects.
+
+## 1. Image
+
+- [ ] 1.1 Write the `Dockerfile` (`runtime` and `dev`) and `.dockerignore`, and build it from the current lock file; verify `music-maker --help`, `node --version`, `ffmpeg -version` and importing torch, audio_separator, muscriptor, adtof_pytorch and hf_midi_transcription in the container, and record the size and build time in design.md
+- [ ] 1.2 Replace the three git dependencies with archives of the same commits; verify that the installed files are identical on Windows and in the image, that `uv sync` works with git removed from `PATH`, and that the native tests pass. Keep the git links if the files differ
+- [ ] 1.3 Verify with a planted fake token, model and song in the build folder that neither the image files nor `docker history --no-trunc` contain them; add this as a script the developer can repeat
+- [ ] 1.4 Run the Python and page tests in the `dev` image; verify that they pass, or fix or skip with a reason each test that is tied to Windows
+
+## 2. Compose, data and studio
+
+- [ ] 2.1 Add `--host` and `MUSIC_MAKER_HOST` to the studio, with `127.0.0.1` as default, and an address setting for the development server; verify with tests that the default is unchanged and that foreign `Host` and `Origin` headers are still refused when listening on all interfaces
+- [ ] 2.2 Write `compose.yaml` and `compose.gpu.yaml` with the volumes, the user id, `init` and the port on `127.0.0.1`; verify with `docker compose config`, and that the port refuses a connection to the computer's network address
+- [ ] 2.3 Process the sample song on the GPU in the container; verify that `doctor` names the GPU and the tab is exported, and record time, GPU memory and peak container memory next to a native run
+- [ ] 2.4 Verify that models, sign-in and songs survive `docker compose down` and a rebuild, and that exported files can be deleted by the normal user on Windows and on Linux
+- [ ] 2.5 Show folders outside the container in the studio, the terminal and `run.log` messages, and container fixes in `doctor`; verify with tests for both settings
+- [ ] 2.6 Measure the same song with the workspace in a Windows folder and in a volume; record both times and apply the 5% rule from the design to the README
+- [ ] 2.7 Add the `docker-*` targets with GPU detection and `GPU=0/1`; verify in cmd, PowerShell and sh with GNU Make 3.81, that `make help` works without Docker, and that every target has an equivalent in the README
+
+## 3. CPU
+
+- [ ] 3.1 Measure each step on the CPU on one minute of music, in quality, fast and fallback, with peak memory; record the table with the processor's name in `docs/`, and replace "hours" in `doctor` with what was measured
+- [ ] 3.2 Show the expected time and the quicker choices before a CPU run in the terminal and the studio, and keep remembered step times apart by device; verify with tests that mode and models do not change, and that automatic runs show the message without waiting for an answer
+- [ ] 3.3 Make `doctor` report a GPU that PyTorch cannot use, and memory below the measured need with the `.wslconfig` setting; verify with simulated values
+- [ ] 3.4 Start the container on a computer without an NVIDIA GPU, or record in design.md that none was available and what is therefore unproven; verify that detection picks the CPU and the studio opens. On this computer verify the same with `GPU=0`
+
+## 4. Same results, development and quickstart
+
+- [ ] 4.1 Write `scripts/compare_workspaces.py`; verify with tests for identical songs, one moved, one missing and one added note, and different audio
+- [ ] 4.2 Compare a native and a container run of the sample song, each from an empty workspace; record the result per step in `docs/evaluation.md`
+- [ ] 4.3 If notes differ, run the BabySlakh comparison in both and apply the rule in the design; record both tables. If they do not differ, note that this was not needed
+- [ ] 4.4 Add `docker-dev` with `compose watch`; verify on Windows that a changed page appears without a rebuild and that changed pipeline code is used by the next run
+- [ ] 4.5 Write the container quickstart in the README: driver, Docker 28 or newer, disk, memory, sign-in, first song, and that the image must not be published; verify by following it literally from a fresh clone with an empty models volume, and record the number of steps and minutes
+- [ ] 4.6 Verify the native installation on Windows from a fresh clone: `make setup`, `make doctor`, `make test`, and a finished song that is reused without recomputing
+
+## 5. Client: program folder
+
+- [ ] 5.1 Write `packaging/build.py`, which collects uv, `node.exe`, source, lock file, pages and exporter into one folder, with `components.json` and the licence notices; verify that an unlisted file stops the build, and that the folder contains no model, ffmpeg, PyTorch or package without a licence
+- [ ] 5.2 Write the launcher: GPU and driver check, locked packages, ffmpeg with checksum, all inside the program's folders; verify with an empty `PATH` that it reaches the studio, that it continues after being interrupted, and that a changed file is refused
+- [ ] 5.3 Add the first start: terms of the main model, sign-in in the browser or skip, models, then the studio, with a Start menu entry to sign in later; verify both ways, with simulated access denied for skipping
+- [ ] 5.4 Compare a song made by the client with a native one using `scripts/compare_workspaces.py`; verify identical notes, because both are the same Windows packages
+
+## 6. Client: installer
+
+- [ ] 6.1 Write the Inno Setup script for the current user, with Start menu entries, the Microsoft runtime only when missing, and an uninstaller; verify that no administrator rights are asked when the runtime is present
+- [ ] 6.2 Install on a clean Windows 11 without developer tools (a virtual machine or Windows Sandbox is enough to reach the studio; the GPU needs a real computer); verify each scenario of `client-distribution`, and record which ones ran on a GPU
+- [ ] 6.3 Verify an update over an older version and an uninstall: songs, edits, models and sign-in behave as in the spec
+- [ ] 6.4 Document the client in the README for people who do not develop: requirements, size of the first download, the Windows warning, the terms of the models, where songs are; verify that someone who did not write it can follow it
+- [ ] 6.5 Once the user has chosen a licence for the repository, add it and prepare the release file with its checksum; verify that `components.json` is complete. Publishing needs a separate go-ahead

@@ -172,7 +172,11 @@ function read(path) {
               tie: note.isTieDestination,
               ...(staff.isPercussion
                 ? { percussion: drumPitch(track, note) }
-                : { pitch: note.realValueWithoutHarmonic }),
+                : {
+                    pitch: note.realValueWithoutHarmonic,
+                    // Strings count from the lowest, starting at 0, as in the score.
+                    ...(staff.showTablature ? { string: note.string - 1, fret: note.fret } : {}),
+                  }),
             })),
           })),
         ),

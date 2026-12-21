@@ -31,8 +31,10 @@ class VersionError(Exception):
 
 def score_id(project: Project) -> str | None:
     """Changes whenever the pipeline writes another tab."""
-    file = project.stage_dir("arrange") / MANIFEST
-    return read_json(file)["fingerprint"][:16] if file.exists() else None
+    try:
+        return read_json(project.stage_dir("arrange") / MANIFEST)["fingerprint"][:16]
+    except (FileNotFoundError, PermissionError):
+        return None  # missing, or being replaced at this moment by a run in progress
 
 
 def describe(project: Project) -> dict:
