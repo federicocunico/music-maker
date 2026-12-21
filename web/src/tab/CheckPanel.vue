@@ -1,14 +1,15 @@
 <script setup lang="ts">
 /** Doubtful notes one by one, and what was heard in this bar but not written. */
 import { computed, ref, watch } from "vue";
-import type { Mark } from "../api.ts";
+import type { Mark, Suggestion } from "../api.ts";
 import { count } from "../common.ts";
 import { beatName, noteName } from "../review/notes.ts";
 import type { Session } from "../review/session.ts";
+import TechniqueList from "./TechniqueList.vue";
 import { heardText, placeText } from "./words.ts";
 
-const props = defineProps<{ session: Session; passes: number }>();
-const emit = defineEmits<{ hear: [] }>();
+const props = defineProps<{ session: Session; passes: number; techniquesMissing: boolean; looking: boolean }>();
+const emit = defineEmits<{ hear: []; look: [] }>();
 
 const here = computed(() => props.session.state.tracks[props.session.state.track]);
 const marks = computed(() => (props.session.state.revision < 0 ? [] : props.session.marksHere()));
@@ -45,6 +46,21 @@ watch(
 );
 const moments = computed(() => (props.session.state.revision < 0 ? [] : props.session.candidatesIn(props.session.state.bar)));
 const shown = computed(() => (all.value ? moments.value : moments.value.slice(0, 3)));
+// --- repeated bars ---
+
+const suggestions = computed(() => (props.session.state.revision < 0 ? [] : props.session.suggestionsIn(props.session.state.bar)));
+/** On songs with known notes these were right two times in three; the others rarely, because musicians vary. */
+const likely = computed(() => suggestions.value.filter((s) => s.elsewhere));
+const unlikely = computed(() => suggestions.value.filter((s) => !s.elsewhere));
+const showUnlikely = ref(false);
+const listed = computed(() => (showUnlikely.value ? [...likely.value, ...unlikely.value] : likely.value));
+const partName = (id: string) => props.session.score.tracks[props.session.trackIndex(id)]?.name ?? id;
+const pitchName = (pitch: number) => noteName(pitch, false);
+function barList(s: Suggestion): string {
+    const numbers = s.bars.map((b) => b + 1);
+    return numbers.length > 4 ? `${numbers.slice(0, 3).join(", ")} and ${numbers.length - 3} more` : numbers.join(", ").replace(/, (\d+)$/, " and $1");
+}
+
 const denominator = computed(() => props.session.score.masterBars[props.session.state.bar]?.timeSignatureDenominator ?? 4);
 </script>
 
@@ -76,6 +92,45 @@ const denominator = computed(() => props.session.score.masterBars[props.session.
             The computer was not sure about these notes. Step through them with Next: playback moves along, so you can decide by ear.
         </p>
         <p v-else class="small">Nothing left to check in this part.</p>
+
+        <TechniqueList :session="session" :missing="techniquesMissing" :looking="looking" @look="emit('look')" />
+
+        <section v-if="suggestions.length" class="left" aria-label="Suggestions from repeated bars">
+            <h3>This bar repeats others</h3>
+            <ul class="stacked">
+                <li v-for="s in listed" :key="s.id">
+                    <span class="small">
+                        At beat {{ beatName(s.tick, denominator) }}, bars {{ barList(s) }} have <strong class="mono">{{ pitchName(s.pitch) }}</strong
+                        >{{
+                            s.elsewhere
+                                ? `; here it is written in ${partName(s.elsewhere.track)}`
+                                : s.was === null
+                                  ? "; this bar has nothing"
+                                  : `; this bar has ${pitchName(s.was)}`
+                        }}. {{ s.support }} of {{ s.of }} alike bars.
+                    </span>
+                    <span class="row pair">
+                        <button type="button" class="button" @click="session.takeSuggestion(s)">
+                            {{ s.elsewhere ? "Move it here:" : s.was === null ? "Add" : "Change to" }} {{ pitchName(s.pitch) }}
+                        </button>
+                        <button type="button" class="button quiet" :aria-label="`Keep bar ${session.state.bar + 1} as it is at beat ${beatName(s.tick, denominator)}`" @click="session.declineSuggestion(s)">
+                            Keep as is
+                        </button>
+                    </span>
+                </li>
+            </ul>
+            <div v-if="unlikely.length" class="stack">
+                <p v-if="showUnlikely" class="small soft">
+                    These are usually real variations. On songs with known notes, only one missing note in seven and one different note in twenty were
+                    mistakes. Listen before you take one.
+                </p>
+                <div>
+                    <button type="button" class="button quiet" :aria-expanded="showUnlikely" @click="showUnlikely = !showUnlikely">
+                        {{ showUnlikely ? "Hide" : "Show" }} {{ unlikely.length }} {{ unlikely.length === 1 ? "difference" : "differences" }} that may be on purpose
+                    </button>
+                </div>
+            </div>
+        </section>
 
         <section v-if="moments.length" class="left">
             <h3>Heard in bar {{ session.state.bar + 1 }} but left out</h3>
@@ -149,6 +204,10 @@ li {
     padding: 8px 0;
     border-top: 1px solid var(--line);
 }
+.stacked li {
+    flex-direction: column;
+    align-items: flex-start;
+}
 .notes {
     gap: 4px;
 }
@@ -166,5 +225,9 @@ li {
 }
 .left .quiet {
     padding: 0;
+}
+.pair {
+    flex: 0 0 auto;
+    gap: 10px;
 }
 </style>

@@ -60,7 +60,7 @@ def test_inactive_stems_are_not_proposed():
         ([], "at least one"),
         ([{"id": "x", "kind": "kazoo"}], "kazoo"),
         ([entry("bass"), entry("bass")], "own id"),
-        ([entry("guitar"), {**entry("guitar"), "id": "g2"}], "once"),
+        ([entry("bass"), {**entry("bass"), "id": "b2"}], "Only guitars"),
     ],
 )
 def test_invalid_lineups(parts, text):
@@ -89,3 +89,15 @@ def test_safe_load_refuses_pickled_code(tmp_path):
     torch.save({"model": Payload()}, tmp_path / "bad.pth")
     with registry.safe_torch_load(), pytest.raises(pickle.UnpicklingError):
         torch.load(tmp_path / "bad.pth", weights_only=False)
+
+
+def test_a_second_guitar_is_welcome():
+    from music_maker.edits import edit
+
+    two = edit("lineup", {"parts": [entry("guitar"), entry("bass")]}, "+guitar", {})
+    assert [(p["id"], p["name"]) for p in two["parts"]] == [
+        ("guitar", "Guitar 1"),
+        ("bass", "Bass"),
+        ("guitar-2", "Guitar 2"),
+    ]
+    assert check(two, {}) is None

@@ -63,7 +63,7 @@ export interface RhythmValue {
 }
 
 export interface Operation {
-    op: "reassign" | "merge" | "remove";
+    op: "reassign" | "swap" | "copy" | "merge" | "remove";
     part: string;
     to?: string;
     start?: number;
@@ -85,6 +85,8 @@ export interface Doubt {
     to?: number;
     bars?: [number, number];
     notes?: number;
+    /** Doubled: the two guitars that may both play these bars. */
+    parts?: [string, string];
 }
 
 export interface AnswerView<V> {
@@ -132,6 +134,37 @@ export interface Candidate extends Mark {
     unplayable: boolean;
 }
 
+/** What most repetitions of a bar have here, and this bar does not. */
+export interface Suggestion {
+    id: string;
+    track: string;
+    bar: number;
+    tick: number;
+    length: number;
+    pitch: number;
+    /** The pitch written now; null when a note is missing. */
+    was: number | null;
+    support: number;
+    of: number;
+    bars: number[];
+    /** The part where a missing note is written now. Missing in versions saved before. */
+    elsewhere?: { track: string; tick: number } | null;
+}
+
+export type Technique = "bend" | "slide" | "hammer" | "pull" | "vibrato" | "palm_mute";
+
+/** A playing technique heard in the stem, on one note or joining two. */
+export interface TechniqueSuggestion {
+    id: string;
+    track: string;
+    technique: Technique;
+    /** `place` is the string and fret the technique needs, when the tab has the note elsewhere. */
+    notes: { bar: number; tick: number; pitch: number; place: [number, number] | null }[];
+    confidence: number;
+    /** Semitones of a bend. */
+    amount: number;
+}
+
 export interface ScoreInfo {
     score: string;
     title: string;
@@ -141,6 +174,8 @@ export interface ScoreInfo {
     tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null }[];
     marks: Mark[];
     candidates: Candidate[];
+    suggestions: Suggestion[];
+    techniques: TechniqueSuggestion[];
 }
 
 export interface Version {
@@ -153,9 +188,22 @@ export interface Version {
 export interface Review {
     marks: Mark[];
     candidates: Candidate[];
+    /** Missing in versions saved before suggestions existed. */
+    suggestions?: Suggestion[];
+    techniques?: TechniqueSuggestion[];
+    rejected?: string[];
     barTimes: number[];
     tracks: { id: string; kind: string }[];
     passes: number;
+}
+
+export interface ReferenceInfo {
+    id: string;
+    source: "marked" | "imported" | "dataset";
+    label: string;
+    bars: [number, number] | null;
+    tracks: string[] | null;
+    count: number;
 }
 
 export interface SyncPoint {
@@ -210,6 +258,23 @@ export const api = {
         call<{ id: string }>(`${at(id)}/versions`, "POST", body),
     export: (id: string, version: string) =>
         call<{ folder: string; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
+    retry: (id: string, body: { first: number; last: number; source: string; kinds: string[] }) =>
+        call<{ bar: number; tick: number; length: number; pitch: number }[]>(`${at(id)}/retry`, "POST", body),
+    references: (id: string) => call<ReferenceInfo[]>(`${at(id)}/references`),
+    markReference: (id: string, body: { gp: string; barTimes: number[]; kinds: string[]; first: number; last: number; tracks: string[] }) =>
+        call<ReferenceInfo>(`${at(id)}/references`, "POST", body),
+    removeReference: (id: string, reference: string) => call<unknown>(`${at(id)}/references/${reference}`, "DELETE"),
+    async importReference(id: string, file: File, firstBar: number): Promise<ReferenceInfo> {
+        const answer = await fetch(`/api${at(id)}/references/import?filename=${encodeURIComponent(file.name)}&first_bar=${firstBar}`, {
+            method: "POST",
+            body: file,
+        }).catch(() => null);
+        const data = await answer?.json().catch(() => null);
+        if (!answer?.ok) {
+            throw new Error(typeof data?.detail === "string" ? data.detail : "The tab could not be imported.");
+        }
+        return data as ReferenceInfo;
+    },
     exportUrl: (id: string, file: string) => `/api${at(id)}/exports/${encodeURIComponent(file)}`,
 
     async tab(id: string, version: string): Promise<Uint8Array> {

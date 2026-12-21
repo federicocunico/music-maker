@@ -110,3 +110,6 @@ TUNINGS: dict[str, tuple[str, tuple[int, ...]]] = {
     "bass-5-string": ("bass", (23, 28, 33, 38, 43)),
 }
 MAX_FRET = 24
+
+# Instruments a lineup may have more than once; their notes are divided in parts.
+REPEATABLE = ("guitar",)

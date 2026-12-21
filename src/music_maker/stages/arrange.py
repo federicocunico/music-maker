@@ -12,11 +12,13 @@ from ..pipeline import Context
 from ..storage import read_json, write_json
 from ..types import KINDS, PERCUSSION
 from .consensus import family_of
-from .parts import apply_operations, open_strings, removed_parts
+from .parts import apply_operations, copies, open_strings, removed_parts
 
 # Below this confidence a note in the tab is worth a second look.
 DOUBTFUL = 0.6
 KEEP = ("id", "pitch", "confidence", "string", "fret")
+# Notes copied into a second part get their id plus this.
+COPY = 1_000_000
 
 
 def run(ctx: Context) -> None:
@@ -32,6 +34,7 @@ def build(data: dict, assignment: dict, decision: dict, grid: Grid, title: str) 
     notes = data["notes"]
     operations = decision.get("operations", [])
     owner = apply_operations(notes, assignment, operations)
+    copied = copies(notes, assignment, operations)
     accepted = [i for i, n in enumerate(notes) if n["accepted"]]
     onsets = np.array([notes[i]["onset"] for i in accepted])
     shift = quantize.timing_shift(grid.position(onsets)) if accepted else 0.0
@@ -49,6 +52,13 @@ def build(data: dict, assignment: dict, decision: dict, grid: Grid, title: str) 
             for i in accepted
             if owner[i] == part["id"]
         ]
+        # A copy has its own id, so that each note of the tab can still be named.
+        mine += [
+            {"id": COPY + i, **{k: notes[i][k] for k in ("onset", "offset", "pitch", "confidence")}}
+            for i, to in copied
+            if to == part["id"] and notes[i]["accepted"]
+        ]
+        mine.sort(key=lambda n: (n["onset"], n["pitch"]))
         track, trouble = pitched_track(part, mine, grid, shift)
         problems += [{"part": part["id"], "bar": grid.bar_of(p["onset"]), **p} for p in trouble]
         tracks.append(track)

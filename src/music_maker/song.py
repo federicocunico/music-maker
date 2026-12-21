@@ -7,7 +7,7 @@ from collections.abc import Callable
 from .models import registry
 from .pipeline import Event, Pipeline, Stage
 from .project import Project
-from .stages import arrange, consensus, export, lineup, parts, rhythm, separate, transcribe
+from .stages import arrange, consensus, export, lineup, parts, rhythm, separate, techniques, transcribe
 from .storage import read_json, write_json
 
 CHECKPOINTS = ("lineup", "rhythm", "parts")
@@ -48,6 +48,7 @@ STAGES = [
         version=3,
         needs=("separate", "notes_mix", "notes_lineup", "notes_shifted", "notes_stems", "drum_hits"),
         decisions=("lineup",),
+        extra=consensus.tuning_of,
     ),
     Stage(
         "parts",
@@ -60,7 +61,12 @@ STAGES = [
     ),
     Stage("arrange", arrange.run, version=3, needs=("consensus", "parts", "grid"), decisions=("parts",)),
     Stage("export", export.run, version=2, needs=("arrange",)),
+    # After the export, so that the tab is ready while techniques are still being looked for.
+    Stage("techniques", techniques.run, version=3, needs=("arrange", "separate")),
 ]
+
+# Stages the tab does not need: a song is ready without them.
+OPTIONAL = ("techniques",)
 
 TITLES = {
     "separate": "Separating instruments",
@@ -76,6 +82,7 @@ TITLES = {
     "parts": "Assigning notes to parts",
     "arrange": "Writing the tab",
     "export": "Exporting",
+    "techniques": "Looking for playing techniques",
 }
 
 

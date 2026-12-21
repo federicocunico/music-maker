@@ -3,7 +3,7 @@
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { api, type Kinds, type ScoreInfo, type Song, type Version } from "../api.ts";
-import { clock, colorOf, count, go, guard, STEM_NAMES } from "../common.ts";
+import { base64, clock, colorOf, count, go, guard, STEM_NAMES } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import SongStrip from "../components/SongStrip.vue";
@@ -18,6 +18,8 @@ import CheckPanel from "../tab/CheckPanel.vue";
 import EditPanel from "../tab/EditPanel.vue";
 import MixerPanel, { type Channel } from "../tab/MixerPanel.vue";
 import ScoreView from "../tab/ScoreView.vue";
+import ReferenceDialog from "../tab/ReferenceDialog.vue";
+import RetryPanel from "../tab/RetryPanel.vue";
 import TabDialogs, { type DialogName } from "../tab/TabDialogs.vue";
 
 const props = defineProps<{ song: Song }>();
@@ -30,16 +32,47 @@ const versions = ref<Version[]>([]);
 const open = ref("generated");
 const error = ref("");
 const panel = ref<"check" | "edit">("check");
-const dialog = ref<DialogName | null>(null);
+const dialog = ref<DialogName | "referenceDialog" | null>(null);
 const state = computed(() => session.value?.state ?? null);
 const shown = computed(() => state.value?.tracks[state.value.track] ?? null);
+
+// --- playing techniques, looked for after the tab is written ---
+
+const techniquesDone = computed(() => props.song.stages.find((s) => s.name === "techniques")?.done ?? true);
+const looking = computed(() => props.song.job?.state === "running" || props.song.job?.state === "queued");
+
+async function lookForTechniques() {
+    try {
+        await api.run(props.song.id, props.song.mode, true);
+    } catch (e) {
+        state.value!.message = (e as Error).message;
+    }
+}
+
+watch(techniquesDone, async (done) => {
+    if (done && session.value) {
+        const fresh = await api.score(props.song.id);
+        info.value = fresh;
+        if (open.value === "generated") {
+            session.value.state.techniques = fresh.techniques;
+        }
+    }
+});
 
 // --- opening a version ---
 
 async function load(version: string) {
     error.value = "";
     try {
-        const [file, saved] = await Promise.all([api.tab(props.song.id, version), version === "generated" ? null : api.version(props.song.id, version)]);
+        // The generated tab is described again: suggestions turned down meanwhile are left out.
+        const [file, saved, fresh] = await Promise.all([
+            api.tab(props.song.id, version),
+            version === "generated" ? null : api.version(props.song.id, version),
+            version === "generated" && session.value ? api.score(props.song.id) : null,
+        ]);
+        if (fresh) {
+            info.value = fresh;
+        }
         const scoreInfo = info.value!;
         const settings = view.value!.api!.settings;
         const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(file, settings);
@@ -118,13 +151,6 @@ function leave() {
 const busy = ref<"save" | "export" | null>(null);
 const exported = ref<{ folder: string; files: string[] } | null>(null);
 
-function base64(bytes: Uint8Array): string {
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    return btoa(text);
-}
 
 async function store(): Promise<void> {
     const it = session.value!;
@@ -358,6 +384,7 @@ const outside = {
     barDialog: () => (dialog.value = "barDialog"),
     tracksDialog: () => (dialog.value = "tracksDialog"),
     help: () => (dialog.value = "help"),
+    referenceDialog: () => (dialog.value = "referenceDialog"),
 };
 const run = computed(() => (session.value ? commands(session.value, outside as Record<string, () => void>) : () => {}));
 const keyboard = new KeyboardController((command, arg) => run.value(command, arg));
@@ -463,12 +490,31 @@ onUnmounted(() => {
                     </span>
                 </div>
                 <p v-if="state.message" role="status" class="small message">{{ state.message }}</p>
-                <CheckPanel v-if="panel === 'check'" :session="session" :passes="info!.passes" @hear="hear" />
-                <EditPanel v-else :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
+                <CheckPanel
+                    v-if="panel === 'check'"
+                    :session="session"
+                    :passes="info!.passes"
+                    :techniques-missing="!techniquesDone"
+                    :looking="looking"
+                    @hear="hear"
+                    @look="lookForTechniques"
+                />
+                <template v-else>
+                    <EditPanel :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
+                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" />
+                </template>
             </aside>
         </div>
 
-        <TabDialogs v-if="dialog && session" :name="dialog" :session="session" :kinds="kinds" @close="dialog = null" />
+        <ReferenceDialog
+            v-if="dialog === 'referenceDialog' && session"
+            :song="song.id"
+            :session="session"
+            :first="range.first"
+            :last="range.last"
+            @close="dialog = null"
+        />
+        <TabDialogs v-else-if="dialog && dialog !== 'referenceDialog' && session" :name="dialog" :session="session" :kinds="kinds" @close="dialog = null" />
         <ModalDialog v-if="leaving" title="Leave without saving?" @close="leaving = null">
             <p>The changes after the last saved version are lost.</p>
             <template #actions>

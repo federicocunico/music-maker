@@ -134,7 +134,7 @@ Every file is read back and compared with the score before it is delivered. This
 
 ### Revision after the first listening: voting measured on known songs
 
-The user found the rhythm messy, and correcting a tab by hand to obtain a reference is too much work. BabySlakh (synthesized songs with exact notes) is used instead: `scripts/benchmark.py` and `scripts/score.py`, 60 seconds each of Track00006, 10, 11 and 16. Tracks 3, 7, 13 and 14 were left out because kick and snare show that their audio and MIDI do not match.
+The user found the rhythm messy, and correcting a tab by hand to obtain a reference is too much work. BabySlakh (synthesized songs with exact notes) is used instead: `scripts/benchmark.py` and `scripts/score.py` (now `music-maker evaluate --dataset babyslakh`), 60 seconds each of Track00006, 10, 11 and 16. Tracks 3, 7, 13 and 14 were left out because kick and snare show that their audio and MIDI do not match.
 
 | Average F1 | First version | Now |
 | --- | --- | --- |

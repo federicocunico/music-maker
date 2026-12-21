@@ -150,6 +150,7 @@ function read(path) {
     title: score.title,
     bars: score.masterBars.length,
     beats_per_bar: score.masterBars[0].timeSignatureNumerator,
+    bar_ticks: score.masterBars.map((bar) => bar.calculateDuration() / TICK),
     tempos: tempos(score),
     audio_bytes: score.backingTrack?.rawAudioFile?.length ?? 0,
     sync_ms: score.exportFlatSyncPoints().map((p) => p.millisecondOffset),

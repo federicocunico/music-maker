@@ -3,17 +3,18 @@
  * Doubts and left-out notes live beside the score, because Guitar Pro files have
  * no place for them. They are undone together with the score.
  */
-import type * as alphaTab from "@coderline/alphatab";
 import { reactive } from "vue";
-import type { Candidate, Mark, Review, SyncPoint } from "../api.ts";
+import * as alphaTab from "@coderline/alphatab";
+import type { Candidate, Mark, Review, Suggestion, SyncPoint, TechniqueSuggestion } from "../api.ts";
 import { stringOf } from "../editor/EditorCursor.ts";
 import { type CommandResult, EditorController } from "../editor/EditorController.ts";
 import { deleteBar, insertBar } from "../editor/mutations/bar.ts";
 import { addTrack, moveTrack, removeTrack, type TrackTemplate } from "../editor/mutations/structure.ts";
+import { setNoteEffect } from "../editor/mutations/effects.ts";
 import { beatTicks } from "../editor/normalize.ts";
 import { EditorValidationError } from "../editor/validation.ts";
 import { type Bar, type Beat, beatsOf, continuations, findNote, type Note, pitchOf, type Score, setPitch, staffOf } from "./notes.ts";
-import { moveNotes, placeNotes, positions, removeNote, retune, rewrite } from "./place.ts";
+import { moveNotes, placeNotes, positions, removeNote, retune, rewrite, tidy } from "./place.ts";
 
 export interface SessionState {
     /** Grows with every change, so that views know when to look again. */
@@ -30,8 +31,24 @@ export interface SessionState {
     tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number }[];
     marks: Mark[];
     candidates: Candidate[];
+    suggestions: Suggestion[];
+    techniques: TechniqueSuggestion[];
+    /** Suggestions turned down, remembered so that later runs do not offer them again. */
+    rejected: string[];
     /** The doubtful note being looked at. */
     selected: string | null;
+    /** Bars transcribed again, while the user compares them with the notes before. */
+    alternative: Alternative | null;
+}
+
+export interface Alternative {
+    track: string;
+    first: number;
+    last: number;
+    /** Which notes are in the tab now. */
+    showing: "new" | "old";
+    /** New notes that could not be written, because no hand could play them with the others. */
+    skipped: number;
 }
 
 interface Hooks {
@@ -72,7 +89,11 @@ export class Session {
             tracks: [],
             marks: copy(review.marks),
             candidates: copy(review.candidates),
+            suggestions: copy(review.suggestions ?? []),
+            techniques: copy(review.techniques ?? []),
+            rejected: copy(review.rejected ?? []),
             selected: null,
+            alternative: null,
         });
         this.controller = new EditorController({
             requestRender: () => this.hooks.render(this.score),
@@ -100,12 +121,13 @@ export class Session {
                 this.links.set(mark.id, note);
             }
         }
-        return copy({ marks: this.state.marks, candidates: this.state.candidates, trackIds: this.trackIds });
+        const { marks, candidates, suggestions, techniques, rejected } = this.state;
+        return copy({ marks, candidates, suggestions, techniques, rejected, trackIds: this.trackIds });
     }
 
     private restore(data: unknown): void {
-        const { marks, candidates, trackIds } = copy(data as ReturnType<Session["save"]>);
-        Object.assign(this.state, { marks, candidates });
+        const { marks, candidates, suggestions, techniques, rejected, trackIds } = copy(data as ReturnType<Session["save"]>);
+        Object.assign(this.state, { marks, candidates, suggestions, techniques, rejected });
         this.trackIds = trackIds;
     }
 
@@ -159,7 +181,7 @@ export class Session {
         return track < 0 ? null : findNote(this.score, track, mark.bar, mark.tick, mark.pitch);
     }
 
-    private trackIndex(id: string): number {
+    trackIndex(id: string): number {
         return this.trackIds.findIndex((t) => t.id === id);
     }
 
@@ -172,6 +194,8 @@ export class Session {
     /** Run any command of the editor and keep its message. */
     run(command: () => CommandResult): boolean {
         const before = this.state.revision;
+        // Any other change settles a comparison: the new notes stay, as they are now in the tab.
+        this.state.alternative = null;
         const result = command();
         this.state.message = result.ok ? "" : (result.message ?? "This cannot be done here.");
         if (result.ok && this.state.revision !== before) {
@@ -189,10 +213,12 @@ export class Session {
     }
 
     undo(): void {
+        this.state.alternative = null;
         this.travel(() => this.controller.undo());
     }
 
     redo(): void {
+        this.state.alternative = null;
         this.travel(() => this.controller.redo());
     }
 
@@ -403,6 +429,221 @@ export class Session {
         }
     }
 
+    // --- suggestions from repeated bars ---
+
+    /** Suggestions for a bar of the shown part that still fit what is written there. */
+    suggestionsIn(bar: number): Suggestion[] {
+        const track = this.trackIndex(this.trackId);
+        return this.state.suggestions
+            .filter((s) => s.track === this.trackId && s.bar === bar)
+            .filter((s) => (s.was === null ? !findNote(this.score, track, bar, s.tick, s.pitch) : findNote(this.score, track, bar, s.tick, s.was)))
+            .sort((a, b) => a.tick - b.tick);
+    }
+
+    takeSuggestion(suggestion: Suggestion): void {
+        const track = this.trackIndex(suggestion.track);
+        const { bar, tick, pitch, was } = suggestion;
+        const note = was === null ? null : findNote(this.score, track, bar, tick, was);
+        if (was !== null && !note) {
+            return;
+        }
+        if (note?.beat.notes.some((n) => n !== note && pitchOf(n) === pitch)) {
+            this.state.message = "This note is already there.";
+            return;
+        }
+        const done = this.edit((touched) => {
+            if (note) {
+                const { staff } = note.beat.voice.bar;
+                if (staff.tuning.length) {
+                    // The same string if it can, otherwise the nearest free one.
+                    const taken = new Set(note.beat.notes.filter((n) => n !== note).map((n) => n.string));
+                    const place = positions(staff, pitch)
+                        .filter((p) => !taken.has(p.string))
+                        .sort((a, b) => Math.abs(a.string - note.string) - Math.abs(b.string - note.string))[0];
+                    if (!place) {
+                        throw new EditorValidationError("No free string can play this note here.");
+                    }
+                    rewrite(note, place);
+                } else {
+                    for (const n of [note, ...continuations(note)]) {
+                        setPitch(n, staff, pitch);
+                    }
+                }
+                for (const n of [note, ...continuations(note)]) {
+                    touched.add(n.beat.voice.bar);
+                }
+            } else {
+                placeNotes(this.score, track, bar, [{ tick, length: suggestion.length, pitch }], touched);
+                // Written in the wrong part: it moves here instead of being doubled.
+                const other = suggestion.elsewhere;
+                const twin = other && findNote(this.score, this.trackIndex(other.track), bar, other.tick, pitch);
+                if (twin) {
+                    removeNote(twin, touched);
+                    this.silent.add(other.track);
+                }
+            }
+            this.state.suggestions = this.state.suggestions.filter((s) => s.id !== suggestion.id);
+        });
+        if (done) {
+            this.silent.add(suggestion.track);
+        }
+    }
+
+    /** The bar really differs: keep it and do not ask again. */
+    declineSuggestion(suggestion: Suggestion): void {
+        this.controller.annotate(() => {
+            this.state.suggestions = this.state.suggestions.filter((s) => s.id !== suggestion.id);
+            this.state.rejected = [...this.state.rejected, suggestion.id];
+        });
+    }
+
+    // --- playing techniques ---
+
+    /** Techniques of the shown part whose notes are still in the tab, in the order they are heard. */
+    techniquesHere(hidden: ReadonlySet<string> = new Set()): TechniqueSuggestion[] {
+        const track = this.trackIndex(this.trackId);
+        return this.state.techniques
+            .filter((t) => t.track === this.trackId && !hidden.has(t.technique))
+            .filter((t) => t.notes.every((n) => findNote(this.score, track, n.bar, n.tick, n.pitch)))
+            .sort((a, b) => a.notes[0].bar - b.notes[0].bar || a.notes[0].tick - b.notes[0].tick);
+    }
+
+    /** Write the technique on its notes, moving them to the string it needs. */
+    takeTechnique(t: TechniqueSuggestion): void {
+        const track = this.trackIndex(t.track);
+        const done = this.edit((touched) => {
+            const notes = t.notes.map((n) => findNote(this.score, track, n.bar, n.tick, n.pitch));
+            if (notes.some((n) => !n)) {
+                throw new EditorValidationError("These notes have changed since the technique was heard.");
+            }
+            const [first, second] = notes as Note[];
+            t.notes.forEach(({ place }, i) => {
+                const note = notes[i]!;
+                if (place && (note.string !== place[0] || note.fret !== place[1])) {
+                    if (note.beat.notes.some((n) => n !== note && n.string === place[0])) {
+                        throw new EditorValidationError("Another note of the chord uses the string this technique needs.");
+                    }
+                    rewrite(note, { string: place[0], fret: place[1] });
+                }
+                touched.add(note.beat.voice.bar);
+            });
+            const { model } = alphaTab;
+            switch (t.technique) {
+                case "palm_mute":
+                    setNoteEffect(first, { kind: "palmMute", on: true });
+                    break;
+                case "vibrato":
+                    setNoteEffect(first, { kind: "vibrato", type: model.VibratoType.Slight });
+                    break;
+                case "hammer":
+                case "pull":
+                    setNoteEffect(first, { kind: "hammerPull", on: true });
+                    break;
+                case "slide":
+                    setNoteEffect(first, { kind: "slideOut", type: model.SlideOutType.Legato });
+                    break;
+                case "bend": {
+                    // One picked note that rises: the second note becomes its held continuation.
+                    const value = Math.round(t.amount * 2);
+                    if (second.beat.notes.some((n) => n !== second && n.string === first.string)) {
+                        throw new EditorValidationError("Another note of the chord uses this string.");
+                    }
+                    setNoteEffect(first, { kind: "bend", type: model.BendType.Bend, points: [{ offset: 0, value: 0 }, { offset: 60, value }] });
+                    rewrite(second, { string: first.string, fret: first.fret });
+                    second.isTieDestination = true;
+                    setNoteEffect(second, { kind: "bend", type: model.BendType.Hold, points: [{ offset: 0, value }, { offset: 60, value }] });
+                    touched.add(second.beat.voice.bar);
+                    break;
+                }
+            }
+            this.state.techniques = this.state.techniques.filter((x) => x.id !== t.id);
+        });
+        if (done) {
+            this.silent.add(t.track);
+        }
+    }
+
+    declineTechnique(t: TechniqueSuggestion): void {
+        this.controller.annotate(() => {
+            this.state.techniques = this.state.techniques.filter((x) => x.id !== t.id);
+            this.state.rejected = [...this.state.rejected, t.id];
+        });
+    }
+
+    /** Put the cursor on the first note of a technique. */
+    showTechnique(t: TechniqueSuggestion): void {
+        const track = this.trackIndex(t.track);
+        const note = findNote(this.score, track, t.notes[0].bar, t.notes[0].tick, t.notes[0].pitch);
+        if (note) {
+            this.goTo(note.beat, note);
+        }
+    }
+
+    // --- bars transcribed again ---
+
+    /**
+     * Put new notes in some bars of a part, in place of the notes there. Notes
+     * held from before the first bar, or beyond the last, keep their place.
+     */
+    tryAlternative(trackId: string, first: number, last: number, notes: { bar: number; tick: number; length: number; pitch: number }[]): boolean {
+        const track = this.trackIndex(trackId);
+        let skipped = 0;
+        const inside = (n: Note) => n.beat.voice.bar.index >= first && n.beat.voice.bar.index <= last;
+        const done = this.edit((touched) => {
+            const old = staffOf(this.score, track)
+                .bars.slice(first, last + 1)
+                .flatMap((bar) => beatsOf(bar).flatMap((beat) => beat.notes.filter((n) => !n.isTieDestination)));
+            for (const note of old) {
+                for (const after of continuations(note).filter((n) => !inside(n))) {
+                    after.isTieDestination = false;
+                    after.tieOrigin = null;
+                }
+                for (const n of [...continuations(note).filter(inside), note]) {
+                    n.beat.removeNote(n);
+                    touched.add(n.beat.voice.bar);
+                }
+            }
+            for (const bar of staffOf(this.score, track).bars.slice(first, last + 1)) {
+                tidy(bar);
+            }
+            const groups = new Map<string, typeof notes>();
+            for (const n of notes) {
+                groups.set(`${n.bar}:${n.tick}`, [...(groups.get(`${n.bar}:${n.tick}`) ?? []), n]);
+            }
+            for (const group of groups.values()) {
+                try {
+                    placeNotes(this.score, track, group[0].bar, group, touched);
+                } catch (e) {
+                    if (!(e instanceof EditorValidationError)) {
+                        throw e;
+                    }
+                    skipped += group.length;
+                }
+            }
+            this.state.marks = this.state.marks.filter((m) => m.track !== trackId || m.bar < first || m.bar > last);
+        });
+        if (done) {
+            this.silent.add(trackId);
+            this.state.alternative = { track: trackId, first, last, showing: "new", skipped };
+        }
+        return done;
+    }
+
+    /** Swap between the notes before and the new ones, to hear both. */
+    compare(): void {
+        const alternative = this.state.alternative;
+        if (!alternative) {
+            return;
+        }
+        this.travel(() => (alternative.showing === "new" ? this.controller.undo() : this.controller.redo()));
+        this.state.alternative = { ...alternative, showing: alternative.showing === "new" ? "old" : "new" };
+    }
+
+    /** Keep the notes that are in the tab now. */
+    settle(): void {
+        this.state.alternative = null;
+    }
+
     // --- parts without strings ---
 
     /** Add a pitch, or a drum, to the beat at the cursor. */
@@ -443,6 +684,11 @@ export class Session {
             list.filter((m) => by === 1 || m.bar !== from).map((m) => (m.bar >= from ? { ...m, bar: m.bar + by } : m));
         this.state.marks = move(this.state.marks);
         this.state.candidates = move(this.state.candidates);
+        // A suggestion compares bars by number, which no longer holds.
+        this.state.suggestions = [];
+        this.state.techniques = this.state.techniques
+            .filter((t) => by === 1 || t.notes.every((n) => n.bar !== from))
+            .map((t) => ({ ...t, notes: t.notes.map((n) => (n.bar >= from ? { ...n, bar: n.bar + by } : n)) }));
     }
 
     insertBar(): void {
@@ -490,6 +736,8 @@ export class Session {
             this.trackIds.splice(index, 1);
             this.state.marks = this.state.marks.filter((m) => m.track !== id);
             this.state.candidates = this.state.candidates.filter((c) => c.track !== id);
+            this.state.suggestions = this.state.suggestions.filter((s) => s.track !== id);
+            this.state.techniques = this.state.techniques.filter((t) => t.track !== id);
             this.state.selected = null;
         });
     }
@@ -550,6 +798,9 @@ export class Session {
             review: {
                 marks: copy(this.state.marks),
                 candidates: copy(this.state.candidates),
+                suggestions: copy(this.state.suggestions),
+                techniques: copy(this.state.techniques),
+                rejected: copy(this.state.rejected),
                 barTimes: [...this.barTimes],
                 tracks: copy(this.trackIds),
                 passes: this.review.passes,

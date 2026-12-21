@@ -60,11 +60,17 @@ def test_later_choices_do_not_repeat_the_heavy_work(project):
     parts = read_json(project.stage_dir("parts") / "proposal.json")["value"]
     next(p for p in parts["parts"] if p["id"] == "bass")["tuning"] = "bass-5-string"
     Decisions(project).set("parts", parts)
-    assert song.make_pipeline(project).run(auto=True).ran == ["arrange", "export"]
+    assert song.make_pipeline(project).run(auto=True).ran == ["arrange", "export", "techniques"]
 
     beat = read_json(project.stage_dir("rhythm") / "proposal.json")["value"]
     Decisions(project).set("rhythm", {**beat, "first_downbeat": beat["first_downbeat"] + BEAT})
-    assert song.make_pipeline(project).run(auto=True).ran == ["grid", "parts", "arrange", "export"]
+    assert song.make_pipeline(project).run(auto=True).ran == [
+        "grid",
+        "parts",
+        "arrange",
+        "export",
+        "techniques",
+    ]
     assert track(project, "bass")[0] == (3.0, 33)  # a pickup of one beat
 
 
@@ -107,3 +113,18 @@ def test_interrupted_transcription_restarts_without_repeating_separation(project
             song.make_pipeline(project).run(auto=True)
     outcome = song.make_pipeline(project).run(auto=True, until="notes_mix")
     assert outcome.ran == ["notes_mix"]
+
+
+@needs_node
+def test_a_second_guitar_takes_some_notes_and_none_are_lost(project):
+    from music_maker.edits import edit
+
+    song.make_pipeline(project).run(auto=True)
+    lineup = read_json(project.stage_dir("lineup") / "proposal.json")["value"]
+    Decisions(project).set("lineup", edit("lineup", lineup, "+guitar", {}))
+    song.make_pipeline(project).run(auto=True)
+    parts = read_json(project.stage_dir("parts") / "proposal.json")["value"]["parts"]
+    guitars = [p["id"] for p in parts if p["kind"] == "guitar"]
+    assert len(guitars) == 2
+    written = sorted(n for g in guitars for n in track(project, g))
+    assert written == [(t / BEAT, p) for t, p in GUITAR]

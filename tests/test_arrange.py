@@ -212,6 +212,18 @@ def test_operations_keep_pitch_and_timing():
     assert sorted(pitches(moved, "guitar") + pitches(moved, "winds")) == before
     assert {b for b, _, _ in pitches(moved, "winds")} == {1, 2}
 
+    swapped = run(
+        {"op": "reassign", "part": "guitar", "to": "winds", "start": start, "end": end},
+        {"op": "swap", "part": "guitar", "to": "winds", "start": 0, "end": end},
+    )
+    assert sorted(pitches(swapped, "guitar") + pitches(swapped, "winds")) == before
+    assert {b for b, _, _ in pitches(swapped, "guitar")} == {1, 2, 3}
+    assert {b for b, _, _ in pitches(swapped, "winds")} == {0}
+
+    copied = run({"op": "copy", "part": "guitar", "to": "winds", "start": start, "end": end})
+    assert pitches(copied, "guitar") == before
+    assert pitches(copied, "winds") == [p for p in before if p[0] in (1, 2)]
+
     merged = run({"op": "merge", "part": "guitar", "to": "winds"})
     assert pitches(merged, "winds") == before and "guitar" not in [t["id"] for t in merged["tracks"]]
     assert apply_operations(notes, owners, [{"op": "remove", "part": "guitar"}]) == [None] * 16

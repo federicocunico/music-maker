@@ -220,6 +220,8 @@ def test_part_commands():
     assert ops("answer 1 winds") == [{**moved, "doubtful": True}]
     assert ops("answer 1 guitar") == [{**moved, "part": "winds", "to": "guitar", "doubtful": True}]
     assert ops("merge winds guitar") == [{"op": "merge", "part": "winds", "to": "guitar"}]
+    assert ops("swap guitar winds 2-3") == [{**moved, "op": "swap"}]
+    assert ops("copy guitar winds 2-3") == [{**moved, "op": "copy"}]
     assert (
         edit("parts", decision(), "rename winds Horn section", proposal)["parts"][4]["name"] == "Horn section"
     )
@@ -236,6 +238,8 @@ def test_part_commands():
     [
         "move guitar winds 3-99",
         "move guitar drums 1",
+        "swap guitar guitar 1",
+        "copy guitar drums 1",
         "answer 5 winds",
         "tuning drums x",
         "tuning bass nope",

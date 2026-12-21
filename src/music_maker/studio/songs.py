@@ -36,7 +36,7 @@ def summary(project: Project, jobs: Jobs) -> dict:
     rows = stage_rows(project)
     job = jobs.of(project.name)
     mode = job.mode if job else song.saved_settings(project)["mode"]
-    ready = all(done for _, done in rows)
+    ready = all(done for name, done in rows if name not in song.OPTIONAL)
     waiting = None
     if not ready and not (job and job.active):
         waiting = open_question(project, [name for name, done in rows if done])

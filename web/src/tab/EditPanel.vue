@@ -190,6 +190,7 @@ const pitches = Array.from({ length: 61 }, (_, i) => 36 + i);
             <div class="row">
                 <button type="button" class="chip" @click="emit('command', 'tracksDialog')">Parts and tunings…</button>
                 <button type="button" class="chip" @click="emit('command', 'help')">Keyboard…</button>
+                <button type="button" class="chip" @click="emit('command', 'referenceDialog')">Notes known to be right…</button>
             </div>
         </section>
     </div>

@@ -106,6 +106,7 @@ If you edited an exported file, the new export gets a different name and yours i
 | `make run SONG="a.mp3"` | `uv run music-maker run "a.mp3"` | Make a tab in the terminal, with questions |
 | `make auto SONG="a.mp3"` | `uv run music-maker run "a.mp3" --auto` | Make a tab without questions |
 | `make status` | `uv run music-maker status` | List songs and progress |
+| `make evaluate` | `uv run music-maker evaluate` | Measure accuracy on songs with known notes |
 | `make test` | `uv run pytest -q`, `npm test --prefix web` | Run the tests |
 | `make test-browser` | `npm run build --prefix web`, `npm run e2e --prefix web` | Try the studio in Chrome, without the models |
 | `make dev` | `uv run music-maker studio --dev` | Work on the studio's pages, with live reload |
@@ -128,14 +129,29 @@ Measured on an RTX 3090 with a song of 2 minutes and 36 seconds:
 
 Transcription takes most of it and grows with the length of the song. It used about 11 GB of GPU memory. A song of 8 minutes and 20 seconds took 20 minutes in fast mode. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
 
+## Measuring accuracy
+
+To know whether a setting makes the tabs better, measure it on songs whose notes are known:
+
+```
+make evaluate DATASET=babyslakh
+make evaluate DATASET=babyslakh COMPARE=quality,fast,lineup+stems,quality:enough=3
+```
+
+- **BabySlakh**: 20 synthesized songs with their MIDI. Download `babyslakh_16k.tar.gz` (883 MB) from [Zenodo](https://zenodo.org/records/4603870) and unpack it in `data/slakh`. A minute of each song is used; the four songs used to choose the default values are left out.
+- **GuitarSet**: real acoustic guitar recordings. `uv run music-maker evaluate --dataset guitarset --download` fetches 700 MB once and keeps ten excerpts in `data/guitarset`.
+- **Your songs**: in the studio, choose Edit, then *Notes known to be right…*, to keep bars you have checked; or import a correct tab of the song. In the terminal: `uv run music-maker reference my-song --bars 7-22 --tracks "Bass,Guitar"` or `--import tab.gp`. Then `make evaluate` measures every song that has some.
+
+A note is right when its pitch is right and it starts within 50 ms of the real one. *Heard* measures the notes at the time the models heard them, *written* where the tab puts them, so you can tell transcription errors from rhythm errors. Notes an octave off are counted apart. `COMPARE` takes `quality`, `fast`, passes joined by `+` (`mix`, `lineup`, `shifted`, `stems`), and changes of the voting rule after a colon. The results so far are in [docs/evaluation.md](docs/evaluation.md).
+
 ## Limits
 
-- Several guitars are written as one guitar part, and several wind instruments as one part unless you name them.
-- Bends, slides, palm muting and other techniques are not detected.
+- A second guitar is not found by itself: add it to the lineup, and its notes are divided from the first one's by where they sit between left and right. Guitars that are not panned apart are not divided; their notes stay in one part, and the Parts screen lets you move, swap or merge bars. Several wind instruments are one part unless you name them.
+- Bends, slides, hammer-ons, pull-offs, vibrato and palm mutes are suggested in the Check panel and written only when you accept them. They were measured on synthetic strings, which are easier than real ones.
 - Strings and frets are a playable suggestion, not necessarily the ones used in the recording.
 - The shortest notes are sixteenths and eighth-note triplets.
 - Vocals, toms and cymbals are less reliable than the other parts.
-- Expect mistakes. On four test songs with known notes, about two out of three written notes were right, and about two out of three real notes were found.
+- Expect mistakes. On songs with known notes, about three written notes in four were right. Four real notes in five were found when a guitar played alone, and three in five in full songs. About one right note in three was given to the wrong instrument. See [docs/evaluation.md](docs/evaluation.md).
 - Confidence says how well the models agree, not how likely a note is to be right.
 
 ## Terms

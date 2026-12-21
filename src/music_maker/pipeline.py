@@ -10,6 +10,7 @@ answer is kept in ``decisions.json``. Terminal and web are two ways to fill it.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -183,6 +184,7 @@ class Pipeline:
         remove_tree(tmp)
         tmp.mkdir(parents=True)
         self.on_event(Event("start", stage.name))
+        started = time.monotonic()
         visible = {k: decisions[k] for k in stage.decisions}
         stage.run(
             Context(
@@ -194,6 +196,7 @@ class Pipeline:
             )
         )
         # The manifest comes last, so its presence means the result is whole.
-        write_json(tmp / MANIFEST, {"stage": stage.name, "fingerprint": expected})
+        seconds = round(time.monotonic() - started, 2)
+        write_json(tmp / MANIFEST, {"stage": stage.name, "fingerprint": expected, "seconds": seconds})
         replace_dir(tmp, final)
         self.on_event(Event("done", stage.name))

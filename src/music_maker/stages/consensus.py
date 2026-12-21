@@ -27,9 +27,18 @@ DRUM_PITCHES = {
 }  # fmt: skip
 
 
+def tuning_of(settings: dict) -> dict | None:
+    """Values that `music-maker evaluate` may change; None keeps the defaults."""
+    return settings.get("tuning") or None
+
+
 def run(ctx: Context) -> None:
+    tuning = tuning_of(ctx.settings) or {}
     raw = {name: read_json(ctx.stage(f"notes_{name}") / "notes.json") for name in PASSES}
-    used = [name for name in PASSES if not raw[name].get("skipped")]
+    chosen = tuning.get("passes", PASSES)
+    used = [name for name in PASSES if not raw[name].get("skipped") and name in chosen]
+    names = {"enough": "enough", "weight": "weight", "support": "supported"}
+    rule = {names[k]: v for k, v in tuning.items() if k in names}
     ctx.report(0.1, "combining passes")
     voiced = any("voice" in KINDS[p["kind"]].labels for p in ctx.decisions["lineup"]["parts"])
     merged = merge({name: [n for n in raw[name]["notes"] if n["label"] != "drums"] for name in used}, voiced)
@@ -44,7 +53,7 @@ def run(ctx: Context) -> None:
     for i, note in enumerate(merged):
         note["id"] = i
         note["confidence"] = confidence(len(note["passes"]), len(used), note["support"])
-        note["accepted"] = accept(len(note["passes"]), len(used), note["support"])
+        note["accepted"] = accept(len(note["passes"]), len(used), note["support"], **rule)
 
     ctx.report(0.9, "drums")
     evidence = read_json(ctx.stage("drum_hits") / "hits.json")
@@ -55,7 +64,8 @@ def run(ctx: Context) -> None:
     }
     sources = {name: hits for name, hits in sources.items() if hits}
     sources |= {"adtof": evidence["adtof"], "pieces": evidence["pieces"]}
-    hits = merge_drums(sources) if evidence["adtof"] or evidence["pieces"] else []
+    enough = tuning.get("drum_votes", ENOUGH)
+    hits = merge_drums(sources, enough) if evidence["adtof"] or evidence["pieces"] else []
     write_json(
         ctx.out / "notes.json",
         {
@@ -152,10 +162,20 @@ def audio_support(audio: np.ndarray, rate: int, notes: list[dict]) -> list[float
     return result
 
 
-def accept(votes: int, passes: int, support: float) -> bool:
+def accept(
+    votes: int,
+    passes: int,
+    support: float,
+    enough: float = ENOUGH,
+    weight: float = 0.0,
+    supported: float = SUPPORTED,
+) -> bool:
     """Two passes must agree. On songs with known notes, a note heard once is
-    wrong more often than right however strong its pitch is in the audio."""
-    return votes >= ENOUGH if passes > 1 else support >= SUPPORTED
+    wrong more often than right however strong its pitch is in the audio.
+
+    ``weight`` lets audio support count as part of a vote; it is 0 by default.
+    """
+    return votes + weight * support >= enough if passes > 1 else support >= supported
 
 
 def confidence(votes: int, passes: int, support: float) -> float:
@@ -175,7 +195,7 @@ def family_of(piece: str) -> str:
     return {"hihat_open": "hihat", "crash": "cymbal", "ride": "cymbal"}.get(piece, piece)
 
 
-def merge_drums(sources: dict[str, list[dict]]) -> list[dict]:
+def merge_drums(sources: dict[str, list[dict]], enough: int = ENOUGH) -> list[dict]:
     """Hits found by at least two sources are accepted.
 
     Each MuScriptor pass counts: the other two detectors miss most hi-hats, so
@@ -199,7 +219,7 @@ def merge_drums(sources: dict[str, list[dict]]) -> list[dict]:
         merged.append({
             "onset": round(float(np.median([e["onset"] for e in cluster])), 4), "piece": choose_piece(cluster),
             "sources": sorted({e["source"] for e in cluster}), "confidence": round(len(votes) / len(sources), 3),
-            "accepted": len(votes) >= ENOUGH or len(sources) == 1,
+            "accepted": len(votes) >= enough or len(sources) == 1,
         })  # fmt: skip
     for i, hit in enumerate(merged):
         hit["id"] = i

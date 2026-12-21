@@ -246,6 +246,89 @@ test("bars move to another part and back, and the edits reach the exported file"
     await expect(page.getByText(/^Bar 1, beat/)).toBeVisible();
 });
 
+test("a bar that differs from its repetitions gets a suggestion, taken or kept as it is", async ({ page }) => {
+    // The tab may still be loading, which puts the cursor back at the start.
+    const toBarSix = () =>
+        expect(async () => {
+            await page.locator(".seek").focus();
+            await page.locator(".seek").fill("10.4");
+            await expect(page.getByText("bar 6, beat 1")).toBeVisible({ timeout: 500 });
+            await page.waitForTimeout(300);
+            await expect(page.getByText("bar 6, beat 1")).toBeVisible({ timeout: 500 });
+        }).toPass({ timeout: 15000 });
+    await page.goto("/#/song/tune/tab");
+    await expect(page.locator(".notes svg").first()).toBeVisible();
+    await page.getByLabel("Version").selectOption("generated");
+    await expect(page.locator(".notes svg").first()).toBeVisible();
+    await toBarSix();
+    const suggestions = page.getByRole("region", { name: "Suggestions from repeated bars" });
+    await suggestions.getByRole("button", { name: "Show 1 difference that may be on purpose" }).click();
+    await expect(suggestions).toContainText("bars 1, 2, 3 and 4 more have B3; this bar has C4. 7 of 8 alike bars.");
+    await suggestions.getByRole("button", { name: "Change to B3" }).click();
+    await expect(suggestions).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(suggestions).toBeVisible();
+    await suggestions.getByRole("button", { name: /^Keep bar 6 as it is/ }).click();
+    await expect(suggestions).toHaveCount(0);
+    await page.getByRole("button", { name: "Save a version" }).click();
+    await expect(page.getByText("Not saved")).toHaveCount(0);
+    expect(JSON.parse(readFileSync(project("tune", "edits/rejected.json"), "utf8"))).toEqual(["guitar:5:6:60:59"]);
+    // The generated tab does not offer it again either.
+    await page.getByLabel("Version").selectOption("generated");
+    await expect(page.locator(".notes svg").first()).toBeVisible();
+    await toBarSix();
+    await expect(suggestions).toHaveCount(0);
+});
+
+test("bars are transcribed again from a stem, and the old and new notes are compared", async ({ page }) => {
+    await page.goto("/#/song/tune/tab");
+    await expect(page.locator(".notes svg").first()).toBeVisible();
+    await page.getByRole("tab", { name: "Bass" }).click();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("spinbutton", { name: "Bars" }).fill("3");
+    await page.getByRole("spinbutton", { name: "Bars" }).blur();
+    await page.getByRole("spinbutton", { name: "to", exact: true }).fill("4");
+    await page.getByRole("spinbutton", { name: "to", exact: true }).blur();
+    const form = page.getByRole("form", { name: "Transcribe again" });
+    await expect(form.getByRole("heading")).toHaveText("Transcribe bars 3 to 4 of Bass again");
+    await expect(form.getByLabel("Recording to listen to")).toHaveValue("bass");
+    await expect(form.getByRole("checkbox", { name: "Bass" })).toBeChecked();
+    await form.getByRole("button", { name: "Listen again" }).click();
+    const compare = page.getByRole("region", { name: "Bars transcribed again" });
+    await expect(compare).toContainText("Now in the tab: the new notes");
+    await compare.getByRole("button", { name: "Hear the notes from before" }).click();
+    await expect(compare).toContainText("Now in the tab: the notes from before");
+    await compare.getByRole("button", { name: "Keep the notes from before" }).click();
+    await expect(compare).toHaveCount(0);
+    await expect(form).toBeVisible();
+});
+
+test("bars checked by hand are kept as right, and a correct tab can be imported", async ({ page, request }) => {
+    await page.goto("/#/song/tune/tab");
+    await expect(page.locator(".notes svg").first()).toBeVisible();
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("button", { name: "Notes known to be right…" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("spinbutton", { name: "First bar to keep" }).fill("2");
+    await dialog.getByRole("spinbutton", { name: "Last bar to keep" }).fill("4");
+    await dialog.getByRole("checkbox", { name: "Bass" }).check();
+    await dialog.getByRole("button", { name: "Keep as right" }).click();
+    await expect(dialog.getByRole("status")).toContainText(/Kept \d+ notes as right/);
+    const kept = JSON.parse(readFileSync(project("tune", "reference/1.json"), "utf8"));
+    expect(kept.bars).toEqual([2, 4]);
+    expect(kept.tracks).toEqual(["bass", "guitar"]);
+
+    const gp = await (await request.get("/api/songs/tune/versions/generated/file")).body();
+    await dialog.getByLabel("Guitar Pro file").setInputFiles({ name: "right.gp", mimeType: "application/octet-stream", buffer: gp });
+    await dialog.getByRole("button", { name: "Import" }).click();
+    await expect(dialog.getByRole("status")).toContainText(/Imported \d+ notes/);
+    await expect(dialog.getByRole("listitem")).toHaveCount(2);
+    await dialog.getByRole("button", { name: /^Delete right\.gp/ }).click();
+    await expect(dialog.getByRole("listitem")).toHaveCount(1);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+});
+
 test("changing an earlier answer says what it costs, and edited tabs survive it", async ({ page }) => {
     await page.goto("/#/song/tune/parts");
     await page.getByRole("button", { name: /^All rhythm guitar/ }).click();
@@ -260,6 +343,25 @@ test("changing an earlier answer says what it costs, and edited tabs survive it"
     await expect(page.getByLabel("Version")).toHaveValue("generated");
     await page.getByLabel("Version").selectOption("2");
     await expect(page.getByText("This version was edited before the tab was written again.")).toBeVisible();
+});
+
+test("parts are swapped or merged by hand, and the change can be taken back", async ({ page }) => {
+    await page.goto("/#/song/tune/parts");
+    await page.getByText("Move, swap or merge parts").click();
+    const form = page.locator("details form");
+    await form.locator("select").nth(0).selectOption({ label: "Rhythm guitar" });
+    await form.locator("select").nth(1).selectOption({ label: "Winds" });
+    await form.getByLabel("First bar").fill("1");
+    await form.getByLabel("Last bar").fill("2");
+    await form.getByRole("button", { name: "Swap" }).click();
+    const done = page.locator("details li");
+    await expect(done).toHaveText(/Rhythm guitar and Winds swapped,\s+bars 1 to 2/);
+    await done.getByRole("button", { name: "Undo" }).click();
+    await expect(done).toHaveCount(0);
+    await form.getByRole("button", { name: "Merge the whole part" }).click();
+    await expect(done).toHaveText(/All of Rhythm guitar into Winds/);
+    await done.getByRole("button", { name: "Undo" }).click();
+    await expect(done).toHaveCount(0);
 });
 
 test("a reload keeps the progress, and another song waits for its turn", async ({ page }) => {

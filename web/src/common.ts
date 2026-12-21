@@ -18,6 +18,15 @@ const COLORS: Record<string, string> = {
     synth: "#7fd1de",
     strings: "#d58fd8",
 };
+/** Bytes as base64, in pieces small enough for the browser. */
+export function base64(bytes: Uint8Array): string {
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(text);
+}
+
 export const colorOf = (kind: string): string => COLORS[kind] ?? "#8fa0b3";
 
 export function clock(seconds: number): string {

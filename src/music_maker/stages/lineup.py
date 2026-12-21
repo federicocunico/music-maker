@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..pipeline import PROPOSAL, Context
 from ..storage import read_json, write_json
-from ..types import KINDS
+from ..types import KINDS, REPEATABLE
 
 NAMES = {
     "guitar": "Guitar",
@@ -96,7 +96,7 @@ def check(value: dict, proposal: dict) -> str | None:
     ids = [p.get("id") for p in parts]
     if len(set(ids)) != len(ids) or not all(ids):
         return "Every instrument needs its own id."
-    kinds = [p["kind"] for p in parts]
+    kinds = [p["kind"] for p in parts if p["kind"] not in REPEATABLE]
     if len(set(kinds)) != len(kinds):
-        return "Each instrument kind can appear once. Splitting several guitars is not supported yet."
+        return "Only guitars can appear more than once."
     return None

@@ -3,13 +3,15 @@
 
 SONG ?=
 MODE ?=
+DATASET ?=
+COMPARE ?=
 MM = uv run music-maker
 OPTIONS = $(if $(MODE),--mode $(MODE))
 NEED_SONG = $(if $(SONG),,$(error Add the song: make $@ SONG="path/to/song.mp3"))
 comma := ,
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor models studio run auto status test test-browser lint clean dev
+.PHONY: help setup doctor models studio run auto status evaluate test test-browser lint clean dev
 
 # $(info) is part of make, so help works without any shell.
 help:
@@ -20,6 +22,7 @@ help:
 	$(info make run SONG=path         make a tab in the terminal$(comma) confirming the uncertain choices)
 	$(info make auto SONG=path        make a tab without questions)
 	$(info make status                list songs and their progress)
+	$(info make evaluate              measure accuracy on songs with known notes; DATASET=babyslakh or guitarset)
 	$(info make test                  run the tests)
 	$(info make test-browser          try the studio in Chrome$(comma) without the models)
 	$(info make dev                   open the studio with live reload$(comma) to work on its pages)
@@ -53,6 +56,9 @@ auto:
 
 status:
 	$(MM) status
+
+evaluate:
+	$(MM) evaluate $(if $(DATASET),--dataset $(DATASET)) $(if $(COMPARE),--compare $(COMPARE))
 
 test:
 	uv run pytest -q

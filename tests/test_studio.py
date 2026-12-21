@@ -191,14 +191,20 @@ def test_changing_an_answer_says_what_runs_again_and_changes_nothing_yet(studio,
     assert not same["again"]
     other = {**value, "first_downbeat": value["first_downbeat"] + 0.5}
     change = studio.post(f"{url}/consequences", json={"value": other}).json()
-    assert [s["name"] for s in change["stages"] if s["again"]] == ["grid", "parts", "arrange", "export"]
+    assert [s["name"] for s in change["stages"] if s["again"]] == [
+        "grid",
+        "parts",
+        "arrange",
+        "export",
+        "techniques",
+    ]
     assert studio.get(f"/api/songs/{song}").json()["ready"]
     assert studio.put(url, json={"value": {"bpm": 3}}).status_code == 422
 
     studio.put(url, json={"value": other})
     after = studio.get(f"/api/songs/{song}").json()
     assert not after["ready"] and not after["job"]["seconds"].get("later")
-    assert set(run(studio, song)["seconds"]) == {"grid", "parts", "arrange", "export"}
+    assert set(run(studio, song)["seconds"]) == {"grid", "parts", "arrange", "export", "techniques"}
 
 
 # --- tab -----------------------------------------------------------------------
@@ -248,3 +254,99 @@ def test_saved_versions_survive_a_rerun_and_export_with_the_recording(studio, tm
     assert midi.suffix == ".mid" and "edit 1" in midi.name
     assert studio.get(f"/api/songs/{song}/exports/{files[0]}").status_code == 200
     assert read_json(workspace / song / "edits" / "1.json")["review"]["marks"]
+
+
+# --- references ----------------------------------------------------------------
+
+
+@needs_node
+def test_references_are_copies_that_later_tabs_do_not_change(studio, tmp_path, workspace, monkeypatch):
+    from music_maker.evaluation.measure import measure
+
+    monkeypatch.setenv("MUSIC_MAKER_WORKSPACE", str(workspace))
+    song = add(studio, tmp_path)
+    run(studio, song)
+    project = Project(workspace / song)
+    gp = studio.get(f"/api/songs/{song}/versions/generated/file").content
+    tab = studio.get(f"/api/songs/{song}/score").json()
+    body = {
+        "gp": base64.b64encode(gp).decode(),
+        "barTimes": tab["barTimes"],
+        "kinds": [t["kind"] for t in tab["tracks"]],
+        "first": 2,
+        "last": 5,
+        "tracks": ["Guitar"],
+    }
+    marked = studio.post(f"/api/songs/{song}/references", json=body).json()
+    assert marked["tracks"] == ["guitar"] and marked["bars"] == [2, 5] and marked["count"] > 20
+    assert studio.post(f"/api/songs/{song}/references", json={**body, "tracks": ["Lute"]}).status_code == 422
+    stored = (workspace / song / "reference" / "1.json").read_bytes()
+    first = measure(project)
+    assert first.written.with_tracks.f1 == 1.0 and first.detected.with_tracks.recall > 0.9
+
+    # Those bars go to the winds in a new tab; the reference stays as it was.
+    call("decide", song, "parts", "move guitar winds 2-3")
+    run(studio, song)
+    assert (workspace / song / "reference" / "1.json").read_bytes() == stored
+    later = measure(project)
+    assert later.written.with_tracks.f1 < 0.8 and later.written.without_tracks.f1 == 1.0
+
+    imported = studio.post(
+        f"/api/songs/{song}/references/import", params={"filename": "tab.gp", "first_bar": 1}, content=gp
+    ).json()
+    assert imported["id"] == "2" and imported["source"] == "imported" and imported["tracks"]
+    refused = studio.post(f"/api/songs/{song}/references/import", params={"filename": "x.gp"}, content=b"no")
+    assert refused.status_code == 422
+    assert [r["id"] for r in studio.get(f"/api/songs/{song}/references").json()] == ["1", "2"]
+
+    output = call("evaluate", song)
+    assert "F1 written" in output and "from one song" in output
+    assert studio.delete(f"/api/songs/{song}/references/2").json() == {"removed": "2"}
+    assert "Reference 2: bars 1 to 2 of Bass" in call("reference", song, "--bars", "1-2", "--tracks", "Bass")
+    assert "no track called" in call("reference", song, "--bars", "1-2", "--tracks", "Lute", code=1)
+
+
+def test_repeated_bars_suggest_the_note_that_one_bar_lacks(studio, tmp_path):
+    song = add(studio, tmp_path)
+    run(studio, song)
+    found = studio.get(f"/api/songs/{song}/score").json()["suggestions"]
+    assert [(s["track"], s["bar"], s["was"], s["pitch"], s["of"]) for s in found] == [
+        ("guitar", 5, 60, 59, 8)
+    ]
+
+
+def test_bars_are_transcribed_again_from_a_chosen_recording(studio, tmp_path, monkeypatch):
+    from fakes import FakeTranscriber
+    from music_maker.stages import transcribe
+
+    # The pipeline runs in a worker with fake models; this runs in the studio itself.
+    FakeTranscriber.song = doubtful_song()
+    monkeypatch.setattr(transcribe, "Transcriber", FakeTranscriber)
+    song = add(studio, tmp_path)
+    run(studio, song)
+    url = f"/api/songs/{song}/retry"
+    found = studio.post(url, json={"first": 2, "last": 3, "source": "bass", "kinds": ["bass"]}).json()
+    # The fake model hears the bass at every beat: four in each bar, and only in these bars.
+    assert [(n["bar"], n["tick"]) for n in found] == [(b, t * 960) for b in (2, 3) for t in range(4)]
+    assert {n["pitch"] for n in found} == {33, 34, 35, 36, 37}
+    assert (
+        studio.post(url, json={"first": 2, "last": 99, "source": "bass", "kinds": ["bass"]}).status_code
+        == 422
+    )
+    assert (
+        studio.post(url, json={"first": 2, "last": 3, "source": "bass", "kinds": ["lute"]}).status_code == 422
+    )
+    assert (
+        studio.post(url, json={"first": 2, "last": 3, "source": "../x", "kinds": ["bass"]}).status_code == 404
+    )
+
+
+def test_a_song_is_ready_before_techniques_are_looked_for(studio, tmp_path, workspace):
+    import shutil
+
+    song = add(studio, tmp_path)
+    run(studio, song)
+    shutil.rmtree(workspace / song / "stages" / "techniques")
+    found = studio.get(f"/api/songs/{song}").json()
+    assert found["ready"] and not next(s for s in found["stages"] if s["name"] == "techniques")["done"]
+    assert studio.get(f"/api/songs/{song}/score").json()["techniques"] == []

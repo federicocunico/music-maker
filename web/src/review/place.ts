@@ -171,7 +171,7 @@ function openBeat(bar: Bar, tick: number, length: number): Beat {
 }
 
 /** One rest for a bar that lost its last note. */
-function tidy(bar: Bar): void {
+export function tidy(bar: Bar): void {
     const beats = beatsOf(bar);
     if (beats.length > 1 && beats.every((b) => b.isRest)) {
         beats.splice(1);

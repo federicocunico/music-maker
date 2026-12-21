@@ -29,12 +29,79 @@ def run(ctx: Context) -> None:
     shares = stem_shares(ctx, notes)
     ctx.report(0.8, "assigning notes")
     assignment, margins, seconds = assign(notes, shares, parts, grid)
+    passages = []
+    guitars = [p["id"] for p in parts if p["kind"] == "guitar"]
+    if len(guitars) > 1:
+        ctx.report(0.9, "dividing the guitars")
+        audio, rate = mix_stems(ctx, ["guitar", "other"])
+        passages = divide_guitars(notes, assignment, margins, seconds, guitars, audio, rate)
     doubtful = [second if margin < CLOSE else None for second, margin in zip(seconds, margins, strict=True)]
     write_json(ctx.out / "assignment.json", {"owner": assignment, "doubtful": doubtful})
     hits = sum(h["accepted"] for h in data["drums"])
-    write_json(
-        ctx.out / PROPOSAL, propose(notes, assignment, margins, seconds, parts, grid, data["missing"], hits)
-    )
+    proposal = propose(notes, assignment, margins, seconds, parts, grid, data["missing"], hits)
+    proposal["uncertain"] = guitar_questions(passages, guitars, grid) + proposal["uncertain"]
+    write_json(ctx.out / PROPOSAL, proposal)
+
+
+def mix_stems(ctx: Context, names: list[str]) -> tuple[np.ndarray, int]:
+    audio, rate = read_audio(ctx.stage("separate") / f"{names[0]}.wav")
+    for name in names[1:]:
+        audio = audio + read_audio(ctx.stage("separate") / f"{name}.wav")[0]
+    return audio, rate
+
+
+def divide_guitars(notes, assignment, margins, seconds, guitars, audio, rate) -> list[dict]:
+    """Share the notes given to any guitar among the guitars, in place.
+
+    Notes in a passage that cannot be divided stay with the first guitar; those
+    in an unclear one become doubtful, those in a doubled one are left for a
+    question of their own. Returns the passages.
+    """
+    from ..refine.guitars import divide, features
+
+    mine = [i for i, owner in enumerate(assignment) if owner in guitars]
+    if len(mine) < 2 * len(guitars):
+        return []
+    chosen = [notes[i] for i in mine]
+    division = divide(chosen, features(chosen, audio, rate), len(guitars))
+    for i, label, sure in zip(mine, division.labels, division.sure, strict=True):
+        inside = [
+            p
+            for p in division.passages
+            if p["start"] <= notes[i]["onset"] <= p["end"] and p["kind"] == "doubled"
+        ]
+        if inside:
+            assignment[i], margins[i], seconds[i] = guitars[0], 9.0, None
+        elif label < 0:
+            assignment[i], margins[i], seconds[i] = guitars[0], 0.0, guitars[1]
+        else:
+            assignment[i] = guitars[label]
+            margins[i] = sure
+            seconds[i] = guitars[1] if label == 0 else guitars[0]
+    return division.passages
+
+
+def guitar_questions(passages: list[dict], guitars: list[str], grid: Grid) -> list[dict]:
+    """A question for each doubled passage: both guitars, or one."""
+    questions = []
+    for p in passages:
+        if p["kind"] != "doubled":
+            continue
+        first, last = grid.bar_of(p["start"]), grid.bar_of(p["end"] - 1e-3)
+        a, b = grid.bar_range(first, last)
+        questions.append(
+            {
+                "about": "doubled",
+                "bars": [first, last],
+                "from": round(a, 4),
+                "to": round(b, 4),
+                "reason": "Both guitars seem to play the same notes here, one on each side.",
+                "options": [guitars[0], "both"],
+                "parts": guitars[:2],
+                "listen": ["stages/separate/guitar.wav"],
+            }
+        )
+    return questions
 
 
 def stem_shares(ctx: Context, notes: list[dict]) -> list[dict[str, float]]:
@@ -220,13 +287,19 @@ def check(value: dict, proposal: dict) -> str | None:
         if KINDS[part["kind"]].fretted and (error := tuning_error(part["kind"], part.get("tuning"))):
             return error
     for op in value.get("operations", []):
-        names = {"reassign": ("part", "to"), "merge": ("part", "to"), "remove": ("part",)}.get(op.get("op"))
+        names = {
+            "reassign": ("part", "to"),
+            "swap": ("part", "to"),
+            "copy": ("part", "to"),
+            "merge": ("part", "to"),
+            "remove": ("part",),
+        }.get(op.get("op"))
         if names is None or any(op.get(n) not in known for n in names):
             return f"This change cannot be applied: {op}."
         if "to" in names and "drums" in (known[op["part"]], known[op["to"]]):
             return "Notes cannot be moved to or from drums."
-        if op["op"] == "reassign" and not op.get("start", 0) < op.get("end", 0):
-            return "A reassignment needs a start before its end, in seconds."
+        if op["op"] in ("reassign", "swap", "copy") and not op.get("start", 0) < op.get("end", 0):
+            return "A change of some bars needs a start before its end, in seconds."
     return None
 
 
@@ -257,6 +330,14 @@ def apply_operations(notes: list[dict], assignment: dict, operations: list[dict]
     """
     result = list(assignment["owner"])
     for op in operations:
+        if op["op"] == "copy":
+            continue
+        if op["op"] == "swap":
+            pair = {op["part"]: op["to"], op["to"]: op["part"]}
+            for i, note in enumerate(notes):
+                if result[i] in pair and op["start"] <= note["onset"] < op["end"]:
+                    result[i] = pair[result[i]]
+            continue
         for i, note in enumerate(notes):
             if result[i] != op["part"]:
                 continue
@@ -268,6 +349,21 @@ def apply_operations(notes: list[dict], assignment: dict, operations: list[dict]
                 if not op.get("doubtful") or assignment["doubtful"][i] == op["to"]:
                     result[i] = op["to"]
     return result
+
+
+def copies(notes: list[dict], assignment: dict, operations: list[dict]) -> list[tuple[int, str]]:
+    """Notes written in a second part as well: doubled guitars play the same notes."""
+    found = []
+    for at, op in enumerate(operations):
+        if op["op"] != "copy":
+            continue
+        owner = apply_operations(notes, assignment, operations[:at])
+        found += [
+            (i, op["to"])
+            for i, note in enumerate(notes)
+            if owner[i] == op["part"] and op["start"] <= note["onset"] < op["end"]
+        ]
+    return found
 
 
 def removed_parts(operations: list[dict]) -> set[str]:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import sys
+import threading
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -19,8 +20,10 @@ from pydantic import BaseModel
 from .. import checkpoints, song
 from ..config import MODES, REPO
 from ..edits import EditError
+from ..evaluation import reference as references
 from ..pipeline import Decisions
 from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_projects
+from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
 from ..types import KINDS, TUNINGS
@@ -40,6 +43,22 @@ class RunOptions(BaseModel):
 class Edit(BaseModel):
     value: dict
     commands: list[str] = []
+
+
+class Mark(BaseModel):
+    gp: str
+    barTimes: list[float]  # noqa: N815
+    kinds: list[str]
+    first: int
+    last: int
+    tracks: list[str]
+
+
+class Retry(BaseModel):
+    first: int
+    last: int
+    source: str
+    kinds: list[str]
 
 
 class Version(BaseModel):
@@ -105,7 +124,14 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             return JSONResponse({"detail": "Only this computer can use the studio."}, status_code=403)
         return await call_next(request)
 
-    for kind in (ImportFailed, EditError, review.VersionError, ExportFailed):
+    for kind in (
+        ImportFailed,
+        EditError,
+        review.VersionError,
+        ExportFailed,
+        references.ReferenceProblem,
+        retry.RetryProblem,
+    ):
         app.add_exception_handler(kind, lambda _, e: JSONResponse({"detail": str(e)}, status_code=422))
 
     def open_song(name: str) -> Project:
@@ -215,6 +241,18 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             raise HTTPException(404, "This recording does not exist.")
         return FileResponse(file, media_type="audio/wav")
 
+    # One at a time: each loads the transcription model on the graphics card.
+    retrying = threading.Lock()
+
+    @app.post("/api/songs/{name}/retry")
+    def transcribe_again(project: Song, body: Retry) -> list[dict]:
+        has_tab(project)
+        file = songs.audio_file(project, body.source)
+        if file is None:
+            raise HTTPException(404, "This recording does not exist.")
+        with retrying:
+            return retry.retry(project, file, body.first, body.last, body.kinds)
+
     @app.get("/api/songs/{name}/peaks/{stem}")
     def peaks(project: Song, stem: str, start: float = 0, end: float | None = None, points: int = 800):
         file = songs.audio_file(project, stem)
@@ -318,6 +356,39 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     def export_version(project: Song, version: str) -> dict:
         files = review.export_version(project, version)
         return {"folder": str(project.exports), "files": [f.name for f in files]}
+
+    @app.get("/api/songs/{name}/references")
+    def list_references(project: Song) -> list[dict]:
+        return [references.summary(r) for r in references.references(project)]
+
+    @app.post("/api/songs/{name}/references")
+    def mark_reference(project: Song, body: Mark) -> dict:
+        """Bars of the tab open in the studio, saved or not, kept as right."""
+        made = references.mark_upload(
+            project, body.gp, body.barTimes, body.kinds, body.first, body.last, body.tracks
+        )
+        return references.summary(made)
+
+    @app.post("/api/songs/{name}/references/import")
+    async def import_reference(project: Song, request: Request, filename: str, first_bar: int = 1) -> dict:
+        """The body is a Guitar Pro file of the song."""
+        folder = workspace / f".upload-{uuid.uuid4().hex}"
+        folder.mkdir(parents=True)
+        file = folder / re.sub(r"[^A-Za-z0-9 ._()-]", "_", Path(filename.replace("\\", "/")).name)
+        try:
+            with file.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            made = await asyncio.to_thread(references.import_tab, project, file, first_bar)
+        finally:
+            file.unlink(missing_ok=True)
+            folder.rmdir()
+        return references.summary(made)
+
+    @app.delete("/api/songs/{name}/references/{number}")
+    def remove_reference(project: Song, number: str) -> dict:
+        references.remove(project, number)
+        return {"removed": number}
 
     @app.get("/api/songs/{name}/exports/{file}")
     def download(project: Song, file: str) -> FileResponse:

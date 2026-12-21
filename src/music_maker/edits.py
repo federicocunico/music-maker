@@ -9,7 +9,7 @@ import numpy as np
 from .grid import Grid
 from .stages.lineup import entry
 from .stages.rhythm import scale_tempo
-from .types import KINDS, TUNINGS
+from .types import KINDS, REPEATABLE, TUNINGS
 
 
 class EditError(Exception):
@@ -32,6 +32,8 @@ HELP = {
     "parts": [
         ("answer 1 winds", "settle a question from the list"),
         ("move guitar winds 10-14", "move the notes of some bars"),
+        ("swap guitar guitar-2 10-14", "exchange two parts in some bars"),
+        ("copy guitar guitar-2 10-14", "play some bars in both parts, for doubled guitars"),
         ("merge winds guitar", "put the first part into the second"),
         ("remove winds", "leave a part out"),
         ("rename winds Horns", "change a track name"),
@@ -70,7 +72,16 @@ def edit_lineup(value: dict, command: str) -> dict:
         return ids.index(name)
 
     if command.startswith("+"):
-        parts.append(entry(known(command[1:].strip())))
+        kind = command[1:].strip()
+        if kind in REPEATABLE and kind in ids:
+            # A second guitar: its notes are divided from the first one's in parts.
+            number = next(n for n in range(2, 99) if f"{kind}-{n}" not in ids)
+            first = next(p for p in parts if p["id"] == kind)
+            if first["name"] == entry(kind)["name"]:
+                first["name"] += " 1"
+            parts.append({**entry(kind), "id": f"{kind}-{number}", "name": f"{entry(kind)['name']} {number}"})
+        else:
+            parts.append(entry(known(kind)))
     elif command.startswith("-"):
         del parts[index(command[1:].strip())]
     elif "=" in command:
@@ -128,6 +139,15 @@ def edit_parts(value: dict, words: list[str], proposal: dict, grid: Grid | None)
             raise EditError("Notes cannot be moved to or from drums.")
         return name
 
+    def span(bars: str) -> tuple[float, float]:
+        if grid is None:
+            raise EditError("The bars are not known yet.")
+        first, _, last = bars.partition("-")
+        first, last = int(number(first)), int(number(last or first))
+        if not 1 <= first <= last <= grid.bar_count:
+            raise EditError(f"Bars go from 1 to {grid.bar_count}.")
+        return grid.bar_range(first, last)
+
     def move(source: str, target: str, start: float, end: float) -> None:
         if source != target:
             value["operations"].append(
@@ -153,11 +173,12 @@ def edit_parts(value: dict, words: list[str], proposal: dict, grid: Grid | None)
         case ["remove", name]:
             value["operations"].append({"op": "remove", "part": part(name)})
         case ["move", source, target, bars] if grid is not None:
-            first, _, last = bars.partition("-")
-            first, last = int(number(first)), int(number(last or first))
-            if not 1 <= first <= last <= grid.bar_count:
-                raise EditError(f"Bars go from 1 to {grid.bar_count}.")
-            move(source, target, *grid.bar_range(first, last))
+            move(source, target, *span(bars))
+        case ["swap" | "copy" as op, source, target, bars] if source != target:
+            start, end = span(bars)
+            value["operations"].append(
+                {"op": op, "part": pitched(source), "to": pitched(target), "start": start, "end": end}
+            )
         case ["answer", which, choice]:
             questions = [q for q in proposal["uncertain"] if q["about"] == "instrument"]
             at = int(number(which)) - 1

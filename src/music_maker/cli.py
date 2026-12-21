@@ -219,7 +219,7 @@ def show(project: Project, checkpoint: str, value: dict, proposal: dict, problem
             )
         console.print(table)
         for op in value["operations"]:
-            where = f" from {clock(op['start'])} to {clock(op['end'])}" if op["op"] == "reassign" else ""
+            where = f" from {clock(op['start'])} to {clock(op['end'])}" if "start" in op else ""
             target = f" to {op['to']}" if "to" in op else ""
             console.print(
                 f"  {op['op']} {op['part']}{target}{where}{' (doubtful notes)' if op.get('doubtful') else ''}"
@@ -239,7 +239,13 @@ def show(project: Project, checkpoint: str, value: dict, proposal: dict, problem
             f"{label} {subject}:{where}{when} {escape(item['reason'])}",
             soft_wrap=True,
         )
-        if "options" in item:
+        if item["about"] == "doubled":
+            first, last = item["bars"]
+            console.print(
+                f"     if both play: copy {item['parts'][0]} {item['parts'][1]} {first}-{last}",
+                soft_wrap=True,
+            )
+        elif "options" in item:
             console.print(f"     options: {', '.join(item['options'])}", soft_wrap=True)
         if "listen" in item:
             console.print(f"     [dim]listen: {', '.join(item['listen'])}[/]", soft_wrap=True)
@@ -411,6 +417,225 @@ def status(
         else:
             done = sum(state.startswith("done") for _, state in rows)
             console.print(f"{project.name:<32} {done}/{len(rows)} steps")
+
+
+def bar_range(text: str) -> tuple[int, int]:
+    first, _, last = text.partition("-")
+    try:
+        numbers = int(first), int(last or first)
+    except ValueError:
+        raise fail(f"Write bars as 7-22, not {text!r}.") from None
+    return numbers
+
+
+@app.command()
+def reference(
+    song: Song,
+    bars: Annotated[str | None, typer.Option(help="Bars of the tab that are right, such as 7-22.")] = None,
+    tracks: Annotated[
+        str | None, typer.Option(help='Tracks by name, such as "Bass,Guitar". All when omitted.')
+    ] = None,
+    version: Annotated[
+        str, typer.Option(help="The tab to take them from: generated, or the number of a saved version.")
+    ] = "generated",
+    import_: Annotated[
+        Path | None, typer.Option("--import", help="A correct Guitar Pro tab of the song.", exists=True)
+    ] = None,
+    first_bar: Annotated[int, typer.Option(help="The bar of the song where the imported tab starts.")] = 1,
+    remove: Annotated[str | None, typer.Option(help="Delete the reference with this number.")] = None,
+) -> None:
+    """Keep notes known to be right, to measure accuracy against. Lists them without options."""
+    from .evaluation import reference as references
+
+    project = open_song(song)
+    names = [t.strip() for t in tracks.split(",")] if tracks else None
+    try:
+        if remove:
+            references.remove(project, remove)
+            console.print(f"Reference {remove} deleted.")
+        elif import_:
+            made = references.import_tab(project, import_, first_bar, names)
+            console.print(f"Reference {made['id']}: {escape(made['label'])}, {len(made['notes'])} notes.")
+        elif bars:
+            made = references.mark_version(project, version, *bar_range(bars), names)
+            console.print(f"Reference {made['id']}: {escape(made['label'])}, {len(made['notes'])} notes.")
+            console.print("It is a copy: editing the tab later does not change it.")
+        else:
+            found = references.references(project)
+            if not found:
+                console.print("No references. Add one with --bars or --import.")
+            for r in found:
+                console.print(f"{r['id']:>3}  {escape(r['label'])}  ({len(r['notes'])} notes, {r['source']})")
+    except references.ReferenceProblem as e:
+        raise fail(str(e)) from None
+
+
+@app.command()
+def evaluate(
+    songs: Annotated[
+        list[str] | None, typer.Argument(help="Songs with a reference; all of them when omitted.")
+    ] = None,
+    dataset: Annotated[
+        str | None, typer.Option(help="Measure on published songs instead: babyslakh or guitarset.")
+    ] = None,
+    download: Annotated[bool, typer.Option("--download", help="Download the dataset first.")] = False,
+    compare: Annotated[
+        str, typer.Option(help="Configurations separated by commas, such as quality,fast,lineup+stems.")
+    ] = "quality",
+    limit: Annotated[int | None, typer.Option(help="Use only the first songs of the dataset.")] = None,
+    report: Annotated[Path | None, typer.Option(help="Also write the tables to this Markdown file.")] = None,
+    techniques: Annotated[
+        bool, typer.Option("--techniques", help="Measure the playing-technique finder on synthetic strings.")
+    ] = False,
+    guitars: Annotated[
+        bool, typer.Option("--guitars", help="Measure how two guitars are divided, on synthetic mixes.")
+    ] = False,
+) -> None:
+    """Measure how many notes are right, and compare configurations."""
+    if techniques:
+        return technique_table(report)
+    if guitars:
+        return guitar_table(report)
+    from .evaluation import compare as comparing
+    from .evaluation import datasets
+    from .evaluation.measure import HOW_TO
+    from .evaluation.reference import references
+    from .evaluation.runs import ConfigError, parse
+    from .song import TITLES
+
+    try:
+        configs = [parse(c) for c in compare.split(",") if c.strip()]
+    except ConfigError as e:
+        raise fail(str(e)) from None
+    root = workspace_dir() / ".evaluation"
+    after_base = lambda p: True  # noqa: E731
+    try:
+        if dataset == "babyslakh":
+            projects = datasets.slakh_songs(root / dataset, limit)
+            after_base = datasets.slakh_reference
+        elif dataset == "guitarset":
+            if download:
+                datasets.guitarset_download(console.print)
+            projects = datasets.guitarset_songs(root / dataset, limit)
+        elif dataset:
+            raise fail(f"Unknown dataset {dataset!r}. Use babyslakh or guitarset.")
+        else:
+            projects = [open_song(s) for s in songs] if songs else list_projects(workspace_dir())
+            projects = [p for p in projects if references(p)]
+    except datasets.DatasetError as e:
+        raise fail(str(e)) from None
+    if not projects:
+        console.print(HOW_TO)
+        return
+
+    def show(project: Project, config, event) -> None:
+        if event.kind == "start":
+            console.print(
+                f"  {escape(project.info['title'])} - {escape(config.name)} - {TITLES[event.stage]}"
+            )
+
+    console.print(f"{len(projects)} song(s), {len(configs)} configuration(s).")
+    try:
+        rows, left_out = comparing.evaluate(
+            projects, configs, root / "runs" / (dataset or "songs"), after_base, show
+        )
+    except ConfigError as e:
+        raise fail(str(e)) from None
+    for title in left_out:
+        console.print(f"[yellow]{escape(title)} left out: its audio and notes do not line up.[/]")
+    table = Table(
+        "Configuration",
+        "F1 heard",
+        "F1 heard, any track",
+        "F1 written",
+        "Octave errors",
+        "Suggestions right",
+        "Time per minute",
+    )
+    for row in rows:
+        heard, written = row.total("detected"), row.total("written")
+        time = f"{row.minutes_per_minute:.1f} min" if row.minutes_per_minute else "not timed"
+        table.add_row(
+            escape(row.config.name),
+            f"{heard.with_tracks.f1:.3f}",
+            f"{heard.without_tracks.f1:.3f}",
+            f"{written.with_tracks.f1:.3f}",
+            f"{heard.octave_share:.1%}",
+            comparing.suggested(row.suggestions),
+            time,
+        )
+    console.print(table)
+    tracks = sorted({t for row in rows for t in row.total("written").tracks})
+    by_track = Table("F1 written", *tracks)
+    for row in rows:
+        found = row.total("written").tracks
+        by_track.add_row(
+            escape(row.config.name), *(f"{found[t].f1:.3f}" if t in found else "" for t in tracks)
+        )
+    console.print(by_track)
+    console.print(
+        "Heard: notes at the time the models heard them, on the right track or on any track. "
+        "Written: notes where the tab puts them. Right means the right pitch within 50 ms. "
+        "Right suggestions: notes that repeated bars have and one lacks, now written in another part; "
+        "other missing notes; different notes. Right means that the instrument really plays the note."
+    )
+    for warning in comparing.warnings(rows):
+        console.print(f"[yellow]{warning}[/]")
+    saved = comparing.save(root / "reports", rows, left_out)
+    console.print(f"Details: {saved}", soft_wrap=True)
+    if report:
+        report.write_text(comparing.markdown(rows) + "\n", encoding="utf-8")
+        console.print(f"Tables written to {report}", soft_wrap=True)
+
+
+def guitar_table(report: Path | None) -> None:
+    from .evaluation.guitars import cases, outcome
+
+    console.print("Dividing four synthetic two-guitar mixes...")
+    table = Table("Mix", "Notes in the right part", "Doubled notes found", "Result")
+    lines = ["| Mix | Notes in the right part | Doubled notes found | Result |", "| --- | --- | --- | --- |"]
+    for case in cases():
+        found = outcome(case)
+        cells = [
+            found.name,
+            "-" if found.unclear else f"{found.right:.0%}",
+            f"{found.doubled_found:.0%}" if 2 in case.truth else "-",
+            "left to you" if found.unclear else "divided",
+        ]
+        table.add_row(*cells)
+        lines.append("| " + " | ".join(cells) + " |")
+    console.print(table)
+    if report:
+        report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def technique_table(report: Path | None) -> None:
+    from .evaluation.techniques import HELD_OUT, examples, measure
+
+    console.print("Listening to 96 synthetic phrases with known techniques...")
+    # Not the phrases the thresholds were chosen on.
+    scores = measure(examples(seed=HELD_OUT))
+    table = Table("Technique", "Precision", "Recall", "Right", "Wrong", "Missed")
+    lines = [
+        "| Technique | Precision | Recall | Right | Wrong | Missed |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for name, s in scores.items():
+        cells = [
+            name.replace("_", " "),
+            f"{s.precision:.2f}",
+            f"{s.recall:.2f}",
+            str(s.right),
+            str(s.wrong),
+            str(s.missed),
+        ]
+        table.add_row(*cells)
+        lines.append("| " + " | ".join(cells) + " |")
+    console.print(table)
+    console.print("Synthetic strings are easier than real ones: these figures are an upper bound.")
+    if report:
+        report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        console.print(f"Table written to {report}", soft_wrap=True)
 
 
 @app.command()

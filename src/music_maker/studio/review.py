@@ -13,8 +13,9 @@ from .. import quantize
 from ..checkpoints import load_grid
 from ..pipeline import MANIFEST, Decisions
 from ..project import Project
+from ..refine import repetition
 from ..stages import export
-from ..stages.arrange import DOUBTFUL
+from ..stages.arrange import COPY, DOUBTFUL
 from ..stages.parts import apply_operations
 from ..storage import read_json, write_json
 from ..types import PERCUSSION
@@ -50,7 +51,7 @@ def describe(project: Project) -> dict:
             for beat in beats:
                 for note in beat["notes"]:
                     pitch = note["percussion"] if drums else note["pitch"]
-                    written.add((drums, note["id"]))
+                    written.add((drums, note["id"] % COPY))
                     keys.add((track["id"], bar, beat["start"], pitch))
                     if note["tie"] or note["confidence"] >= DOUBTFUL:
                         continue
@@ -62,7 +63,7 @@ def describe(project: Project) -> dict:
                             "tick": beat["start"] * SCALE,
                             "pitch": pitch,
                             "confidence": note["confidence"],
-                            "heard": heard(sources[drums][note["id"]]),
+                            "heard": heard(sources[drums][note["id"] % COPY]),
                         }
                     )
     problems = {p["id"] for p in read_json(project.stage_dir("arrange") / "report.json")["problems"]}
@@ -77,6 +78,18 @@ def describe(project: Project) -> dict:
         ],
         "marks": marks,
         "candidates": candidates(project, score, consensus, grid, written, keys, problems),
+        "suggestions": [
+            {
+                **{k: v for k, v in s.items() if k != "slot"},
+                "elsewhere": s["elsewhere"]
+                and {"track": s["elsewhere"]["track"], "tick": round(s["elsewhere"]["slot"] * 3 * SCALE)},
+                "tick": round(s["slot"] * 3 * SCALE),
+                "length": round(s["length"] * 3 * SCALE),
+            }
+            for s in repetition.for_score(score, rejected(project))
+        ],
+        "rejected": [],
+        "techniques": techniques(project, score, rejected(project)),
     }
 
 
@@ -153,7 +166,7 @@ def versions(project: Project) -> list[dict]:
     """The generated tab, then the saved edits, newest first."""
     current = score_id(project)
     found = []
-    for file in edits_dir(project).glob("*.json"):
+    for file in (f for f in edits_dir(project).glob("*.json") if f.stem.isdigit()):
         data = read_json(file)
         found.append(
             {
@@ -201,7 +214,59 @@ def save_version(project: Project, gp: str, score: str, sync: list, review: dict
     write_json(
         folder / f"{number}.json", {"created": created, "score": score, "sync": sync, "review": review}
     )
+    remember_rejected(project, review.get("rejected", []))
     return str(number)
+
+
+def techniques(project: Project, score: dict, turned_down: set[str] = frozenset()) -> list[dict]:
+    """Suggested playing techniques, placed on the notes of the tab, surest first."""
+    file = project.stage_dir("techniques") / "techniques.json"
+    if not file.exists():
+        return []
+    places = {}
+    for track in score["tracks"]:
+        for bar, beats in enumerate(track["bars"]):
+            for beat in beats:
+                for note in beat["notes"]:
+                    if not note["tie"] and not track["percussion"]:
+                        places[note["id"]] = {
+                            "bar": bar,
+                            "tick": beat["start"] * SCALE,
+                            "pitch": note["pitch"],
+                        }
+    found = []
+    for item in read_json(file)["found"]:
+        name = f"{item['technique']}:{':'.join(map(str, item['notes']))}"
+        if name in turned_down or not all(n in places for n in item["notes"]):
+            continue
+        notes = []
+        for n in item["notes"]:
+            moved = item["positions"].get(str(n))
+            # The studio counts strings from 1, the lowest.
+            notes.append({**places[n], "place": [moved[0] + 1, moved[1]] if moved else None})
+        found.append(
+            {
+                "id": name,
+                "track": item["track"],
+                "technique": item["technique"],
+                "notes": notes,
+                "confidence": item["confidence"],
+                "amount": item["amount"],
+            }
+        )
+    return sorted(found, key=lambda t: -t["confidence"])
+
+
+def rejected(project: Project) -> set[str]:
+    """Suggestions the user turned down in any saved version."""
+    file = edits_dir(project) / "rejected.json"
+    return set(read_json(file)) if file.exists() else set()
+
+
+def remember_rejected(project: Project, names: list[str]) -> None:
+    known = rejected(project)
+    if not set(names) <= known:
+        write_json(edits_dir(project) / "rejected.json", sorted(known | set(names)))
 
 
 def export_version(project: Project, version: str) -> list[Path]:

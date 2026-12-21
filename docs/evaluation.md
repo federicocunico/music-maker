@@ -1,0 +1,218 @@
+# How accurate the tabs are
+
+Every figure here was measured on recordings whose notes are known, never by
+looking at a tab and judging it. Run the same commands to check them again.
+
+## Notes
+
+A note is right when its pitch is right and it starts within 50 ms of the real
+one. *Any track* ignores which instrument it was given to, and counts a note that
+several instruments play together once; in BabySlakh that is 37% of the notes.
+F1 covers the pitched notes; drums have their own column. *Heard* uses the time
+at which the models heard it, *written* the place in the tab.
+
+| Songs | Written notes that are right | Real notes that are found | F1 |
+| --- | --- | --- | --- |
+| GuitarSet: 10 real recordings of one acoustic guitar | 74% | 79% | 0.77 |
+| BabySlakh: 16 songs, any track | 73% | 63% | 0.68 |
+| BabySlakh: 16 songs, on the right track | 51% | 35% | 0.42 |
+
+About three written notes in four are right. In a full song about one real note in
+three is missing. The gap between the last two rows comes from notes given to the
+wrong instrument, and from unisons written in only one of their parts.
+*Strings* and *other* are 0 in the tables below because the lineup never proposes
+them: their notes end up in other parts.
+
+### Modes and passes
+
+`uv run music-maker evaluate --dataset babyslakh --compare quality,fast,...`,
+21 December 2026, 0:20 to 1:20 of each song. The four songs used to choose the
+first defaults are not included.
+
+| Configuration | F1 heard | F1 heard, any track | F1 written | Octave errors | Time per minute |
+| --- | --- | --- | --- | --- | --- |
+| quality | 0.424 | 0.696 | 0.417 | 6.5% | 6.3 min |
+| fast | 0.371 | 0.631 | 0.364 | 6.9% | 2.4 min |
+| mix | 0.358 | 0.588 | 0.354 | 9.2% | 2.3 min |
+| lineup | 0.371 | 0.631 | 0.364 | 6.9% | 2.4 min |
+| shifted | 0.364 | 0.615 | 0.358 | 7.5% | 2.6 min |
+| stems | 0.399 | 0.618 | 0.399 | 7.5% | 2.1 min |
+| mix+lineup | 0.368 | 0.632 | 0.361 | 7.6% | 3.6 min |
+| lineup+shifted | 0.385 | 0.654 | 0.377 | 6.5% | 3.9 min |
+| lineup+stems | 0.417 | 0.661 | 0.408 | 6.6% | 3.4 min |
+| mix+lineup+shifted | 0.400 | 0.680 | 0.392 | 6.7% | 5.2 min |
+| lineup+shifted+stems | 0.426 | 0.692 | 0.418 | 6.5% | 5.0 min |
+
+F1 of the written tab by track:
+
+| Configuration | bass | drums | guitar | keys | other | strings | voice | winds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| quality | 0.684 | 0.697 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| fast | 0.672 | 0.508 | 0.441 | 0.270 | 0.000 | 0.000 | 0.355 | 0.077 |
+| mix | 0.598 | 0.507 | 0.431 | 0.300 | 0.000 | 0.000 | 0.000 | 0.077 |
+| lineup | 0.672 | 0.508 | 0.441 | 0.270 | 0.000 | 0.000 | 0.355 | 0.077 |
+| shifted | 0.633 | 0.505 | 0.441 | 0.267 | 0.000 | 0.000 | 0.266 | 0.100 |
+| stems | 0.714 | 0.446 | 0.477 | 0.333 | 0.000 | 0.000 | 0.326 | 0.082 |
+| mix+lineup | 0.675 | 0.669 | 0.462 | 0.256 | 0.000 | 0.000 | 0.000 | 0.068 |
+| lineup+shifted | 0.676 | 0.680 | 0.481 | 0.262 | 0.000 | 0.000 | 0.316 | 0.085 |
+| lineup+stems | 0.730 | 0.508 | 0.495 | 0.324 | 0.000 | 0.000 | 0.331 | 0.091 |
+| mix+lineup+shifted | 0.682 | 0.697 | 0.488 | 0.275 | 0.000 | 0.000 | 0.316 | 0.112 |
+| lineup+shifted+stems | 0.706 | 0.680 | 0.513 | 0.314 | 0.000 | 0.000 | 0.398 | 0.117 |
+
+On GuitarSet `quality` gets 0.766 and `fast` 0.762: with one instrument alone, one
+pass is enough. In full songs `quality` finds the most right notes. `fast` and
+`lineup` are the same pass.
+
+### Voting rule
+
+| Configuration | F1 heard | F1 heard, any track | F1 written | Octave errors |
+| --- | --- | --- | --- | --- |
+| quality | 0.424 | 0.696 | 0.417 | 6.5% |
+| quality:enough=1.5 | 0.424 | 0.696 | 0.417 | 6.5% |
+| quality:enough=3 | 0.418 | 0.673 | 0.410 | 6.8% |
+| quality:weight=0.5 | 0.424 | 0.696 | 0.417 | 6.5% |
+| quality:weight=1 | 0.407 | 0.672 | 0.402 | 5.7% |
+| quality:weight=1.5 | 0.403 | 0.667 | 0.398 | 5.6% |
+| quality:drum_votes=1 | 0.424 | 0.696 | 0.417 | 6.5% |
+| quality:drum_votes=3 | 0.424 | 0.696 | 0.417 | 6.5% |
+| lineup+shifted+stems | 0.426 | 0.692 | 0.418 | 6.5% |
+| lineup+shifted+stems:weight=1 | 0.416 | 0.684 | 0.409 | 5.9% |
+
+F1 of the written tab by track:
+
+| Configuration | bass | drums | guitar | keys | other | strings | voice | winds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| quality | 0.684 | 0.697 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| quality:enough=1.5 | 0.684 | 0.697 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| quality:enough=3 | 0.709 | 0.697 | 0.518 | 0.303 | 0.000 | 0.000 | 0.250 | 0.095 |
+| quality:weight=0.5 | 0.684 | 0.697 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| quality:weight=1 | 0.641 | 0.697 | 0.475 | 0.319 | 0.000 | 0.000 | 0.464 | 0.125 |
+| quality:weight=1.5 | 0.638 | 0.697 | 0.470 | 0.316 | 0.000 | 0.000 | 0.474 | 0.130 |
+| quality:drum_votes=1 | 0.684 | 0.674 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| quality:drum_votes=3 | 0.684 | 0.675 | 0.505 | 0.321 | 0.000 | 0.000 | 0.398 | 0.124 |
+| lineup+shifted+stems | 0.706 | 0.680 | 0.513 | 0.314 | 0.000 | 0.000 | 0.398 | 0.117 |
+| lineup+shifted+stems:weight=1 | 0.668 | 0.680 | 0.487 | 0.321 | 0.000 | 0.000 | 0.461 | 0.121 |
+
+The defaults stay: two votes, no weight for audio support, two drum votes.
+
+- Three votes lower F1 and lose 15 points on the voice.
+- Counting audio support as part of a vote lowers F1, and bass by 4 points.
+- One or three drum votes lose 2 points on the drums.
+- `lineup+shifted+stems`, without the pass over the mix, writes 0.418 instead of
+  0.417. That is too small to mean anything, and it finds fewer right notes on
+  any track (0.692 against 0.696), so all four passes stay. It takes 20% less time.
+
+### Corrections to the reference
+
+The first run of this comparison was wrong in three ways, all in how it measured
+and not in the pipeline:
+
+- songs faster than 120 beats per minute were read at 120, so 6 songs of 16 were
+  left out because "audio and notes do not line up";
+- most BabySlakh basses play the notes up to B flat 1 an octave above their MIDI,
+  so right bass notes counted as wrong. The octave is now decided from the odd
+  harmonics in the recording, never from the transcription. The recording is the
+  separated bass, which the pipeline uses too;
+- on any track, a unison written once counted as one note found and one lost.
+
+With the first two corrected, F1 of the written bass went from 0.29 on ten songs to
+0.68 on sixteen.
+
+## Suggestions from repeated bars
+
+A suggestion is right when the instrument really plays the suggested note, and
+not the one it replaces. BabySlakh, 16 songs:
+
+| The bar | Right |
+| --- | --- |
+| lacks a note that is written in another part | 11 of 17 |
+| lacks a note that is nowhere in the tab | 35 of 230 |
+| has a different note | 11 of 207 |
+
+Repetition alone is weak evidence: when a bar differs, it is nearly always
+because it was played differently. So the Check panel shows only the first kind,
+which moves the note, and keeps the other two behind a button that says how
+rarely they are right. Seventeen cases are few: the first row may change with
+more songs. On GuitarSet the other two kinds were right 9 times of 39 and 1 of 31.
+
+## Playing techniques
+
+`uv run music-maker evaluate --techniques`
+
+96 synthetic plucked-string phrases, each with one known technique (or none).
+The thresholds were chosen on other phrases (seed 7); these are new ones (seed
+2027). Precision says how many suggestions were right, recall how many of the
+played techniques were found.
+
+| Technique | Precision | Recall | Right | Wrong | Missed |
+| --- | --- | --- | --- | --- | --- |
+| bend | 0.91 | 0.83 | 10 | 1 | 2 |
+| slide | 0.89 | 1.00 | 24 | 3 | 0 |
+| hammer | 1.00 | 0.83 | 5 | 0 | 1 |
+| pull | 1.00 | 0.83 | 5 | 0 | 1 |
+| vibrato | 1.00 | 1.00 | 12 | 0 | 0 |
+| palm mute | 1.00 | 1.00 | 48 | 0 | 0 |
+
+Synthetic strings have no amplifier, no other instruments and no separation
+noise: on real songs expect fewer techniques found and more wrong ones. That is
+why they are suggestions in the Check panel, written only when accepted, and why
+those below 30% confidence are not shown. On 6_Pacco, a song played mostly in
+chords, 27 were suggested: 14 slides, 6 palm mutes, 5 hammer-ons, 1 pull-off and
+1 vibrato. Whether they are right has not been checked by ear yet.
+
+Known weak points, seen while choosing the thresholds:
+
+- a half-tone bend and a hammer-on differ only in how fast the pitch moves; the
+  rule is the time from 20% to 80% of the change;
+- a fast slide over three or more frets can look like a hammer-on; frets on the
+  way are looked for first;
+- a muted note followed by another looks like legato; a note that dies within
+  0.12 seconds is never part of a legato pair.
+
+## Two guitars
+
+`uv run music-maker evaluate --guitars`
+
+Synthetic mixes where a rhythm guitar strums low chords and a lead guitar plays
+a higher line. The true part of every note is known.
+
+| Mix | Notes in the right part | Doubled notes found | Result |
+| --- | --- | --- | --- |
+| panned, left and right | 100% | - | divided |
+| slightly panned | 100% | - | divided |
+| centred, different sound and register | - | - | left to you |
+| panned, then both play the same riff | 100% | 100% | divided |
+| centred, same sound | - | - | left to you |
+
+A division is proposed only when the guitars sit in different places between
+left and right; even a slight panning is enough. Guitars in the middle are left
+to you, with the notes in one part and the Parts screen to move, swap or merge
+bars. A first version also used brightness and register, and it failed where it
+mattered:
+
+- on BabySlakh Track00012, two muted electric guitars in a mono mix, it divided
+  the 209 notes it could check with 55% in the right part, which is chance,
+  while saying it was sure;
+- in chords the notes share harmonics, so brightness changes between chords and
+  single notes: two identical synthetic guitars measured 0.28 apart, as much as
+  two different sounds;
+- one guitar playing low chords and a high line looks exactly like two guitars
+  in different registers.
+
+With the final rule, on real material:
+
+| Song | Guitars | Result |
+| --- | --- | --- |
+| 6_Pacco (stereo) | one guitar, a second added to the lineup by hand | left to you: right, there is one |
+| BabySlakh Track00005 (mono) | steel acoustic and overdriven | left to you |
+| BabySlakh Track00012 (mono) | two muted electrics | left to you |
+
+Not measured yet: a real stereo song with two guitars, the case the division is
+made for. Failures to expect there:
+
+- a guitar recorded twice and panned apart (double tracking) sounds in the
+  middle and should come out as a doubled passage, a question on the Parts
+  screen; with the two takes slightly out of time the transcription may give
+  both notes, and then they would be divided into two almost equal parts;
+- the division uses the guitar and "other" stems, so a keyboard panned to one
+  side can pull guitar notes towards it.

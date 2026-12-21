@@ -70,7 +70,9 @@ function ask(part: { id: string; kind: string }): Ask | null {
 }
 
 const asked = computed(() => lanes.value.filter((l) => l.ask).length);
-const missing = computed(() => kinds.value.filter((k) => !value.value?.parts.some((p) => p.kind === k.id)));
+/** Instruments to add: those not in the lineup, and another guitar. */
+const missing = computed(() => kinds.value.filter((k) => k.id === "guitar" || !value.value?.parts.some((p) => p.kind === k.id)));
+const another = (k: { id: string; name: string }) => (value.value?.parts.some((p) => p.kind === k.id) ? `Another ${k.name.toLowerCase()}` : k.name);
 
 const command = (text: string) => void q.run(text);
 function add(kind: string) {
@@ -145,7 +147,7 @@ function rename(id: string, name: string) {
             <span>Add another instrument</span>
             <select v-model="adding" class="field" @change="add(adding)">
                 <option value="">Choose</option>
-                <option v-for="k in missing" :key="k.id" :value="k.id">{{ k.name }}</option>
+                <option v-for="k in missing" :key="k.id" :value="k.id">{{ another(k) }}</option>
             </select>
         </label>
         <p v-if="player.state.error" role="alert">{{ player.state.error }}</p>

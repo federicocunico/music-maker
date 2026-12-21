@@ -34,9 +34,12 @@ const stemOf = (id: string) => kinds.value?.kinds.find((k) => k.id === partOf(id
 const bars = ([first, last]: [number, number]) => (first === last ? `Bar ${first}` : `Bars ${first} to ${last}`);
 
 function title(d: Doubt): string {
-    return d.about === "instrument" ? bars(d.bars!) : d.about === "tuning" ? `${name(d.part)} tuning` : name(d.part);
+    return d.about === "instrument" || d.about === "doubled" ? bars(d.bars!) : d.about === "tuning" ? `${name(d.part)} tuning` : name(d.part);
 }
 function summary(d: Doubt): string {
+    if (d.about === "doubled") {
+        return `Both ${d.parts!.map((p) => name(p).toLowerCase()).join(" and ")}?`;
+    }
     if (d.about === "instrument") {
         return `${count(d.notes!, "note")}: ${d.options!.map((o) => name(o).toLowerCase()).join(" or ")}`;
     }
@@ -182,9 +185,27 @@ watch(pitched, (p) => {
     hand.from ||= p[0]?.id ?? "";
     hand.to ||= p[1]?.id ?? "";
 });
-const byHand = computed(() => (value.value?.operations ?? []).filter((o) => o.op === "reassign" && !o.doubtful));
+const byHand = computed(() =>
+    (value.value?.operations ?? []).filter((o) => (o.op === "reassign" && !o.doubtful) || o.op === "swap" || o.op === "copy" || o.op === "merge"),
+);
 const barAt = (time: number) => Math.max(1, barTimes.value.findIndex((t) => t > time + 0.01));
-const moveByHand = () => q.run(`move ${hand.from} ${hand.to} ${hand.first}-${Math.max(hand.first, hand.last)}`);
+const handBars = () => `${hand.first}-${Math.max(hand.first, hand.last)}`;
+const moveByHand = () => q.run(`move ${hand.from} ${hand.to} ${handBars()}`);
+const swapByHand = () => q.run(`swap ${hand.from} ${hand.to} ${handBars()}`);
+const mergeByHand = () => q.run(`merge ${hand.from} ${hand.to}`);
+
+// --- guitars playing the same notes ---
+
+const isCopy = (o: Operation, d: Doubt) => o.op === "copy" && o.part === d.parts![0] && o.to === d.parts![1] && o.start === d.from && o.end === d.to;
+const doubled = computed(() => !!current.value?.parts && (value.value?.operations.some((o) => isCopy(o, current.value!)) ?? false));
+function setDoubled(both: boolean) {
+    const d = current.value!;
+    void q.change((now) => {
+        const operations = now.operations.filter((o) => !isCopy(o, d));
+        const copy: Operation = { op: "copy", part: d.parts![0], to: d.parts![1], start: d.from!, end: d.to! };
+        return { ...now, operations: both ? [...operations, copy] : operations };
+    });
+}
 function undoMove(o: Operation) {
     const same = JSON.stringify(o);
     void q.change((now) => ({ ...now, operations: now.operations.filter((x) => JSON.stringify(x) !== same) }));
@@ -360,6 +381,26 @@ function undoMove(o: Operation) {
                         </tbody>
                     </table>
                 </template>
+                <template v-else-if="current?.about === 'doubled'">
+                    <h2>Do both guitars play {{ bars(current.bars!).toLowerCase() }}?</h2>
+                    <p>
+                        {{ current.reason }} If they do, the notes are written in both parts; otherwise they stay in
+                        {{ name(current.parts![0]).toLowerCase() }}. The notes stay the same.
+                    </p>
+                    <div class="row">
+                        <PlayButton
+                            name="the guitars"
+                            :on="solo.playing('doubled')"
+                            @click="solo.toggle('doubled', [stemOf(current.parts![0])], current.from!, current.to!)"
+                        />
+                        <button type="button" class="button" :aria-pressed="!doubled" @click="setDoubled(false)">
+                            Only {{ name(current.parts![0]).toLowerCase() }}
+                        </button>
+                        <button type="button" class="button" :aria-pressed="doubled" @click="setDoubled(true)">
+                            Both guitars
+                        </button>
+                    </div>
+                </template>
                 <template v-else-if="current?.about === 'tuning'">
                     <h2>How is the {{ name(current.part).toLowerCase() }} tuned?</h2>
                     <p>{{ current.reason }} The tuning decides on which strings the notes are written; the notes stay the same.</p>
@@ -410,17 +451,23 @@ function undoMove(o: Operation) {
                     </button>
                 </div>
                 <details v-if="pitched.length > 1">
-                    <summary>Move all notes of some bars to another instrument</summary>
+                    <summary>Move, swap or merge parts</summary>
                     <form class="row" @submit.prevent="moveByHand">
                         <label>From <select v-model="hand.from" class="field"><option v-for="p in pitched" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
                         <label>to <select v-model="hand.to" class="field"><option v-for="p in pitched" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
                         <label>bars <input v-model.number="hand.first" class="field" type="number" min="1" :max="barTimes.length - 1" aria-label="First bar" /></label>
                         <label>to <input v-model.number="hand.last" class="field" type="number" min="1" :max="barTimes.length - 1" aria-label="Last bar" /></label>
                         <button type="submit" class="button" :disabled="hand.from === hand.to">Move</button>
+                        <button type="button" class="button" :disabled="hand.from === hand.to" @click="swapByHand">Swap</button>
+                        <button type="button" class="button" :disabled="hand.from === hand.to" @click="mergeByHand">Merge the whole part</button>
                     </form>
                     <ul class="stack">
                         <li v-for="o in byHand" :key="`${o.part}${o.to}${o.start}${o.end}`" class="row small">
-                            {{ name(o.part) }} to {{ name(o.to) }}, {{ bars([barAt(o.start!), barAt(o.end!) - 1]).toLowerCase() }}
+                            <template v-if="o.op === 'merge'">All of {{ name(o.part) }} into {{ name(o.to) }}</template>
+                            <template v-else>
+                                {{ o.op === "swap" ? `${name(o.part)} and ${name(o.to)} swapped` : o.op === "copy" ? `${name(o.part)} also in ${name(o.to)}` : `${name(o.part)} to ${name(o.to)}` }},
+                                {{ bars([barAt(o.start!), barAt(o.end!) - 1]).toLowerCase() }}
+                            </template>
                             <button type="button" class="button quiet" @click="undoMove(o)">Undo</button>
                         </li>
                     </ul>

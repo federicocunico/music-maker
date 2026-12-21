@@ -74,6 +74,9 @@ def doubtful_song() -> Song:
     for t, p in horn:
         song.notes += [(t, p, "trumpet", ("mix",)), (t, p, "clean_electric_guitar", ("shifted", "lineup"))]
         song.notes += [(t, p, "trumpet", ("stems",))]
+    # Every bar of the guitar has the same chords, but bar 6 has one wrong note.
+    wrong = 5 * 4 * BEAT + BEAT + BEAT / 2
+    song.notes = [(t, 60 if (t, p) == (wrong, 59) else p, *rest) for t, p, *rest in song.notes]
     song.notes += [
         (2.125, 64, "clean_electric_guitar", ("mix", "lineup")),
         (4.125, 66, "clean_electric_guitar", ("mix", "shifted")),
@@ -95,12 +98,35 @@ class FakeTranscriber:
     def notes(self, audio, rate, labels, report, lead=0.0):
         FakeTranscriber.passes += 1
         report(0.5)
+        if len(audio) < len(self.song.mix) - RATE:
+            return self.piece(audio, labels)
         whole = np.allclose(audio[:RATE], self.song.mix[:RATE], atol=1e-3)
         name = "mix" if labels is None else "shifted" if lead else "lineup" if whole else "stems"
         return [
             {"onset": t, "offset": t + 0.2, "pitch": p, "label": label}
             for t, p, label, heard in sorted(self.song.notes)
             if (labels is None or label in labels) and (not heard or name in heard)
+        ]
+
+    def piece(self, audio, labels):
+        """A few bars cut from the mix or a stem: the notes every pass hears there."""
+        mono = audio.mean(1)
+        n = len(mono)
+
+        def place(source):
+            """Where the piece fits best in this recording, and how far off it is there."""
+            whole = source.mean(1)
+            size = 1 << (len(whole) + n).bit_length()
+            fit = np.fft.irfft(np.fft.rfft(whole, size) * np.conj(np.fft.rfft(mono, size)), size)
+            k = int(np.argmax(fit[: len(whole) - n + 1]))
+            return float(np.abs(whole[k : k + n] - mono).mean()), k
+
+        _, start = min(place(source) for source in [self.song.mix, *self.song.stems.values()])
+        begin, end = start / RATE, (start + n) / RATE
+        return [
+            {"onset": t - begin, "offset": t - begin + 0.2, "pitch": p, "label": label}
+            for t, p, label, heard in sorted(self.song.notes)
+            if (labels is None or label in labels) and not heard and begin <= t < end
         ]
 
 

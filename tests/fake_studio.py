@@ -42,6 +42,8 @@ def serve(workspace: Path, port: int) -> None:
     from music_maker.audio import write_audio
     from music_maker.studio.app import create_app
 
+    # Bars transcribed again run in the studio itself, not in the worker.
+    install(setattr, doubtful_song())
     workspace.mkdir(parents=True, exist_ok=True)
     for name in ("Tune", "Slow", "Broken"):
         write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)

@@ -1,6 +1,6 @@
 import * as alphaTab from "@coderline/alphatab";
 import { beforeEach, describe, expect, test } from "vitest";
-import type { Candidate, Mark, Review } from "../api.ts";
+import type { Candidate, Mark, Review, Suggestion, TechniqueSuggestion } from "../api.ts";
 import { beatsOf, findNote, pitchOf, staffOf } from "./notes.ts";
 import { Session } from "./session.ts";
 
@@ -19,6 +19,19 @@ const candidate = (id: string, track: string, bar: number, tick: number, pitch: 
     unplayable: false,
 });
 
+const suggestion = (id: string, bar: number, tick: number, pitch: number, was: number | null): Suggestion => ({
+    id,
+    track: "guitar",
+    bar,
+    tick,
+    length: 960,
+    pitch,
+    was,
+    support: 5,
+    of: 6,
+    bars: [0, 3, 4, 5, 6],
+});
+
 let session: Session;
 
 beforeEach(() => {
@@ -31,6 +44,7 @@ beforeEach(() => {
     const review: Review = {
         marks: [mark("a", "guitar", 0, 960, 45), mark("b", "guitar", 1, 0, 43), mark("c", "winds", 1, 0, 60)],
         candidates: [candidate("x", "guitar", 2, 960, 50), candidate("y", "guitar", 2, 960, 55), candidate("z", "guitar", 0, 480, 52)],
+        suggestions: [suggestion("change", 1, 960, 46, 45), suggestion("add", 2, 0, 43, null), suggestion("gone", 1, 0, 40, 41)],
         barTimes: [0, 2, 4, 6],
         tracks: [
             { id: "guitar", kind: "guitar" },
@@ -260,5 +274,190 @@ describe("time and saving", () => {
         expect(again.state.marks.every((m) => again.noteOf(m))).toBe(true);
         expect(again.state.tracks).toEqual(session.state.tracks);
         expect(again.state.dirty).toBe(false);
+    });
+});
+
+describe("suggestions from repeated bars", () => {
+    const at = (bar: number, tick: number) => beatsOf(staffOf(session.score, 0).bars[bar]).find((b) => b.playbackStart === tick);
+
+    test("only suggestions that still fit the bar are shown", () => {
+        expect(session.suggestionsIn(1).map((s) => s.id)).toEqual(["change"]);
+        expect(session.suggestionsIn(2).map((s) => s.id)).toEqual(["add"]);
+    });
+
+    test("a change is made only when taken, and can be undone", () => {
+        const before = written();
+        session.takeSuggestion(session.suggestionsIn(1)[0]);
+        expect(at(1, 960)?.notes.map(pitchOf)).toEqual([46]);
+        expect(session.suggestionsIn(1)).toEqual([]);
+        session.undo();
+        expect(written()).toEqual(before);
+        expect(session.suggestionsIn(1).map((s) => s.id)).toEqual(["change"]);
+    });
+
+    test("a missing note is added with the length the repetitions give it", () => {
+        session.takeSuggestion(session.suggestionsIn(2)[0]);
+        const added = findNote(session.score, 0, 2, 0, 43);
+        expect(added && added.beat.playbackDuration).toBe(960);
+    });
+
+    test("a note written in another part moves here, in one step", () => {
+        const before = written();
+        const winds = session.score.tracks[1].index;
+        const twin = findNote(session.score, winds, 1, 0, 60)!;
+        expect(twin).toBeTruthy();
+        session.state.suggestions = [{ ...suggestion("move", 1, 480, 60, null), length: 480, elsewhere: { track: "winds", tick: 0 } }];
+        session.takeSuggestion(session.suggestionsIn(1)[0]);
+        expect(findNote(session.score, 0, 1, 480, 60)).toBeTruthy();
+        expect(findNote(session.score, winds, 1, 0, 60)).toBeFalsy();
+        session.undo();
+        expect(written()).toEqual(before);
+    });
+
+    test("a declined suggestion is remembered in the saved version", () => {
+        const before = written();
+        session.declineSuggestion(session.suggestionsIn(1)[0]);
+        expect(written()).toEqual(before);
+        expect(session.suggestionsIn(1)).toEqual([]);
+        const { review } = session.export();
+        expect(review.rejected).toEqual(["change"]);
+        expect(review.suggestions?.map((s) => s.id)).toEqual(["add", "gone"]);
+        session.undo();
+        expect(session.state.rejected).toEqual([]);
+    });
+});
+
+describe("bars transcribed again", () => {
+    const bars = () => JSON.stringify(staffOf(session.score, 0).bars.map((bar) => beatsOf(bar).map((b) => [b.playbackStart, b.notes.map(pitchOf)])));
+    const bar = (index: number) => beatsOf(staffOf(session.score, 0).bars[index]).map((b) => [b.playbackStart, b.notes.map(pitchOf)]);
+
+    test("only the chosen bars change, and both versions can be heard in turn", () => {
+        const before = bars();
+        const first = JSON.stringify(bar(0));
+        expect(session.tryAlternative("guitar", 1, 1, [
+            { bar: 1, tick: 0, length: 1920, pitch: 50 },
+            { bar: 1, tick: 1920, length: 1920, pitch: 52 },
+        ])).toBe(true);
+        expect(bar(1)).toEqual([[0, [50]], [1920, [52]]]);
+        expect(JSON.stringify(bar(0))).toBe(first);
+        expect(session.state.marks.map((m) => m.id)).toEqual(["a", "c"]);
+        expect(session.state.alternative).toMatchObject({ first: 1, last: 1, showing: "new", skipped: 0 });
+
+        session.compare();
+        expect(bars()).toBe(before);
+        expect(session.state.alternative?.showing).toBe("old");
+        session.compare();
+        expect(bar(1)).toEqual([[0, [50]], [1920, [52]]]);
+        session.settle();
+        expect(session.state.alternative).toBeNull();
+        expect(bar(1)).toEqual([[0, [50]], [1920, [52]]]);
+    });
+
+    test("keeping the old notes puts everything back", () => {
+        const before = bars();
+        session.tryAlternative("guitar", 1, 2, [{ bar: 2, tick: 0, length: 960, pitch: 47 }]);
+        expect(bar(1)).toEqual([[0, []]]);
+        session.compare();
+        session.settle();
+        expect(bars()).toBe(before);
+    });
+
+    test("another edit ends the comparison with the new notes", () => {
+        session.tryAlternative("guitar", 2, 2, [{ bar: 2, tick: 0, length: 960, pitch: 47 }]);
+        session.showTrack(1);
+        session.run(() => session.controller.deleteNoteAtCursor());
+        expect(session.state.alternative).toBeNull();
+    });
+});
+
+describe("playing techniques", () => {
+    const technique = (id: string, kind: TechniqueSuggestion["technique"], notes: TechniqueSuggestion["notes"], amount = 0): TechniqueSuggestion => ({
+        id,
+        track: "guitar",
+        technique: kind,
+        notes,
+        confidence: 0.8,
+        amount,
+    });
+    // Bar 1 of the guitar: G2, A2, B2, C3 on the lowest string, frets 3, 5, 7 and 8.
+    const at = (tick: number, pitch: number, place: [number, number] | null = null) => ({ bar: 0, tick, pitch, place });
+    const noteAt = (tick: number, pitch: number) => findNote(session.score, 0, 0, tick, pitch)!;
+
+    beforeEach(() => {
+        session.state.techniques = [
+            technique("pm", "palm_mute", [at(0, 43)]),
+            technique("ham", "hammer", [at(960, 45), at(1920, 47)]),
+            technique("bend", "bend", [at(1920, 47), at(2880, 48)], 1),
+            technique("slide", "slide", [at(960, 45, [2, 0]), at(1920, 47, [2, 2])]),
+        ];
+    });
+
+    test("switched off techniques are not shown", () => {
+        expect(session.techniquesHere().map((t) => t.id)).toEqual(["pm", "ham", "slide", "bend"]);
+        expect(session.techniquesHere(new Set(["bend", "slide"])).map((t) => t.id)).toEqual(["pm", "ham"]);
+    });
+
+    test("techniques are written on the notes, and undone", () => {
+        const before = written();
+        session.takeTechnique(session.state.techniques[0]);
+        expect(noteAt(0, 43).isPalmMute).toBe(true);
+        session.takeTechnique(session.state.techniques[0]);
+        expect(noteAt(960, 45).isHammerPullOrigin).toBe(true);
+        session.undo();
+        session.undo();
+        expect(written()).toEqual(before);
+    });
+
+    test("a bend makes the second note a held continuation of the first", () => {
+        session.takeTechnique(session.state.techniques.find((t) => t.id === "bend")!);
+        const first = noteAt(1920, 47);
+        expect(first.bendType).toBe(alphaTab.model.BendType.Bend);
+        expect(first.bendPoints?.map((p) => p.value)).toEqual([0, 2]);
+        const held = beatsOf(staffOf(session.score, 0).bars[0])[3].notes[0];
+        expect([held.isTieDestination, held.fret, held.string]).toEqual([true, 7, first.string]);
+    });
+
+    test("a slide moves both notes to the string it needs", () => {
+        session.takeTechnique(session.state.techniques.find((t) => t.id === "slide")!);
+        const [a, b] = [noteAt(960, 45), noteAt(1920, 47)];
+        expect([a.string, a.fret, b.string, b.fret]).toEqual([2, 0, 2, 2]);
+        expect(a.slideOutType).toBe(alphaTab.model.SlideOutType.Legato);
+    });
+
+    test("a declined technique is remembered", () => {
+        session.declineTechnique(session.state.techniques[0]);
+        expect(session.export().review.rejected).toEqual(["pm"]);
+        expect(session.techniquesHere().map((t) => t.id)).not.toContain("pm");
+    });
+});
+
+describe("techniques in the Guitar Pro file", () => {
+    test("accepted techniques survive writing the file and reading it back", () => {
+        const notes = (tick: number, pitch: number) => ({ bar: 0, tick, pitch, place: null });
+        const make = (id: string, technique: TechniqueSuggestion["technique"], list: TechniqueSuggestion["notes"], amount = 0): TechniqueSuggestion => ({
+            id,
+            track: "guitar",
+            technique,
+            notes: list,
+            confidence: 1,
+            amount,
+        });
+        session.state.techniques = [
+            make("pm", "palm_mute", [notes(0, 43)]),
+            make("ham", "hammer", [notes(960, 45), notes(1920, 47)]),
+            make("bend", "bend", [notes(1920, 47), notes(2880, 48)], 2),
+        ];
+        for (const id of ["pm", "ham", "bend"]) {
+            session.takeTechnique(session.state.techniques.find((t) => t.id === id)!);
+        }
+        const settings = new alphaTab.Settings();
+        const back = alphaTab.importer.ScoreLoader.loadScoreFromBytes(session.export().gp, settings);
+        const beats = back.tracks[0].staves[0].bars[0].voices[0].beats;
+        const [first, second, third, fourth] = beats.map((b) => b.notes[0]);
+        expect(first.isPalmMute).toBe(true);
+        expect(second.isHammerPullOrigin).toBe(true);
+        expect(third.bendType).toBe(alphaTab.model.BendType.Bend);
+        expect(third.bendPoints?.at(-1)?.value).toBe(4);
+        expect(fourth.isTieDestination).toBe(true);
     });
 });
