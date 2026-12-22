@@ -51,11 +51,20 @@ class Transcriber:
 
         weights = muscriptor_weights()  # config.json is read from next to them
         where = device()
-        with contextlib.redirect_stderr(io.StringIO()):
-            self._model = TranscriptionModel.load_model(
-                str(weights), device=where, dtype="bfloat16" if where == "cuda" else "float32"
-            )
-        return self
+        for attempt in (1, 2):
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self._model = TranscriptionModel.load_model(
+                        str(weights), device=where, dtype="bfloat16" if where == "cuda" else "float32"
+                    )
+                return self
+            except RuntimeError:
+                # Once, a file just downloaded failed to load with "invalid python storage",
+                # and loaded the next time; the cause is unknown.
+                if attempt == 2:
+                    raise
+                free_gpu()
+        raise AssertionError("unreachable")
 
     def __exit__(self, *exc) -> None:
         del self._model
