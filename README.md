@@ -50,6 +50,8 @@ make studio
 
 The first run downloads the models (about 7 GB).
 
+A YouTube link works too: paste it in the field under the drop area. The link must be of one video (a video in a playlist counts, a playlist or a live stream does not) of at most 20 minutes. [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed with the other packages, downloads the audio only. Downloading goes against YouTube's terms of service, so use it only for music you have the rights to. YouTube changes often: when downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`.
+
 ## With Docker
 
 The same program in a container, with the same songs folder. It uses the NVIDIA GPU when there is one and the CPU otherwise.
@@ -115,6 +117,8 @@ Everything except listening and editing also works without the studio, on the sa
 ```
 make run SONG="path/to/song.mp3"
 ```
+
+A YouTube link can take the place of the file: `make run SONG="https://youtu.be/..."`. As [in the studio](#quickstart), it must be one video of at most 20 minutes, and downloading goes against YouTube's terms, so use it only for music you have the rights to. If downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`.
 
 The program stops three times. Press Enter to accept, or type a change:
 
