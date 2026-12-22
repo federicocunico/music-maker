@@ -177,6 +177,10 @@ h3 {
 .title {
     justify-content: space-between;
     gap: 12px;
+    margin-bottom: 16px;
+}
+.title h3 {
+    margin-bottom: 0;
 }
 .steps {
     flex: 1 1 340px;
