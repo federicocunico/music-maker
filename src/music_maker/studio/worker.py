@@ -46,7 +46,8 @@ def end_with_server(server: int) -> None:
 
 
 def run(root: Path, mode: str, auto: bool, send) -> None:
-    from .. import doctor
+    from .. import doctor, downloads
+    from ..models.registry import device
     from ..project import Project
     from ..song import make_pipeline
     from ..stages.export import publish
@@ -56,6 +57,8 @@ def run(root: Path, mode: str, auto: bool, send) -> None:
             send("error", message=f"{check.name}: {check.detail}. {check.fix}")
             return
     project = Project(root)
+    downloads.follow(lambda download: send("download", download=download))
+    send("device", device=device())
     pipeline = make_pipeline(
         project,
         mode=mode,

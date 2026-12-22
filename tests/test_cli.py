@@ -259,3 +259,32 @@ def test_run_goes_back_to_the_most_accurate_mode(project):
     assert saved_settings(project)["mode"] == "fast"
     call("run", "tune", "--auto")
     assert saved_settings(project) == {"mode": "quality", "fallback": False}
+
+
+@pytest.mark.parametrize(
+    "options, mode, engine, offered",
+    [
+        ((), "quality", "muscriptor", ("--mode fast", "--fallback")),
+        (("--mode", "fast"), "fast", "muscriptor", ("--fallback",)),
+        (("--fallback",), "quality", "fallback", ()),
+    ],
+)
+def test_the_cpu_is_announced_and_changes_nothing_else(project, monkeypatch, options, mode, engine, offered):
+    from music_maker import pipeline
+    from music_maker.models import registry
+
+    monkeypatch.setattr(cli, "_announced", set())
+    used = []
+    run = pipeline.Pipeline.run
+    monkeypatch.setattr(
+        pipeline.Pipeline, "run", lambda self, **o: (used.append(dict(self.settings)), run(self, **o))[1]
+    )
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "downloaded"))
+    monkeypatch.setattr(registry, "device", lambda: "cpu")
+    out = " ".join(call("run", "tune", "--auto", *options).split())
+    assert out.index("runs on the CPU and will take") < out.index("Tab ready")
+    for quicker in ("--mode fast", "--fallback"):
+        assert (quicker in out) == (quicker in offered)
+    assert used == [{"mode": mode, "engine": engine}]
+    # Nothing is left to calculate, so there is nothing to warn about.
+    assert "runs on the CPU" not in call("run", "tune", "--auto", *options)

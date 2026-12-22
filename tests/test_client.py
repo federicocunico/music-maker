@@ -77,52 +77,48 @@ class Person:
     """Answers the questions in order and remembers what was shown."""
 
     def __init__(self, *answers):
-        self.answers, self.shown, self.pages, self.logins = list(answers), [], [], 0
+        self.answers, self.shown = list(answers), []
 
     def welcome(self, **options):
-        def login():
-            self.logins += 1
-            return True
-
-        return first.welcome(
-            self.shown.append, lambda q: self.answers.pop(0), login=login, browse=self.pages.append, **options
-        )
+        return first.welcome(self.shown.append, lambda q: self.answers.pop(0), **options)
 
 
 @pytest.fixture
-def access(tmp_path, monkeypatch):
-    """What the model's page answers, one for each time it is asked; the last one stays."""
+def models(tmp_path, monkeypatch):
     monkeypatch.setenv("MUSIC_MAKER_MODELS", str(tmp_path / "models"))
-    answers = [(False, "access not granted")]
-    monkeypatch.setattr(
-        registry, "muscriptor_access", lambda: answers.pop(0) if len(answers) > 1 else answers[0]
-    )
-    return answers
+    monkeypatch.setattr(registry, "muscriptor_cached", lambda: False)
+    return tmp_path / "models"
 
 
-def test_skipping_is_asked_once_and_says_what_is_missing(access):
+def test_leaving_it_out_is_asked_once_and_says_what_is_missing(models):
     person = Person("s")
     assert person.welcome() is False
     text = " ".join(person.shown)
-    assert "no commercial use" in text and "guitar, bass, piano and drums" in text and "Start menu" in text
+    assert "no commercial use" in text and "guitar, bass, piano and drums" in text and first.SHORTCUT in text
     assert Person().welcome() is False  # no question left to answer, and none is asked
+    assert (models / registry.MAIN_MODEL_SKIPPED).exists()
 
 
-def test_signing_in_opens_the_terms_until_they_are_accepted(access):
-    access[:] = [(False, "not signed in"), (False, "access not granted"), (True, "access granted")]
-    person = Person("", "")
+def test_accepting_needs_no_account(models):
+    person = Person("")
     assert person.welcome() is True
-    assert person.logins == 1 and person.pages == [registry.MUSCRIPTOR_PAGE]
+    assert registry.MUSCRIPTOR_PAGE in " ".join(person.shown)
 
 
-def test_signing_in_later(access):
+def test_accepting_later(models):
     assert Person("s").welcome() is False
-    access[:] = [(False, "not signed in"), (True, "access granted")]
     assert Person("").welcome(again=True) is True
+    assert not (models / registry.MAIN_MODEL_SKIPPED).exists()
+
+
+def test_nothing_is_asked_when_the_model_is_there(models, monkeypatch):
+    monkeypatch.setattr(registry, "muscriptor_cached", lambda: True)
     assert Person().welcome() is True
 
 
-def test_doctor_names_the_start_menu(monkeypatch):
-    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "not signed in"))
-    monkeypatch.setenv("MUSIC_MAKER_CLIENT", "1")
-    assert "Start menu" in doctor.check_muscriptor().fix and "uv run" not in doctor.check_muscriptor().fix
+def test_doctor_names_the_start_menu_when_it_was_left_out(models, monkeypatch):
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "left out at the first start"))
+    assert "Start menu" not in doctor.check_muscriptor().fix
+    models.mkdir()
+    (models / registry.MAIN_MODEL_SKIPPED).touch()
+    assert first.SHORTCUT in doctor.check_muscriptor().fix and "uv run" not in doctor.check_muscriptor().fix

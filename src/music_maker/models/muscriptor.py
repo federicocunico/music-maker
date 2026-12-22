@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from .registry import MUSCRIPTOR_REPO, MUSCRIPTOR_REVISION, device, free_gpu, hub_file
+from .registry import device, free_gpu, muscriptor_weights
 
 MIN_LENGTH = 0.03
 
@@ -49,8 +49,7 @@ class Transcriber:
         for module in (lm, conditioners):
             module.print = lambda *args, **kwargs: None  # timings for every five-second chunk
 
-        hub_file(MUSCRIPTOR_REPO, "config.json", MUSCRIPTOR_REVISION)  # read from next to the weights
-        weights = hub_file(MUSCRIPTOR_REPO, "model.safetensors", MUSCRIPTOR_REVISION)
+        weights = muscriptor_weights()  # config.json is read from next to them
         where = device()
         with contextlib.redirect_stderr(io.StringIO()):
             self._model = TranscriptionModel.load_model(

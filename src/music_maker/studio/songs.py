@@ -13,7 +13,9 @@ from ..pipeline import Decisions
 from ..project import Project
 from ..stages.parts import apply_operations
 from ..storage import read_json
-from .jobs import Jobs, seconds_left
+from ..timing import seconds_left
+from .computer import device
+from .jobs import Jobs
 
 # Stems a listener cares about, and the kind of instrument each one mostly holds.
 STEMS = {
@@ -49,6 +51,9 @@ def summary(project: Project, jobs: Jobs) -> dict:
         until = pending[: first_stop(project, pending)]
     report = project.stage_dir("arrange") / "report.json"
     counts = read_json(report) if ready else {}
+    where = (job.device if job else None) or device(wait=False) or "cuda"
+    fraction = job.fraction if job else 0.0
+    left = seconds_left(project, mode, until, device=where, running=running, fraction=fraction)
     return {
         "id": project.name,
         "title": info["title"],
@@ -62,8 +67,18 @@ def summary(project: Project, jobs: Jobs) -> dict:
         "doubtful": counts.get("doubtful"),
         "job": job.as_json() if job else None,
         "after": jobs.ahead_of(job) if job and job.state == "queued" else None,
-        "secondsLeft": round(seconds_left(project, mode, until, running, job.fraction if job else 0.0)),
+        "secondsLeft": round(left),
+        "runProgress": run_progress(project, job, mode, until, where, left),
     }
+
+
+def run_progress(project: Project, job, mode: str, until: list[str], where: str, left: float) -> float | None:
+    """How much of the current run is done, each step counted by the time it is expected to take."""
+    if not job or job.state != "running":
+        return None
+    finished = [name for name in job.seconds if name not in until]
+    total = seconds_left(project, mode, finished + until, device=where)
+    return round(min(max(1 - left / total, 0.0), 1.0), 4) if total > 0 else 0.0
 
 
 def open_question(project: Project, done: list[str]) -> str | None:

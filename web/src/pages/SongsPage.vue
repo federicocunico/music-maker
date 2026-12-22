@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
-import { api, type Song, watch } from "../api.ts";
-import { clock, count, go, songHref, stepFor } from "../common.ts";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { api, type Computer, type Song, watch } from "../api.ts";
+import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
+import ProgressBar from "../components/ProgressBar.vue";
 import WaveForm from "../components/WaveForm.vue";
 
 const songs = ref<Song[] | null>(null);
+const computer = ref<Computer | null>(null);
 const files = ref<File[]>([]);
 const mode = ref<"quality" | "fast">("quality");
 const auto = ref(false);
@@ -24,6 +26,8 @@ let stop = () => {};
 onMounted(() => {
     document.title = "Music Maker";
     void refresh();
+    // Known after some seconds, and the page is complete without it.
+    api.computer().then((c) => (computer.value = c), () => {});
     stop = watch(() => void refresh());
 });
 onUnmounted(() => stop());
@@ -55,6 +59,9 @@ async function make() {
     await refresh();
 }
 
+const onCpu = computed(() => computer.value?.device === "cpu");
+const times = (m: "quality" | "fast") => Math.round(computer.value?.lengths[m] ?? 8);
+
 const ASKS = { lineup: "which instruments play?", rhythm: "where are the bars?", parts: "who plays these notes?" };
 
 function state(song: Song): { text: string; action: string; asks?: boolean } {
@@ -63,6 +70,10 @@ function state(song: Song): { text: string; action: string; asks?: boolean } {
         return { text: `Waiting for ${song.after ?? "another song"} to finish`, action: "Follow" };
     }
     if (job?.state === "running") {
+        if (job.download) {
+            const d = downloadState(job.download);
+            return { text: d.note ? `${d.label}: ${d.note}` : d.label, action: "Follow" };
+        }
         const stage = song.stages.find((s) => s.name === job.stage);
         return { text: stage ? `${stage.title}, ${Math.round(100 * job.fraction)}%` : "Starting", action: "Follow" };
     }
@@ -112,10 +123,10 @@ function share(song: Song): number | null {
                         <h3 id="accuracy">Accuracy</h3>
                         <div class="row">
                             <button type="button" class="choice" :aria-pressed="mode === 'quality'" @click="mode = 'quality'">
-                                <strong>Best</strong>Listens four times and keeps what agrees. Takes about eight times the length of the song.
+                                <strong>Best</strong>Listens four times and keeps what agrees. Takes about {{ times("quality") }} times the length of the song.
                             </button>
                             <button type="button" class="choice" :aria-pressed="mode === 'fast'" @click="mode = 'fast'">
-                                <strong>Quick draft</strong>Listens once. Good for a first look; notes are not cross-checked.
+                                <strong>Quick draft</strong>Listens once. Good for a first look; notes are not cross-checked.<template v-if="onCpu"> Takes about {{ times("fast") }} times the length of the song.</template>
                             </button>
                         </div>
                     </div>
@@ -130,6 +141,11 @@ function share(song: Song): number | null {
                             </button>
                         </div>
                     </div>
+                    <p v-if="onCpu" role="status" class="notice">
+                        No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
+                        {{ roughly(180 * computer!.lengths.quality) }}, or {{ roughly(180 * computer!.lengths.fast) }} as a quick draft.
+                        <code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.
+                    </p>
                     <div class="row">
                         <button type="button" class="button primary" :disabled="!files.length || !!sending" @click="make">Make the tab</button>
                         <span role="status" class="small">{{ sending ?? (files.length ? "" : "Choose a song first.") }}</span>
@@ -149,7 +165,15 @@ function share(song: Song): number | null {
                             <WaveForm :song="song.id" stem="mix" color="#8a97ad" :height="44" />
                             <div v-if="share(song) !== null" class="veil" :style="{ left: `${100 * share(song)!}%` }" />
                         </div>
-                        <div class="state small" :class="{ asks: state(song).asks }">{{ state(song).text }}</div>
+                        <div class="state small" :class="{ asks: state(song).asks }">
+                            <span>{{ state(song).text }}</span>
+                            <ProgressBar
+                                v-if="song.job?.state === 'running'"
+                                slim
+                                :label="song.job.download ? downloadState(song.job.download).label : `Progress of ${song.title}`"
+                                :value="song.job.download ? downloadState(song.job.download).value : song.runProgress"
+                            />
+                        </div>
                         <a
                             class="button"
                             :class="{ primary: song.ready }"
@@ -274,6 +298,9 @@ li {
 }
 .state {
     flex: 1 1 210px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 .asks {
     color: var(--doubt);

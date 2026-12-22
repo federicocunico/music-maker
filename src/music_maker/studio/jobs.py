@@ -11,22 +11,7 @@ from dataclasses import dataclass, field
 
 from ..config import shown
 from ..project import Project
-from ..storage import read_json, write_json
-
-# Seconds of work per second of music, measured on an RTX 3090 with one song.
-# Each finished step replaces its value with what this computer really needs.
-USUAL = {
-    "separate": 0.78,
-    "lineup": 0.1,
-    "rhythm": 0.06,
-    "notes_mix": 1.27,
-    "notes_lineup": 1.97,
-    "notes_shifted": 2.27,
-    "notes_stems": 1.79,
-    "drum_hits": 0.1,
-}
-# What fast mode leaves out.
-SKIPPED = {"notes_mix": 0.0, "notes_shifted": 0.0, "notes_stems": 0.0}
+from ..timing import remember
 
 
 @dataclass
@@ -39,6 +24,8 @@ class Job:
     fraction: float = 0.0
     message: str = ""
     error: str | None = None
+    device: str | None = None  # "cuda" or "cpu", told by the worker
+    download: dict | None = None  # a model being downloaded: name, done, total, checking
     seconds: dict[str, float] = field(default_factory=dict)  # finished steps of this run
     started: float = 0.0
     process: subprocess.Popen | None = None
@@ -57,6 +44,8 @@ class Job:
             "seconds": self.seconds,
             "mode": self.mode,
             "auto": self.auto,
+            "device": self.device,
+            "download": self.download if self.state == "running" else None,
         }
 
 
@@ -146,15 +135,21 @@ class Jobs:
             if job.state != "running":
                 continue
             match event["kind"]:
+                case "device":
+                    job.device = event["device"]
                 case "start":
                     job.stage, job.fraction, job.message, stage_started = event["stage"], 0.0, "", now
+                    job.download = None
+                case "download":
+                    job.download = event["download"]
                 case "progress":
                     job.fraction, job.message = event["fraction"], event["message"]
                     if now - told < 0.25:
                         continue
                 case "done":
+                    job.download = None
                     job.seconds[event["stage"]] = round(now - stage_started, 1)
-                    remember(job.project, job.mode, event["stage"], now - stage_started)
+                    remember(job.project, job.mode, job.device or "cuda", event["stage"], now - stage_started)
                     job.stage = None
                 case "waiting":
                     job.state, job.stage = "waiting", None
@@ -187,32 +182,3 @@ def end(process: subprocess.Popen) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
-
-
-def timings_file(project: Project):
-    return project.root.parent / ".timings.json"
-
-
-def timings(project: Project) -> dict[str, dict[str, float]]:
-    """Measured rates by mode, because a stage may have less to do in one of them."""
-    file = timings_file(project)
-    return read_json(file) if file.exists() else {}
-
-
-def usual(project: Project, mode: str) -> dict[str, float]:
-    return {**USUAL, **(SKIPPED if mode == "fast" else {}), **timings(project).get(mode, {})}
-
-
-def remember(project: Project, mode: str, stage: str, seconds: float) -> None:
-    known = timings(project)
-    rate = round(seconds / project.info["duration"], 3)
-    write_json(timings_file(project), {**known, mode: {**known.get(mode, {}), stage: rate}})
-
-
-def seconds_left(
-    project: Project, mode: str, pending: list[str], running: str | None = None, fraction: float = 0.0
-) -> float:
-    """Expected time to the next question or to the end."""
-    rates = usual(project, mode)
-    total = sum(rates.get(s, 0.02) * (1 - fraction if s == running else 1) for s in pending)
-    return total * project.info["duration"]

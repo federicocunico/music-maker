@@ -93,6 +93,7 @@ def advance(project: Project, auto: bool = False, **options) -> None:
         pipeline = make_pipeline(project, **options)
         if pipeline.settings["engine"] == "fallback":
             announce_fallback(project)
+        announce_cpu(project, pipeline)
         try:
             with progress() as on_event:
                 pipeline.on_event = on_event
@@ -125,7 +126,7 @@ def advance(project: Project, auto: bool = False, **options) -> None:
     summary(project, files, outcome.accepted, time.monotonic() - started)
 
 
-_announced: set[str] = set()
+_announced: set[str | tuple[str, str]] = set()
 
 
 def announce_fallback(project: Project) -> None:
@@ -136,12 +137,38 @@ def announce_fallback(project: Project) -> None:
     _announced.add(project.name)
     usable, reason = registry.muscriptor_access()
     if not usable:
-        console.print(
-            f"[yellow]MuScriptor is not available ({reason}). Accept its terms at {registry.MUSCRIPTOR_PAGE}[/]"
-        )
+        console.print(f"[yellow]MuScriptor is not available ({reason}).[/]")
     console.print(
         "[yellow]Using the fallback models: only guitar, bass, piano and drums can be transcribed.[/]"
     )
+
+
+def announce_cpu(project: Project, pipeline) -> None:
+    """Say what a run without a graphics card costs, before it starts. It changes nothing by itself."""
+    from . import timing
+    from .models.registry import device
+
+    pending = [name for name, state in pipeline.status() if state == "pending"]
+    if not pending or (project.name, "cpu") in _announced or device() != "cpu":
+        return
+    _announced.add((project.name, "cpu"))
+    mode, engine = pipeline.settings["mode"], pipeline.settings["engine"]
+
+    def time_for(mode: str, engine: str) -> str:
+        return timing.roughly(timing.seconds_left(project, mode, pending, "cpu", engine))
+
+    console.print(
+        f"[yellow]No usable graphics card: this song runs on the CPU and will take {time_for(mode, engine)}.[/]"
+    )
+    if engine != "fallback":
+        if mode != "fast":
+            console.print(
+                f"  --mode fast   {time_for('fast', engine)}; one pass, notes are not cross-checked"
+            )
+        console.print(
+            f"  --fallback    {time_for(mode, 'fallback')}; simpler models, only guitar, bass, piano and drums"
+        )
+    console.print("  Finished steps are kept, so you can stop with Ctrl+C and continue later.")
 
 
 class progress:
@@ -671,13 +698,10 @@ def models() -> None:
         registry.ensure(weights)
     usable, reason = registry.muscriptor_access()
     if usable:
-        console.print("MuScriptor large (about 5 GB)...")
-        for name in ("config.json", "model.safetensors"):
-            registry.hub_file(registry.MUSCRIPTOR_REPO, name, registry.MUSCRIPTOR_REVISION)
+        console.print(f"MuScriptor large (about 5 GB), for non-commercial use: {registry.MUSCRIPTOR_PAGE}")
+        registry.muscriptor_weights()
     else:
-        console.print(
-            f"[yellow]MuScriptor skipped: {reason}. Accept its terms at {registry.MUSCRIPTOR_PAGE}[/]"
-        )
+        console.print(f"[yellow]MuScriptor skipped: {reason}.[/]")
         for name, _ in crnn.MODELS.values():
             console.print(f"{name}...")
             registry.hub_file(registry.CRNN_REPO, name, registry.CRNN_REVISION)
@@ -686,10 +710,10 @@ def models() -> None:
 
 @app.command(hidden=True)
 def welcome(
-    again: Annotated[bool, typer.Option("--again", help="Offer the sign-in even if it was skipped.")] = False,
+    again: Annotated[bool, typer.Option("--again", help="Ask again even if it was left out.")] = False,
     skip: Annotated[bool, typer.Option("--skip", help="Skip without asking.")] = False,
 ) -> None:
-    """First start of the installed program: sign in to the main model, or skip it."""
+    """First start of the installed program: accept the main model's terms, or leave it out."""
     from . import welcome as first
 
     first.welcome(console.print, console.input, again, skip)

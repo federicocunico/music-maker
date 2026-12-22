@@ -8,11 +8,21 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..config import models_dir
+from ..downloads import checking, downloading
 from ..storage import sha256_file
 
 MUSCRIPTOR_REPO = "MuScriptor/muscriptor-large"
 MUSCRIPTOR_PAGE = f"https://huggingface.co/{MUSCRIPTOR_REPO}"
 MUSCRIPTOR_REVISION = "8809fdfbed2affa7ade94a7059e746e3880720e7"
+# The same files, for those without access on Hugging Face: a zip on the authors' Google Drive.
+MUSCRIPTOR_DRIVE_ID = "1AgZILwBisIuT3yFtfxyVdxNKzVqxvl2S"
+# Config first, weights last (see download_muscriptor).
+MUSCRIPTOR_FILES = {
+    "config.json": "16bedd02b18770e43740419b0d5777f231047e96e8987f498e8a1123c39c9852",
+    "model.safetensors": "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397",
+}
+# Written at the first start of the installed program when the main model is left out.
+MAIN_MODEL_SKIPPED = "main-model-skipped"
 CRNN_REPO = "xavriley/midi-transcription-models"
 CRNN_REVISION = "b7bec65a2b860aca72856b0feef58b5df407b777"
 
@@ -80,17 +90,22 @@ def ensure(weights: Weights) -> Path:
     """Download what is missing, then verify everything before it is loaded."""
     if any(not (models_dir() / name).exists() for name in weights.files):
         models_dir().mkdir(parents=True, exist_ok=True)
-        if weights is BEAT_THIS:
-            import torch
-
-            torch.hub.download_url_to_file(BEAT_THIS_URL, str(models_dir() / weights.filename))
-        else:
-            from audio_separator.separator import Separator
-
-            Separator(
-                log_level=logging.WARNING, model_file_dir=str(models_dir()), info_only=True
-            ).download_model_files(weights.filename)
+        with downloading(weights.filename):
+            _download(weights)
     return verify(weights)
+
+
+def _download(weights: Weights) -> None:
+    if weights is BEAT_THIS:
+        import torch
+
+        torch.hub.download_url_to_file(BEAT_THIS_URL, str(models_dir() / weights.filename))
+    else:
+        from audio_separator.separator import Separator
+
+        Separator(
+            log_level=logging.WARNING, model_file_dir=str(models_dir()), info_only=True
+        ).download_model_files(weights.filename)
 
 
 def hub_file(repo: str, filename: str, revision: str) -> Path:
@@ -101,22 +116,34 @@ def hub_file(repo: str, filename: str, revision: str) -> Path:
     try:
         return Path(hf_hub_download(repo, filename, revision=revision, local_files_only=True))
     except LocalEntryNotFoundError:
-        return Path(hf_hub_download(repo, filename, revision=revision))
+        with downloading(filename):
+            return Path(hf_hub_download(repo, filename, revision=revision))
 
 
-def muscriptor_cached() -> bool:
+def muscriptor_folder() -> Path:
+    """Where the copy from Google Drive goes, both files together."""
+    return models_dir() / "muscriptor-large"
+
+
+def _in_folder() -> bool:
+    return all((muscriptor_folder() / name).exists() for name in MUSCRIPTOR_FILES)
+
+
+def _in_hub_cache() -> bool:
     from huggingface_hub import try_to_load_from_cache
 
     return all(
         isinstance(try_to_load_from_cache(MUSCRIPTOR_REPO, f, revision=MUSCRIPTOR_REVISION), str)
-        for f in ("config.json", "model.safetensors")
+        for f in MUSCRIPTOR_FILES
     )
 
 
-def muscriptor_access() -> tuple[bool, str]:
-    """Whether MuScriptor can be used here, and why not."""
-    if muscriptor_cached():
-        return True, "downloaded"
+def muscriptor_cached() -> bool:
+    return _in_folder() or _in_hub_cache()
+
+
+def _hub_access() -> tuple[bool | None, str]:
+    """True or False as Hugging Face answers; None when it cannot be asked."""
     from huggingface_hub import HfApi
     from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
 
@@ -126,7 +153,76 @@ def muscriptor_access() -> tuple[bool, str]:
     except (GatedRepoError, RepositoryNotFoundError):
         return False, "access not granted"
     except (HfHubHTTPError, OSError) as e:
-        return False, f"could not check access ({type(e).__name__})"
+        return None, f"could not check access ({type(e).__name__})"
+
+
+def muscriptor_access() -> tuple[bool, str]:
+    """Whether MuScriptor can be used here, and why not."""
+    if muscriptor_cached():
+        return True, "downloaded"
+    usable, reason = _hub_access()
+    if usable is not False:
+        return bool(usable), reason
+    if (models_dir() / MAIN_MODEL_SKIPPED).exists():
+        return False, "left out at the first start"
+    return True, "not downloaded yet; it will come from the authors' copy on Google Drive"
+
+
+def muscriptor_weights() -> Path:
+    """The weights, with config.json next to them, downloaded if needed.
+
+    From Hugging Face for those signed in with access, otherwise from the
+    authors' copy on Google Drive.
+    """
+    if _in_folder():
+        return muscriptor_folder() / "model.safetensors"
+    with downloading("MuScriptor large"):
+        if _in_hub_cache() or _hub_access()[0]:
+            hub_file(MUSCRIPTOR_REPO, "config.json", MUSCRIPTOR_REVISION)
+            return hub_file(MUSCRIPTOR_REPO, "model.safetensors", MUSCRIPTOR_REVISION)
+        return download_muscriptor()
+
+
+def download_muscriptor() -> Path:
+    """Download the zip from Google Drive and keep its two files only if they are the expected ones."""
+    import os
+    import shutil
+    import tempfile
+    import zipfile
+
+    import gdown
+
+    models_dir().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=models_dir(), prefix="download-") as tmp:
+        archive, unpacked = Path(tmp) / "muscriptor.zip", Path(tmp) / "files"
+        unpacked.mkdir()
+        try:
+            gdown.download(id=MUSCRIPTOR_DRIVE_ID, output=str(archive), use_cookies=False)
+        except Exception as e:  # gdown has its own errors, and those of requests
+            problem = f"MuScriptor could not be downloaded from Google Drive ({type(e).__name__})."
+            raise ModelRefused(f"{problem} Try again later, or use --fallback.") from e
+        if not archive.exists():
+            raise ModelRefused("MuScriptor could not be downloaded from Google Drive. Try again later.")
+        checking()
+        with zipfile.ZipFile(archive) as z:
+            for entry in z.infolist():
+                # Only the expected names, wherever they are in the zip; nothing else is written.
+                name = Path(entry.filename).name
+                if name in MUSCRIPTOR_FILES and not entry.is_dir() and not (unpacked / name).exists():
+                    with z.open(entry) as source, (unpacked / name).open("wb") as target:
+                        shutil.copyfileobj(source, target, 1 << 20)
+        archive.unlink()
+        for name, expected in MUSCRIPTOR_FILES.items():
+            if not (unpacked / name).exists():
+                raise ModelRefused(f"The Google Drive copy of MuScriptor has no {name}.")
+            if sha256_file(unpacked / name) != expected:
+                raise ModelRefused(
+                    f"The Google Drive copy of MuScriptor has a different {name} and was not kept."
+                )
+        muscriptor_folder().mkdir(exist_ok=True)
+        for name in MUSCRIPTOR_FILES:  # the weights last: once they are there, both are
+            os.replace(unpacked / name, muscriptor_folder() / name)
+    return muscriptor_folder() / "model.safetensors"
 
 
 @contextlib.contextmanager

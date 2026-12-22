@@ -26,13 +26,15 @@ If you prefer not to install these, use [Docker](#with-docker) instead: it bring
 make setup
 ```
 
-**2. Get access to the main model.** MuScriptor is free for non-commercial use, but you must accept its terms. Sign in to Hugging Face, accept them on the [model page](https://huggingface.co/MuScriptor/muscriptor-large), then run:
+**2. Get access to the main model.** [MuScriptor](https://huggingface.co/MuScriptor/muscriptor-large) is free for non-commercial use, and you must have the rights to the music you transcribe. Sign in to Hugging Face, accept its terms on the [model page](https://huggingface.co/MuScriptor/muscriptor-large), then run:
 
 ```
 uv run hf auth login
 ```
 
-You can skip this step. The program then uses simpler models that only know guitar, bass, piano and drums.
+The model downloads by itself with the first song. Without the sign-in, it comes from the copy its authors share on Google Drive, and using it still means accepting their terms. Either way the files are checked before they are used.
+
+To do without it, add `--fallback` to a run. The program then uses simpler models that only know guitar, bass, piano and drums.
 
 **3. Check your computer.** Every problem is listed with its fix:
 
@@ -60,7 +62,7 @@ make docker-login
 make docker-studio
 ```
 
-The first command builds the container (about 4 GB of downloads). The second signs in to Hugging Face with a code; accept the terms of the [main model](https://huggingface.co/MuScriptor/muscriptor-large) first, or skip it to use the simpler models. Then open http://127.0.0.1:4310 and drop a song on the page. The first song downloads the models (about 7 GB).
+The first command builds the container (about 4 GB of downloads). The second signs in to Hugging Face with a code; accept the terms of the [main model](https://huggingface.co/MuScriptor/muscriptor-large) first. Without the sign-in, the main model comes from its authors' copy on Google Drive. Then open http://127.0.0.1:4310 and drop a song on the page. The first song downloads the models (about 7 GB).
 
 | With make | Without make | |
 | --- | --- | --- |

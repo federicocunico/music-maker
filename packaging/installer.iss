@@ -42,7 +42,7 @@ Source: "{#Folder}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{group}\Music Maker"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\launch.ps1"""; WorkingDir: "{app}"
-Name: "{group}\Sign in to the main model"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\launch.ps1"" -SignIn"; WorkingDir: "{app}"
+Name: "{group}\Choose the main model"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\launch.ps1"" -MainModel"; WorkingDir: "{app}"
 Name: "{group}\My songs"; Filename: "{%USERPROFILE}\Music Maker"
 Name: "{group}\Uninstall Music Maker"; Filename: "{uninstallexe}"
 

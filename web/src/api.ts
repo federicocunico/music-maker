@@ -15,6 +15,22 @@ export interface Job {
     seconds: Record<string, number>;
     mode: string;
     auto: boolean;
+    device: "cuda" | "cpu" | null;
+    /** A model being downloaded; checking: the download is over and its files are being checked. */
+    download: Download | null;
+}
+
+export interface Download {
+    name: string;
+    done: number;
+    total: number | null;
+    checking: boolean;
+}
+
+/** The device runs will use, and how many times the length of a song they take. */
+export interface Computer {
+    device: "cuda" | "cpu";
+    lengths: { quality: number; fast: number };
 }
 
 export type Checkpoint = "lineup" | "rhythm" | "parts";
@@ -40,6 +56,8 @@ export interface Song {
     job: Job | null;
     after: string | null;
     secondsLeft: number;
+    /** How much of the current run is done, 0 to 1; null when nothing runs. */
+    runProgress: number | null;
     stems?: Stem[];
 }
 
@@ -237,6 +255,7 @@ export const api = {
     songs: () => call<Song[]>("/songs"),
     song: (id: string) => call<Song>(at(id)),
     kinds: () => call<Kinds>("/kinds"),
+    computer: () => call<Computer>("/computer"),
     run: (id: string, mode: string, auto: boolean) => call<Song>(`${at(id)}/run`, "POST", { mode, auto }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,

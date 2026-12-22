@@ -2,7 +2,7 @@
 # Python and the packages (with uv, from the lock file), ffmpeg and the models.
 # Everything goes into this folder; nothing is added to PATH.
 param(
-    [switch]$SignIn,     # offer the sign-in for the main model again
+    [switch]$MainModel,  # ask again about the main model
     [switch]$SetupOnly,  # stop before the studio opens
     [switch]$Yes         # answer every question with its default, for tests
 )
@@ -122,11 +122,11 @@ Set-Surroundings
 Install-Packages
 Install-Ffmpeg
 $welcome = @('welcome')
-if ($SignIn) { $welcome += '--again' }
+if ($MainModel) { $welcome += '--again' }
 if ($Yes) { $welcome += '--skip' }
 Invoke-MusicMaker @welcome
 $ready = "$Data\models.txt"
-if ($SignIn -or -not (Test-Path $ready)) {
+if ($MainModel -or -not (Test-Path $ready)) {
     Write-Host 'Downloading the models, up to 7 GB.'
     Invoke-MusicMaker models
     Set-Content $ready 'downloaded'

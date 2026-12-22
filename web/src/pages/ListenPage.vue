@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type Song } from "../api.ts";
-import { clock, colorOf, roughly, songHref, STEM_NAMES, stepFor } from "../common.ts";
+import { clock, colorOf, downloadState, roughly, songHref, STEM_NAMES, stepFor } from "../common.ts";
 import PlayButton from "../components/PlayButton.vue";
+import ProgressBar from "../components/ProgressBar.vue";
 import SongStrip from "../components/SongStrip.vue";
 import WaveForm from "../components/WaveForm.vue";
 import { usePlayer } from "../playback/key.ts";
@@ -34,8 +35,15 @@ const title = computed(() => {
     }
     return "This song is not finished";
 });
-const progress = computed(() =>
-    active.value && stage.value ? `${Math.round(100 * job.value!.fraction)}%, ${roughly(props.song.secondsLeft)} left` : "",
+const progress = computed(() => (active.value && stage.value ? `${Math.round(100 * job.value!.fraction)}% of this step` : ""));
+const download = computed(() => (job.value?.download ? downloadState(job.value.download) : null));
+const run = computed(() =>
+    job.value?.state === "running" && props.song.runProgress !== null
+        ? {
+              value: props.song.runProgress,
+              note: `${Math.round(100 * props.song.runProgress)}%, ${roughly(props.song.secondsLeft)} left`,
+          }
+        : null,
 );
 
 const ASKED: Record<string, string> = { lineup: "Your lineup", rhythm: "Your rhythm", parts: "Your parts" };
@@ -88,6 +96,8 @@ const stop = () => act(() => api.stop(props.song.id));
                 <h2>{{ title }}</h2>
                 <span class="mono">{{ progress }}</span>
             </div>
+            <ProgressBar v-if="download" :label="download.label" :value="download.value" :note="download.note" />
+            <ProgressBar v-if="run" label="The whole run" :value="run.value" :note="run.note" />
             <SongStrip
                 :song="song.id"
                 :duration="song.duration"

@@ -192,6 +192,13 @@ button:disabled {
     border: 1px solid var(--danger);
     border-radius: 6px;
 }
+.notice {
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+}
 .hidden {
     position: absolute;
     width: 1px;

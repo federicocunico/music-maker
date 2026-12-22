@@ -1,6 +1,6 @@
 /** Small things every screen uses: colours, times, and the address of a screen. */
 import { ref } from "vue";
-import type { Checkpoint, Song } from "./api.ts";
+import type { Checkpoint, Download, Song } from "./api.ts";
 
 const COLORS: Record<string, string> = {
     guitar: "#f08a5d",
@@ -39,7 +39,23 @@ export function roughly(seconds: number): string {
         return "less than a minute";
     }
     const minutes = Math.round(seconds / 60);
+    if (minutes >= 90) {
+        return `about ${Math.round(minutes / 30) / 2} hours`;
+    }
     return minutes === 1 ? "about 1 minute" : `about ${minutes} minutes`;
+}
+
+/** What the download bar says: its label, how far it is (null when unknown) and the sizes. */
+export function downloadState(d: Download): { label: string; value: number | null; note: string } {
+    const gb = (bytes: number) => (bytes / 1e9).toFixed(bytes < 1e9 ? 2 : 1);
+    if (d.checking) {
+        return { label: `Checking ${d.name}`, value: null, note: "" };
+    }
+    return {
+        label: `Downloading ${d.name}, needed only the first time`,
+        value: d.total ? d.done / d.total : null,
+        note: d.total ? `${gb(d.done)} of ${gb(d.total)} GB` : `${gb(d.done)} GB`,
+    };
 }
 
 export function count(n: number, one: string, many = `${one}s`): string {

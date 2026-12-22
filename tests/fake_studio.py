@@ -3,7 +3,8 @@
     python tests/fake_studio.py serve WORKSPACE PORT
     python tests/fake_studio.py work PROJECT MODE auto|ask      started by the server
 
-A song called "Slow" waits in its first transcription; "Broken" fails there.
+A song called "Slow" waits in its first transcription; "Broken" fails there;
+"Download" waits there a quarter of the way through downloading a model.
 """
 
 from __future__ import annotations
@@ -30,6 +31,14 @@ def work() -> None:
         if root.name.startswith("slow"):
             report(0.3)
             time.sleep(60)
+        if root.name.startswith("download"):
+            from tqdm import tqdm
+
+            from music_maker.downloads import downloading
+
+            with downloading("Fake model"):
+                tqdm(total=4_000_000_000, unit="B").update(1_000_000_000)
+                time.sleep(60)
         return hear(self, audio, rate, labels, report, lead)
 
     FakeTranscriber.notes = notes
@@ -45,7 +54,7 @@ def serve(workspace: Path, port: int) -> None:
     # Bars transcribed again run in the studio itself, not in the worker.
     install(setattr, doubtful_song())
     workspace.mkdir(parents=True, exist_ok=True)
-    for name in ("Tune", "Slow", "Broken"):
+    for name in ("Tune", "Slow", "Broken", "Download"):
         write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)
     uvicorn.run(create_app(workspace, WORKER), host="127.0.0.1", port=port, log_level="warning")
 

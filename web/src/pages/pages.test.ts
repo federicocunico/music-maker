@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Operation } from "../api.ts";
+import { downloadState, roughly } from "../common.ts";
 import { assign, ownerIn } from "./assignment.ts";
 import { snapTempo, TapTempo } from "./tempo.ts";
 
@@ -52,5 +53,29 @@ describe("tapping", () => {
         expect(snapTempo(119, 122).bpm).toBe(122);
         expect(snapTempo(63, 122)).toEqual({ bpm: 61, factor: 0.5 });
         expect(snapTempo(100, 122)).toEqual({ bpm: 100, factor: null });
+    });
+});
+
+describe("downloads", () => {
+    test("say how far they are, and when they cannot", () => {
+        const model = { name: "MuScriptor large", done: 1.2e9, total: 3.1e9, checking: false };
+        expect(downloadState(model)).toEqual({
+            label: "Downloading MuScriptor large, needed only the first time",
+            value: 1.2e9 / 3.1e9,
+            note: "1.2 of 3.1 GB",
+        });
+        expect(downloadState({ ...model, done: 5e8, total: null }).value).toBeNull();
+        expect(downloadState({ ...model, checking: true })).toEqual({ label: "Checking MuScriptor large", value: null, note: "" });
+    });
+});
+
+describe("expected times", () => {
+    test("long ones are told in hours", () => {
+        expect([20, 61, 3600, 9100].map(roughly)).toEqual([
+            "less than a minute",
+            "about 1 minute",
+            "about 60 minutes",
+            "about 2.5 hours",
+        ]);
     });
 });

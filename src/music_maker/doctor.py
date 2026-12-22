@@ -9,8 +9,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import EXPORTER, in_client, in_container, models_dir, shown, workspace_dir
+from .config import EXPORTER, in_container, models_dir, shown, workspace_dir
 from .models import registry
+from .welcome import SHORTCUT
 
 MIN_NODE = 22
 MIN_VRAM_GB = 11
@@ -112,6 +113,12 @@ def unusable(card: tuple[str, str]) -> Check:
     return Check("GPU", "warning", f"{name} is present, but {why}; the CPU will be used", fix)
 
 
+def on_cpu() -> str:
+    from . import timing
+
+    return f"a song takes about {timing.lengths('cpu')['quality']:.0f} times its length"
+
+
 def check_gpu() -> Check:
     found, card = gpu(), nvidia_card()
     if found is None and card:
@@ -120,7 +127,7 @@ def check_gpu() -> Check:
         return Check(
             "GPU",
             "warning",
-            "no NVIDIA GPU; on the CPU a song takes much longer",
+            f"no NVIDIA GPU; on the CPU {on_cpu()}",
             "If this computer has an NVIDIA GPU, use `make` with GPU=1, or add `-f compose.yaml -f compose.gpu.yaml` "
             "after `docker compose`. On Linux, Docker also needs the NVIDIA Container Toolkit."
             if in_container()
@@ -211,10 +218,10 @@ def check_muscriptor() -> Check:
     usable, reason = registry.muscriptor_access()
     if usable:
         return Check("MuScriptor", "ok", reason)
-    sign_in = "run `make docker-login`" if in_container() else "run `uv run hf auth login`"
-    if in_client():
-        sign_in = "open “Sign in to the main model” in the Start menu"
-    fix = f"Accept the terms at {registry.MUSCRIPTOR_PAGE}, then {sign_in}."
+    if (models_dir() / registry.MAIN_MODEL_SKIPPED).exists():
+        fix = f"To use it, open “{SHORTCUT}” in the Start menu."
+    else:
+        fix = "Check the connection: the model comes from Hugging Face, or from its authors' Google Drive."
     return Check(
         "MuScriptor",
         "warning",

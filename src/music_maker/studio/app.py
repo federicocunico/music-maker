@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import checkpoints, song
+from .. import checkpoints, song, timing
 from ..config import MODES, REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
@@ -27,7 +27,7 @@ from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
 from ..types import KINDS, TUNINGS
-from . import review, songs
+from . import computer, review, songs
 from .jobs import Jobs
 
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
@@ -157,6 +157,12 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     @app.get("/api/songs")
     def all_songs() -> list[dict]:
         return [songs.summary(p, jobs) for p in list_projects(workspace)]
+
+    @app.get("/api/computer")
+    def this_computer() -> dict:
+        """What a run will cost here. The first answer takes seconds; the page does not wait for it."""
+        found = computer.device()
+        return {"device": found, "lengths": timing.lengths(found)}
 
     @app.get("/api/kinds")
     def kinds() -> dict:
@@ -301,13 +307,13 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         again = [] if body.value == found.value else checkpoints.affected(checkpoint)
         again = [name for name in again if name in done]
         mode = song.saved_settings(project)["mode"]
-        rates = songs.seconds_left(project, mode, again)
+        seconds = songs.seconds_left(project, mode, again, computer.device(wait=False) or "cuda")
         return {
             "stages": [
                 {"name": s.name, "title": song.TITLES[s.name], "again": s.name in again} for s in song.STAGES
             ],
             "again": bool(again),
-            "seconds": round(rates),
+            "seconds": round(seconds),
             "edited": bool([v for v in review.versions(project) if v["id"] != review.GENERATED]),
         }
 

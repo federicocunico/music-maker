@@ -378,6 +378,21 @@ test("a reload keeps the progress, and another song waits for its turn", async (
     await expect(page.getByRole("heading", { name: "This song is not finished" })).toBeVisible();
 });
 
+test("a model download and the whole run each have a bar", async ({ page }) => {
+    await start(page, "Download.wav", true);
+    const download = page.getByRole("progressbar", { name: "Downloading Fake model, needed only the first time" });
+    await expect(download).toHaveAttribute("aria-valuenow", "25");
+    await expect(page.getByText("1.0 of 4.0 GB")).toBeVisible();
+    const run = page.getByRole("progressbar", { name: "The whole run" });
+    expect(Number(await run.getAttribute("aria-valuenow"))).toBeGreaterThan(0);
+    await page.screenshot({ path: join(FOLDER, "download.png") });
+    await page.goto("/");
+    await expect(page.getByText("Downloading Fake model, needed only the first time: 1.0 of 4.0 GB")).toBeVisible();
+    await page.goto("/#/song/download/listen");
+    await page.getByRole("button", { name: "Stop" }).click();
+    await expect(download).toHaveCount(0);
+});
+
 test("a failure shows its reason, and the run continues after the repair", async ({ page }) => {
     await page.goto("/#/song/broken/listen");
     await expect(page.getByRole("alert")).toContainText("the model file is damaged");

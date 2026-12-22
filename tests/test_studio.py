@@ -124,6 +124,25 @@ def test_one_song_at_a_time_and_stopping_keeps_finished_steps(studio, tmp_path):
     until(studio, tune, "running", "finished")
 
 
+def test_the_page_shows_a_download_and_how_much_of_the_run_is_done(studio, tmp_path):
+    song = add(studio, tmp_path, "Download")
+    studio.post(f"/api/songs/{song}/run", json={"auto": True})
+    limit = time.time() + 60
+    while not (job := studio.get(f"/api/songs/{song}").json()["job"])["download"] and time.time() < limit:
+        assert job["state"] in ("queued", "running"), job
+        time.sleep(0.1)
+    assert job["download"] == {
+        "name": "Fake model",
+        "done": 1_000_000_000,
+        "total": 4_000_000_000,
+        "checking": False,
+    }
+    progress = studio.get(f"/api/songs/{song}").json()["runProgress"]
+    assert 0 < progress < 1  # separation and the rhythm are done, the transcriptions are not
+    studio.post(f"/api/songs/{song}/stop")
+    assert studio.get(f"/api/songs/{song}").json()["runProgress"] is None
+
+
 def test_the_expected_time_depends_on_the_mode(studio, tmp_path):
     slow, tune = add(studio, tmp_path, "Slow"), add(studio, tmp_path)
     studio.post(f"/api/songs/{slow}/run", json={"auto": True})
@@ -158,6 +177,18 @@ def test_the_studio_listens_on_this_computer_unless_told_otherwise(
         assert client.get("/api/songs").status_code == 200
         assert client.get("/api/songs", headers={"Host": "192.168.1.20:4310"}).status_code == 403
         assert client.get("/api/songs", headers={"Origin": "https://example.com"}).status_code == 403
+
+
+@pytest.mark.parametrize("found", ["cuda", "cpu"])
+def test_the_page_learns_what_a_run_costs_on_this_computer(studio, monkeypatch, found):
+    from music_maker.studio import computer
+
+    monkeypatch.setattr(computer, "_answer", [])
+    monkeypatch.setattr(computer, "ASK", f"print('a library says hello'); print({found!r})")
+    assert computer.device(wait=False) is None
+    answer = studio.get("/api/computer").json()
+    assert answer["device"] == found == computer.device(wait=False)
+    assert answer["lengths"]["quality"] > answer["lengths"]["fast"] > 0
 
 
 def test_the_worker_ends_with_the_server(workspace, tmp_path):

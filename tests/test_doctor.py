@@ -57,10 +57,10 @@ def test_low_disk_names_the_place(monkeypatch):
     assert check.state == "warning" and "Hugging Face cache" in check.detail and "HF_HOME" in check.fix
 
 
-def test_missing_access_shows_the_page_and_the_fallback(monkeypatch):
-    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "access not granted"))
+def test_without_the_main_model_the_fallback_is_named(monkeypatch):
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "could not check access"))
     check = doctor.check_muscriptor()
-    assert check.state == "warning" and "fallback" in check.detail and registry.MUSCRIPTOR_PAGE in check.fix
+    assert check.state == "warning" and "fallback" in check.detail and "Google Drive" in check.fix
 
 
 @pytest.mark.parametrize(
@@ -89,10 +89,10 @@ def test_fixes_fit_the_container(monkeypatch):
     monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "not signed in"))
     monkeypatch.delenv("MUSIC_MAKER_SHOWN_WORKSPACE", raising=False)
     native = " ".join(c.fix for c in doctor.run_checks())
-    assert "uv run hf auth login" in native and "MUSIC_MAKER_MODELS" in native and "docker" not in native
+    assert "MUSIC_MAKER_MODELS" in native and "docker" not in native
     monkeypatch.setenv("MUSIC_MAKER_SHOWN_WORKSPACE", "workspace")
     inside = " ".join(c.fix for c in doctor.run_checks())
-    assert "make docker-login" in inside and "MM_MODELS" in inside and "GPU=1" in inside
+    assert "MM_MODELS" in inside and "GPU=1" in inside
     assert "uv run" not in inside
 
 
