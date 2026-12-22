@@ -18,7 +18,7 @@ A song had to be a file on the computer, and many are only at hand as a YouTube 
 
 ### Modified Capabilities
 
-None. There are no main specs yet; importing files belongs to the open change `add-transcription-pipeline`.
+None in the main specs, which were empty. The requirement "Keep audio local" of `song-project`, still in the open change `add-transcription-pipeline`, is corrected there to allow downloading the audio of a link.
 
 ## Impact
 
