@@ -1,4 +1,5 @@
 import subprocess
+import threading
 
 import pytest
 
@@ -46,3 +47,54 @@ def test_unreadable_file_creates_nothing(tmp_path, name, content):
     with pytest.raises(ImportFailed, match=name):
         import_song(path, ws)
     assert not ws.exists() or not list(ws.iterdir())
+
+
+def together(monkeypatch, sources, ws):
+    """Import at once: each waits until the other is about to decode."""
+    run, both = subprocess.run, threading.Barrier(len(sources), timeout=30)
+    decodes = []
+
+    def waiting(cmd, **kwargs):
+        if cmd[0] == "ffmpeg":
+            decodes.append(cmd)
+            both.wait()
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", waiting)
+    results = [None] * len(sources)
+
+    def work(i):
+        try:
+            results[i] = import_song(sources[i], ws)
+        except BaseException as e:
+            results[i] = e
+
+    threads = [threading.Thread(target=work, args=[i], daemon=True) for i in range(len(sources))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert all("-nostdin" in cmd for cmd in decodes), "ffmpeg must never wait for an answer"
+    return results
+
+
+def test_the_same_song_imported_twice_at_once_is_one_project(tone, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    first, second = together(monkeypatch, [tone, tone], ws)
+    assert first == second == import_song(tone, ws)
+    assert [p.name for p in ws.iterdir()] == [first.name]
+
+
+def test_two_songs_of_one_name_imported_at_once_are_both_kept(tone, tmp_path, monkeypatch):
+    other = tmp_path / "x" / tone.name
+    other.parent.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=220:duration=2", str(other)], check=True
+    )
+    ws = tmp_path / "ws"
+    first, second = together(monkeypatch, [tone, other], ws)
+    assert sorted([first.name, second.name]) == ["il-mio-pezzo-e-qui", "il-mio-pezzo-e-qui-2"]
+    assert sha256_file(first.original) == sha256_file(tone)
+    assert sha256_file(second.original) == sha256_file(other)
+    assert len(list(ws.iterdir())) == 2

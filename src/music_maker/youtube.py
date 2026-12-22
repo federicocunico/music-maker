@@ -35,10 +35,8 @@ def import_link(url: str, workspace: Path, progress: Callable[[float], None] = l
             audio = audio.rename(tmp / f"{name}.m4a")
             try:
                 return import_song(audio, workspace)
-            except ImportFailed:  # its message names the temporary file, which is about to be deleted
-                raise ImportFailed(
-                    f'The audio of "{name}" ({url}) cannot be used. It may be damaged or shorter than one second.'
-                ) from None
+            except ImportFailed as e:  # its message names the temporary file, which is about to be deleted
+                raise ImportFailed(f'The audio of "{name}" ({url}) cannot be used: {e.reason}') from None
         finally:
             remove_tree(tmp)
     except OSError as e:
@@ -72,12 +70,17 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
     """The title of the video and its audio, saved in the folder."""
     import yt_dlp  # slow to import, and only needed here
 
+    done = 0.0
+
     def hook(status: dict) -> None:
+        nonlocal done
         total = status.get("total_bytes") or status.get("total_bytes_estimate")
         if status["status"] == "finished":
             progress(1.0)
-        elif status["status"] == "downloading" and total:
-            progress(min(status.get("downloaded_bytes", 0) / total, 1.0))
+        elif status["status"] == "downloading":
+            if total:
+                done = min(status.get("downloaded_bytes", 0) / total, 1.0)
+            progress(done)  # also without a size: raising in here is how a download is stopped
 
     options = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",  # "best" has video too

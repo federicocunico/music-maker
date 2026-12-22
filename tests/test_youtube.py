@@ -1,7 +1,10 @@
 """Songs from YouTube links, with a stand-in for the downloader: no network is used."""
 
+import contextlib
 import socket
 import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yt_dlp
@@ -310,3 +313,105 @@ def test_run_says_why_a_link_failed(downloader, workspace, monkeypatch):
     result = CliRunner().invoke(cli.app, ["run", "https://example.com/x"])
     assert result.exit_code == 1
     assert "YouTube" in result.output
+
+
+def test_an_unknown_size_still_reports_that_it_is_downloading(downloader, workspace, monkeypatch, m4a):
+    """The progress callback is how a download is stopped, so it must be called while one runs."""
+
+    def process_ie_result(info, download=True):
+        downloader.options["progress_hooks"][0]({"status": "downloading", "downloaded_bytes": 100})
+        raise yt_dlp.utils.DownloadError("stop here")
+
+    monkeypatch.setattr(downloader, "process_ie_result", process_ie_result)
+    seen = []
+    with pytest.raises(ImportFailed):
+        youtube.import_link(LINK, workspace, seen.append)
+    assert seen == [0]
+
+
+class Endless(BaseHTTPRequestHandler):
+    """Half of a file, then nothing: a download that only a raise in the progress hook ends."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(1 << 21))
+        self.end_headers()
+        with contextlib.suppress(OSError):
+            self.wfile.write(bytes(1 << 20))
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def local_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endless)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("protocol", ["http", "http_dash_segments"])
+def test_what_the_progress_callback_raises_comes_out_of_yt_dlp(
+    protocol, local_server, workspace, monkeypatch
+):
+    """With the real downloader, fed by this computer alone."""
+    audio = {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": protocol}
+    audio["url"] = f"{local_server}/a.m4a"
+    if protocol == "http_dash_segments":
+        audio["fragments"] = [{"url": audio["url"]}]
+    video = {"id": "jNQXAC9IVRw", "title": "A song", "duration": 2, "formats": [audio]}
+    with yt_dlp.YoutubeDL() as real:
+        extractor = type(real.get_info_extractor("Youtube"))
+    monkeypatch.setattr(extractor, "extract", lambda self, url: dict(video))
+
+    class Stop(Exception):
+        pass
+
+    def progress(fraction):
+        assert leftovers(workspace)
+        raise Stop
+
+    with pytest.raises(Stop):
+        youtube.import_link(VIDEO_LINK, workspace, progress)
+    assert leftovers(workspace) == []
+
+
+def test_a_recording_that_is_too_short_is_said_to_be(downloader, workspace, tmp_path):
+    short = tmp_path / "short.m4a"
+    tone = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=0.3", "-c:a", "aac", str(short)]
+    subprocess.run(tone, check=True)
+    downloader.audio = short.read_bytes()
+    with pytest.raises(ImportFailed) as e:
+        youtube.import_link(LINK, workspace)
+    assert str(e.value) == (
+        f'The audio of "A song" ({LINK}) cannot be used: it contains less than one second of audio'
+    )
+
+
+def test_the_reason_of_ffprobe_is_given_without_paths(downloader, workspace):
+    downloader.audio = b"not audio " * 100
+    with pytest.raises(ImportFailed) as e:
+        youtube.import_link(LINK, workspace)
+    assert str(e.value) == (
+        f'The audio of "A song" ({LINK}) cannot be used: Invalid data found when processing input'
+    )
+
+
+def test_the_reason_of_ffmpeg_is_given_without_paths(downloader, workspace, monkeypatch):
+    run = subprocess.run
+
+    def failing(cmd, **kwargs):
+        if cmd[0] != "ffmpeg":
+            return run(cmd, **kwargs)
+        source, mix = cmd[cmd.index("-i") + 1], cmd[-1]
+        said = f"[aac @ 0x1] first line about {source}\n{mix}: Invalid argument while reading {source}\n"
+        return subprocess.CompletedProcess(cmd, 1, "", said)
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    with pytest.raises(ImportFailed) as e:
+        youtube.import_link(LINK, workspace)
+    assert str(e.value) == (
+        f'The audio of "A song" ({LINK}) cannot be used: Invalid argument while reading A song.m4a'
+    )

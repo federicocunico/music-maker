@@ -7,16 +7,24 @@ import re
 import shutil
 import subprocess
 import unicodedata
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from .storage import read_json, remove_tree, replace_dir, sha256_file, write_json
+from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 
 AUDIO_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
 
 
 class ImportFailed(Exception):
-    """The file could not become a project. The message is shown to the user."""
+    """The file could not become a project. The message is shown to the user.
+
+    ``reason`` says the same without naming paths, for a file the user did not choose.
+    """
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason or message
 
 
 @dataclass(frozen=True)
@@ -57,6 +65,14 @@ def slugify(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-").lower() or "song"
 
 
+def _last_line(said: str, *paths: Path) -> str:
+    """The last line a program wrote, with file names in place of their paths."""
+    line = said.strip().splitlines()[-1]
+    for path in paths:
+        line = line.removeprefix(f"{path}: ").replace(str(path), path.name)
+    return line
+
+
 def probe_duration(path: Path) -> float:
     """Duration in seconds, or ImportFailed with the reason."""
     cmd = [
@@ -74,8 +90,12 @@ def probe_duration(path: Path) -> float:
     result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     data = json.loads(result.stdout or "{}") if result.returncode == 0 else {}
     if not data.get("streams"):
-        reason = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "no audio stream found"
-        raise ImportFailed(f"Cannot read {path} as audio: {reason}")
+        said, reason = result.stderr.strip(), "no audio stream found"
+        if said:
+            reason = said.splitlines()[-1]
+        raise ImportFailed(
+            f"Cannot read {path} as audio: {reason}", _last_line(said, path) if said else reason
+        )
     return float(data["format"].get("duration", 0))
 
 
@@ -90,15 +110,12 @@ def import_song(source: Path, workspace: Path) -> Project:
         )
     digest = sha256_file(source)
     slug = slugify(source.stem)
-    root, n = workspace / slug, 2
-    while root.exists():
-        if (root / "project.json").exists() and read_json(root / "project.json")["sha256"] == digest:
-            return Project(root)
-        root, n = workspace / f"{slug}-{n}", n + 1
+    root, made = _place(workspace, slug, digest)
+    if made:
+        return Project(root)
 
     probe_duration(source)
-    tmp = workspace / f".{root.name}.tmp"
-    remove_tree(tmp)
+    tmp = workspace / f".{slug}-{uuid.uuid4().hex[:8]}.tmp"  # its own, if the song is imported twice at once
     (tmp / "audio").mkdir(parents=True)
     try:
         audio = f"original{source.suffix.lower()}"
@@ -106,6 +123,7 @@ def import_song(source: Path, workspace: Path) -> Project:
         mix = tmp / "audio" / "mix.wav"
         cmd = [
             "ffmpeg",
+            "-nostdin",
             "-v",
             "error",
             "-xerror",
@@ -123,19 +141,44 @@ def import_song(source: Path, workspace: Path) -> Project:
         ]
         result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if result.returncode != 0 or not mix.exists():
-            raise ImportFailed(f"Cannot decode {source}: {result.stderr.strip() or 'ffmpeg failed'}")
+            said = result.stderr.strip()
+            raise ImportFailed(
+                f"Cannot decode {source}: {said or 'ffmpeg failed'}",
+                _last_line(said, source, mix) if said else "ffmpeg failed",
+            )
         duration = probe_duration(mix)
         if duration < 1:
-            raise ImportFailed(f"{source} contains less than one second of audio")
+            short = "contains less than one second of audio"
+            raise ImportFailed(f"{source} {short}", f"it {short}")
         write_json(
             tmp / "project.json",
             {"title": source.stem, "audio": audio, "sha256": digest, "duration": duration},
         )
-        replace_dir(tmp, root)
+        while True:  # another import may have taken the place while this one was decoding
+            root, made = _place(workspace, slug, digest)
+            if made:
+                remove_tree(tmp)
+                break
+            try:
+                move_new(tmp, root)
+                break
+            except OSError:
+                if not root.exists():
+                    raise
     except BaseException:
         remove_tree(tmp)
         raise
     return Project(root)
+
+
+def _place(workspace: Path, slug: str, digest: str) -> tuple[Path, bool]:
+    """The folder of this recording and True, or a free one for it and False."""
+    root, n = workspace / slug, 2
+    while root.exists():
+        if (root / "project.json").exists() and read_json(root / "project.json")["sha256"] == digest:
+            return root, True
+        root, n = workspace / f"{slug}-{n}", n + 1
+    return root, False
 
 
 def find_project(name_or_file: str, workspace: Path) -> Project:

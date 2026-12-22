@@ -114,12 +114,16 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     jobs = Jobs(worker, lambda job: announce(job.project.name))
     downloads: set[asyncio.Task] = set()  # asyncio itself does not keep a task alive
+    closing = threading.Event()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         nonlocal loop
         loop = asyncio.get_running_loop()
-        yield
+        try:
+            yield
+        finally:  # also when a second Ctrl+C cancels this instead of closing it in order
+            closing.set()  # Python does not exit before the download threads have ended
         await asyncio.to_thread(jobs.close)
 
     app = FastAPI(title="Music Maker Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -214,6 +218,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         running = asyncio.get_running_loop()
 
         def progress(fraction: float) -> None:
+            if closing.is_set():
+                raise ImportFailed("The studio is closing.")
             running.call_soon_threadsafe(lines.put_nowait, {"fraction": fraction})
 
         async def fetch() -> None:
@@ -228,7 +234,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
                 last = {"detail": f"The link could not be added: {e}"}
             lines.put_nowait(last)
 
-        # Not tied to the answer: a download cannot be stopped, and its song is kept if the page closes.
+        # Not tied to the answer: the download goes on, and its song is kept, if the page closes.
         task = asyncio.create_task(fetch())
         downloads.add(task)
         task.add_done_callback(downloads.discard)
