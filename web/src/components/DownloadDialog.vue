@@ -58,6 +58,12 @@ onUnmounted(() => waiting?.abort());
     <ModalDialog title="Download" @close="emit('close')">
         <fieldset class="instruments" :disabled="fraction !== null">
             <legend>Instruments</legend>
+            <div class="row all">
+                <button type="button" class="button quiet" :disabled="chosen.length === stems.length" @click="chosen = stems.map((s) => s.id)">
+                    Select all
+                </button>
+                <button type="button" class="button quiet" :disabled="!chosen.length" @click="chosen = []">Deselect all</button>
+            </div>
             <label v-for="s in stems" :key="s.id" class="row">
                 <input v-model="chosen" type="checkbox" :value="s.id" />
                 <span class="swatch" :style="{ background: colorOf(s.kind) }" />
@@ -101,6 +107,10 @@ legend {
     margin-bottom: 8px;
     color: var(--bright);
     font-weight: 600;
+}
+.all {
+    grid-column: 1 / -1;
+    gap: 8px;
 }
 .instruments label {
     cursor: pointer;

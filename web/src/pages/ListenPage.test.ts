@@ -114,6 +114,20 @@ describe("downloading the instruments", () => {
 
     const why = () => confirm().parentElement!.title;
 
+    test("all instruments can be ticked or unticked at once", async () => {
+        await open();
+        const ticked = () => inputs("checkbox").map((c) => c.checked);
+        button("Deselect all").click();
+        await nextTick();
+        expect(ticked()).toEqual([false, false]);
+        expect(button("Deselect all").disabled).toBe(true);
+        button("Select all").click();
+        await nextTick();
+        expect(ticked()).toEqual([true, true]);
+        expect(button("Select all").disabled).toBe(true);
+        expect(inputs("radio").map((r) => r.checked)).toEqual([false, false]);
+    });
+
     test("a kind must be chosen, and the button says so", async () => {
         await open();
         expect(confirm().disabled).toBe(true);
