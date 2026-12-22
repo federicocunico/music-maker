@@ -343,6 +343,51 @@ export const api = {
         }
     },
 
+    /** Has the file made and answers where to fetch it. Aborting ``signal`` stops the work. */
+    async prepareDownload(
+        id: string,
+        kind: "mix" | "tracks",
+        stems: string[],
+        progress: (fraction: number) => void,
+        signal: AbortSignal,
+    ): Promise<string> {
+        const lost = "The studio is not running. Start it again with make studio.";
+        const answer = await fetch(`/api${at(id)}/downloads`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ kind, stems }),
+            signal,
+        }).catch(() => null);
+        if (!answer) {
+            throw new Error(lost);
+        }
+        if (!answer.ok || !answer.body) {
+            const data = await answer.json().catch(() => null);
+            throw new Error(typeof data?.detail === "string" ? data.detail : "The file could not be made.");
+        }
+        // One JSON object on each line; a part that arrives may end inside a line.
+        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = "";
+        for (;;) {
+            const part = await reader.read().catch(() => null);
+            if (!part || part.done) {
+                throw new Error(lost);
+            }
+            const lines = (rest + part.value).split("\n");
+            rest = lines.pop()!;
+            for (const line of lines) {
+                const data = JSON.parse(line);
+                if (data.file) {
+                    return data.file as string;
+                }
+                if (data.detail !== undefined) {
+                    throw new Error(data.detail);
+                }
+                progress(data.fraction);
+            }
+        }
+    },
+
     /** ``progress`` goes from 0 to 1 while the file is sent. */
     upload(file: File, progress: (fraction: number) => void): Promise<Song> {
         return new Promise((resolve, reject) => {

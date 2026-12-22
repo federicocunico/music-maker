@@ -10,13 +10,14 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from .. import checkpoints, song, timing, youtube
 from ..config import MODES, REPO, shown
@@ -27,8 +28,9 @@ from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_p
 from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
+from ..storage import remove_tree
 from ..types import KINDS, TUNINGS
-from . import computer, review, songs
+from . import bundle, computer, review, songs
 from .jobs import Jobs
 
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
@@ -74,6 +76,11 @@ class Version(BaseModel):
     review: dict
 
 
+class Download(BaseModel):
+    kind: Literal["mix", "tracks"]
+    stems: list[str]
+
+
 class Listener:
     """One open page: the songs it has not heard about yet."""
 
@@ -114,6 +121,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     jobs = Jobs(worker, lambda job: announce(job.project.name))
     downloads: set[asyncio.Task] = set()  # asyncio itself does not keep a task alive
+    made: dict[str, Path] = {}  # files to download that were not fetched yet
     closing = threading.Event()
 
     @asynccontextmanager
@@ -124,6 +132,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             yield
         finally:  # also when a second Ctrl+C cancels this instead of closing it in order
             closing.set()  # Python does not exit before the download threads have ended
+            for path in made.values():
+                remove_tree(path.parent)
         await asyncio.to_thread(jobs.close)
 
     app = FastAPI(title="Music Maker Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -248,6 +258,65 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         return StreamingResponse(
             stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
         )
+
+    @app.post("/api/songs/{name}/downloads")
+    async def prepare_download(project: Song, body: Download) -> StreamingResponse:
+        """Makes the file: lines of JSON with the progress, then where to fetch it or why not."""
+        heard = {s["id"] for s in songs.stems(project) if s["active"]}
+        if not body.stems or not set(body.stems) <= heard:
+            raise HTTPException(422, "Choose instruments that were heard in this song.")
+        lines: asyncio.Queue[dict] = asyncio.Queue()
+        running = asyncio.get_running_loop()
+        stop = threading.Event()
+
+        def progress(fraction: float) -> None:
+            if closing.is_set():
+                stop.set()
+            running.call_soon_threadsafe(lines.put_nowait, {"fraction": fraction})
+
+        async def build() -> None:
+            try:
+                path = await asyncio.to_thread(bundle.make, project, body.kind, body.stems, progress, stop)
+                if stop.is_set():
+                    remove_tree(path.parent)
+                    return
+                token = uuid.uuid4().hex
+                made[token] = path
+                last = {"file": f"/api/songs/{project.name}/downloads/{token}"}
+            except bundle.Cancelled:
+                return
+            except bundle.Failed as e:
+                last = {"detail": str(e)}
+            except Exception as e:  # the answer has begun, so this is the only way to report it
+                log.exception("Could not prepare a download of %s", project.name)
+                last = {"detail": f"The file could not be made: {e}"}
+            lines.put_nowait(last)
+
+        task = asyncio.create_task(build())
+        downloads.add(task)
+        task.add_done_callback(downloads.discard)
+
+        async def stream() -> AsyncIterator[str]:
+            line: dict = {}
+            try:
+                while "file" not in line and "detail" not in line:
+                    line = await lines.get()
+                    yield json.dumps(line) + "\n"
+            finally:
+                if "file" not in line:  # the page stopped waiting
+                    stop.set()
+
+        return StreamingResponse(
+            stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
+        )
+
+    @app.get("/api/songs/{name}/downloads/{token}")
+    def fetch_download(project: Song, token: str) -> FileResponse:
+        path = made.get(token)
+        if path is None or path.parent.parent != project.root.parent:
+            raise HTTPException(404, "This file does not exist any more.")
+        del made[token]
+        return FileResponse(path, filename=path.name, background=BackgroundTask(remove_tree, path.parent))
 
     @app.get("/api/songs/{name}")
     def one_song(project: Song) -> dict:
