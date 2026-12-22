@@ -29,3 +29,8 @@ dist/
 
 # Local choices for Docker Compose, and possibly a token
 .env
+
+# OpenSpec skills and commands: each developer generates them with `openspec init`
+.claude/skills/openspec-*/
+.claude/commands/opsx/
+.claude/settings.local.json
