@@ -22,16 +22,15 @@ ON_GPU = {
     "notes_stems": 1.79,
     "drum_hits": 0.1,
 }
-# One minute of music on an Intel i9-12900F (12 threads), in the container.
-# notes_shifted and notes_stems are provisional, as long as notes_mix, until their run ends.
+# One minute of music on an Intel i9-12900F (12 threads), in the container; see docs/evaluation.md.
 ON_CPU = {
-    "separate": 12.0,
+    "separate": 12.7,
     "lineup": 0.1,
-    "rhythm": 0.06,
+    "rhythm": 0.07,
     "notes_mix": 30.1,
-    "notes_lineup": 22.0,
-    "notes_shifted": 30.1,
-    "notes_stems": 30.1,
+    "notes_lineup": 24.8,
+    "notes_shifted": 22.5,
+    "notes_stems": 22.9,
     "drum_hits": 0.04,
 }
 # The one pass of the freely downloadable models on the CPU.

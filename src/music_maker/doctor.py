@@ -16,7 +16,8 @@ from .welcome import SHORTCUT
 MIN_NODE = 22
 MIN_VRAM_GB = 11
 MIN_DISK_GB = 20
-# Main memory that a run was measured to need; see docs/evaluation.md.
+# Main memory for a run: the most one used (docs/evaluation.md: 4.3 GB with the GPU,
+# 8.3 GB on the CPU), and about 3.5 GB for the system.
 MIN_MEMORY_GB = {"cuda": 8, "cpu": 12}
 # The first NVIDIA driver for the CUDA 12 libraries that PyTorch brings.
 MIN_DRIVER = 525

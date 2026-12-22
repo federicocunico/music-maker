@@ -23,9 +23,9 @@ GPU runs, image builds and downloads need a computer that is not busy with anoth
 
 ## 3. CPU
 
-- [ ] 3.1 Measure each step on the CPU on one minute of music, in quality, fast and fallback, with peak memory; record the table with the processor's name in `docs/`, and replace "hours" in `doctor` with what was measured
-- [ ] 3.2 Show the expected time and the quicker choices before a CPU run in the terminal and the studio, and keep remembered step times apart by device; verify with tests that mode and models do not change, and that automatic runs show the message without waiting for an answer
-- [ ] 3.3 Make `doctor` report a GPU that PyTorch cannot use, and memory below the measured need with the `.wslconfig` setting; verify with simulated values
+- [x] 3.1 Measure each step on the CPU on one minute of music, in quality, fast and fallback, with peak memory; record the table with the processor's name in `docs/`, and replace "hours" in `doctor` with what was measured
+- [x] 3.2 Show the expected time and the quicker choices before a CPU run in the terminal and the studio, and keep remembered step times apart by device; verify with tests that mode and models do not change, and that automatic runs show the message without waiting for an answer
+- [x] 3.3 Make `doctor` report a GPU that PyTorch cannot use, and memory below the measured need with the `.wslconfig` setting; verify with simulated values
 - [ ] 3.4 Start the container on a computer without an NVIDIA GPU, or record in design.md that none was available and what is therefore unproven; verify that detection picks the CPU and the studio opens. On this computer verify the same with `GPU=0`
 
 ## 4. Same results, development and quickstart

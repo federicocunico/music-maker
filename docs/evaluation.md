@@ -282,3 +282,32 @@ it the container heard about one note in eight differently. It is now switched o
 
 The two times are single runs on a computer that was also doing other work, and
 the second was made before that change, so they do not show what the folder costs.
+
+### On the CPU
+
+Without a graphics card everything runs on the processor. One minute of
+`6_Pacco.mp3` (from 1:00 to 2:00) in the container without `compose.gpu.yaml`, on
+an Intel Core i9-12900F (16 cores, 24 threads; PyTorch used 12), with 15.6 GB for
+WSL2. Memory is the most the container used, without file cache. The simpler
+models were downloaded without a Hugging Face account.
+
+| Mode | Time for one minute of music | Most memory |
+| --- | --- | --- |
+| quality (default) | 113 min | 8.3 GB |
+| fast | 35 min | 8.0 GB |
+| simpler models (`--fallback`) | 12 min | 3.5 GB |
+
+| Step | Seconds per second of music |
+| --- | --- |
+| Separating instruments | 11.3 to 12.7 |
+| MuScriptor, the mix | 30.1 |
+| MuScriptor, known instruments | 22.0 (fast) to 24.8 (quality) |
+| MuScriptor, a second hearing | 22.5 |
+| MuScriptor, the stems | 22.9 |
+| Simpler models, one pass | 0.42 |
+| Everything else together | under 0.3 |
+
+Each mode was run once, and the computer was doing other work during parts of the
+quality run, so the times are a guide within about 10%. The studio and
+`music-maker run` use these numbers before a run on the CPU, then what each step
+really took on that computer.
