@@ -4,7 +4,7 @@ import { api, type Doubt, type Kinds, type LineupValue, type Song } from "../api
 import { clock, colorOf } from "../common.ts";
 import AnswerBar from "../components/AnswerBar.vue";
 import PlayButton from "../components/PlayButton.vue";
-import WaveForm from "../components/WaveForm.vue";
+import StemWave from "../components/StemWave.vue";
 import { usePlayer } from "../playback/key.ts";
 import { useSolo } from "../playback/solo.ts";
 import { useQuestion } from "./useQuestion.ts";
@@ -119,7 +119,15 @@ function rename(id: string, name: string) {
                     />
                     <span v-else class="name">{{ nameOf(lane.kind) }}</span>
                     <div class="sound" :class="{ out: !lane.part }">
-                        <WaveForm v-if="lane.stem" :song="song.id" :stem="lane.stem.id" :color="colorOf(lane.kind)" />
+                        <StemWave
+                            v-if="lane.stem"
+                            :song="song.id"
+                            :stem="lane.stem.id"
+                            :name="lane.part?.name ?? nameOf(lane.kind)"
+                            :chosen="solo.current.value === lane.id"
+                            :color="colorOf(lane.kind)"
+                            @play="solo.playFrom(lane.id, [lane.stem.id], $event)"
+                        />
                     </div>
                     <span class="mono soft heard">{{ lane.stem ? `${clock(lane.stem.seconds)} heard` : "not heard" }}</span>
                     <button
