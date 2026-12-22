@@ -91,14 +91,13 @@ def pitched_track(part: dict, notes: list[dict], grid: Grid, shift: float) -> tu
     divisions = quantize.choose_divisions(positions, beats)
     events = quantize.make_events(notes, grid, divisions, shift)
     kind = KINDS[part["kind"]]
-    strings, problems = None, []
-    if kind.fretted:
-        strings = open_strings(part["tuning"])
-        gaps = [0.0] + [(b.start - a.start) / quantize.TICKS for a, b in itertools.pairwise(events)]
-        chords, problems = fingering.assign([e.notes for e in events], gaps, strings)
-        for event, chord in zip(events, chords, strict=True):
-            event.notes = chord
-        events = [e for e in events if e.notes]
+    # A part without strings, such as winds or a voice, is written as a guitar would play it.
+    strings = open_strings(part["tuning"] if kind.fretted else "guitar-standard")
+    gaps = [0.0] + [(b.start - a.start) / quantize.TICKS for a, b in itertools.pairwise(events)]
+    chords, problems = fingering.assign([e.notes for e in events], gaps, strings)
+    for event, chord in zip(events, chords, strict=True):
+        event.notes = chord
+    events = [e for e in events if e.notes]
     for event in events:
         event.notes = [{k: n[k] for k in KEEP if k in n} for n in event.notes]
     track = {
@@ -107,7 +106,7 @@ def pitched_track(part: dict, notes: list[dict], grid: Grid, shift: float) -> tu
         "name": part["name"],
         "program": kind.program,
         "percussion": False,
-        "strings": list(strings) if strings else None,
+        "strings": list(strings),
         "bars": quantize.write_bars(events, divisions, grid.bar_count, grid.beats_per_bar),
     }
     return track, problems

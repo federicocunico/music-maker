@@ -311,3 +311,18 @@ def test_stem_shares_follow_the_sounding_stem(tmp_path):
         write_audio(project.stage_dir("separate") / f"{stem}.wav", tone, rate)
     [found] = stem_shares(Context(project, {}, {}, tmp_path), [note(0, 0.5, 57)])
     assert found["guitar"] > 0.95 and found["bass"] < 0.01
+
+
+def test_winds_and_voice_are_written_as_a_standard_guitar():
+    notes = [note(0, 0.0, 64), note(1, 0.5, 72), note(2, 1.0, 96), note(3, 1.5, 67)]
+    score, report = build(
+        data_of(notes), owned("winds", "winds", "winds", "voice"), decision(), grid_of(), "t"
+    )
+    for track in ("winds", "voice"):
+        found = next(t for t in score["tracks"] if t["id"] == track)
+        assert found["strings"] == list(GUITAR)
+        written = [n for bar in found["bars"] for beat in bar for n in beat["notes"]]
+        assert all(GUITAR[n["string"]] + n["fret"] == n["pitch"] for n in written)
+    # Too high for a guitar: offered in the studio instead of being moved an octave.
+    assert [p["id"] for p in report["problems"]] == [2] and report["problems"][0]["problem"] == "out of range"
+    assert [p for _, _, p in pitches(score, "winds")] == [64, 72]

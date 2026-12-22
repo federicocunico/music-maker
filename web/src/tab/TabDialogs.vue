@@ -85,7 +85,8 @@ function add() {
     for (let n = 2; taken.has(name); n++) {
         name = `${kind.name} ${n}`;
     }
-    const tuning = [...(tuningsOf(kind.id)[0]?.strings ?? [])].reverse();
+    // A part without strings, such as winds or a voice, is written as a guitar would play it.
+    const tuning = [...(tuningsOf(kind.id)[0] ?? tuningsOf("guitar")[0]).strings].reverse();
     props.session.addTrack({ name, program: kind.program, tuning }, kind.id);
 }
 const tunings = computed(() => {

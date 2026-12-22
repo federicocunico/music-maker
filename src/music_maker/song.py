@@ -59,7 +59,7 @@ STAGES = [
         checkpoint="parts",
         check=parts.check,
     ),
-    Stage("arrange", arrange.run, version=4, needs=("consensus", "parts", "grid"), decisions=("parts",)),
+    Stage("arrange", arrange.run, version=5, needs=("consensus", "parts", "grid"), decisions=("parts",)),
     Stage("export", export.run, version=2, needs=("arrange",)),
     # After the export, so that the tab is ready while techniques are still being looked for.
     Stage("techniques", techniques.run, version=3, needs=("arrange", "separate")),
