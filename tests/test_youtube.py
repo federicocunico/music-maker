@@ -1,5 +1,6 @@
 """Songs from YouTube links, with a stand-in for the downloader: no network is used."""
 
+import socket
 import subprocess
 
 import pytest
@@ -42,8 +43,8 @@ class Downloader:
     def __exit__(self, *exc):
         return None
 
-    def extract_info(self, url, download=True):
-        assert not download, "the video must be checked before it is downloaded"
+    def extract_info(self, url, download=True, process=True, ie_key=None):
+        assert not download and not process, "the video must be checked before anything else is done"
         self.asked.append(url)
         if self.error:
             raise self.error
@@ -152,7 +153,7 @@ def test_only_one_video_is_taken_as_m4a(downloader, workspace):
     youtube.import_link(LINK, workspace)
     options = downloader.options
     assert options["noplaylist"] is True
-    assert options["format"] == "bestaudio[ext=m4a]/bestaudio"
+    assert options["format"] == "bestaudio[ext=m4a]/bestaudio/best"
     assert options["postprocessors"] == [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}]
     assert options["js_runtimes"] == {"node": {}, "deno": {}}
 
@@ -165,6 +166,88 @@ def test_a_download_error_becomes_a_plain_message(when, downloader, workspace):
         youtube.import_link(LINK, workspace)
     assert str(e.value) == "YouTube did not give this video: [youtube] abc: Private video"
     assert leftovers(workspace) == []
+
+
+@pytest.mark.parametrize("when", ["error", "error_while_downloading"])
+def test_a_full_disk_becomes_a_plain_message(when, downloader, workspace):
+    full = OSError(28, "No space left on device")
+    if when == "error_while_downloading":
+        full = yt_dlp.utils.UnavailableVideoError(full)
+    setattr(downloader, when, full)
+    with pytest.raises(ImportFailed, match="Could not save the audio.*No space left"):
+        youtube.import_link(LINK, workspace)
+    assert leftovers(workspace) == []
+
+
+def test_an_unwritable_workspace_becomes_a_plain_message(downloader, tmp_path):
+    (tmp_path / "file").write_text("")
+    with pytest.raises(ImportFailed, match="Could not save the audio"):
+        youtube.import_link(LINK, tmp_path / "file" / "workspace")
+
+
+def test_unusable_audio_is_reported_by_title_and_link(downloader, workspace):
+    downloader.audio = b"not audio " * 100
+    with pytest.raises(ImportFailed) as e:
+        youtube.import_link(LINK, workspace)
+    assert "A song" in str(e.value) and LINK in str(e.value)
+    assert ".download-" not in str(e.value)
+    assert leftovers(workspace) == []
+
+
+@pytest.fixture
+def extracted(monkeypatch):
+    """The real yt-dlp, with the YouTube extractor replaced by a made-up video and no network."""
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("the tests must not use the network")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    video = {"id": "jNQXAC9IVRw", "title": "A song", "duration": 2}
+    with yt_dlp.YoutubeDL() as real:
+        extractor = type(real.get_info_extractor("Youtube"))
+    monkeypatch.setattr(extractor, "extract", lambda self, url: dict(video))
+    return video
+
+
+MUXED = {
+    "format_id": "18",
+    "url": "https://example.invalid/video.mp4",
+    "ext": "mp4",
+    "vcodec": "avc1",
+    "acodec": "mp4a.40.2",
+}
+VIDEO_LINK = "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+
+
+@pytest.mark.parametrize("formats", [[MUXED], []])
+def test_a_live_stream_is_called_live_whatever_its_formats(formats, extracted, workspace):
+    extracted.update(is_live=True, formats=formats)
+    with pytest.raises(ImportFailed, match="Live streams"):
+        youtube.import_link(VIDEO_LINK, workspace)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        VIDEO_LINK,
+        "https://youtu.be/jNQXAC9IVRw?list=PLbpi6ZahtOH6Ar_3GPy3workXZp9yS3Ce",
+        VIDEO_LINK + "&list=PLbpi6ZahtOH6Ar_3GPy3workXZp9yS3Ce",
+    ],
+)
+def test_a_video_with_only_muxed_formats_is_downloaded(link, extracted, workspace, monkeypatch, m4a):
+    extracted["formats"] = [MUXED]
+    chosen = []
+
+    def process_info(self, info):
+        chosen.append(info["format_id"])
+        path = self.params["outtmpl"]["default"].replace("%(ext)s", "m4a").replace("%%", "%")
+        with open(path, "wb") as f:
+            f.write(m4a)
+
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "process_info", process_info)
+    assert youtube.import_link(link, workspace).info["title"] == "A song"
+    assert chosen == ["18"]
 
 
 def test_the_video_becomes_a_project_named_after_it(downloader, workspace):

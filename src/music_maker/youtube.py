@@ -25,13 +25,28 @@ def is_link(text: str) -> bool:
 def import_link(url: str, workspace: Path, progress: Callable[[float], None] = lambda f: None) -> Project:
     """Download the audio of a video and import it, named after the video. Progress goes from 0 to 1."""
     _check_link(url)
-    tmp = Path(workspace) / f".download-{uuid.uuid4().hex}"
+    workspace = Path(workspace)
+    tmp = workspace / f".download-{uuid.uuid4().hex}"
     try:
-        tmp.mkdir(parents=True)
-        title, audio = _download(url, tmp, progress)
-        return import_song(audio.rename(tmp / f"{_safe_name(title)}.m4a"), Path(workspace))
-    finally:
-        remove_tree(tmp)
+        try:
+            tmp.mkdir(parents=True)
+            title, audio = _download(url, tmp, progress)
+            name = _safe_name(title)
+            audio = audio.rename(tmp / f"{name}.m4a")
+            try:
+                return import_song(audio, workspace)
+            except ImportFailed:  # its message names the temporary file, which is about to be deleted
+                raise ImportFailed(
+                    f'The audio of "{name}" ({url}) cannot be used. It may be damaged or shorter than one second.'
+                ) from None
+        finally:
+            remove_tree(tmp)
+    except OSError as e:
+        raise _not_saved(e.strerror or e) from None
+
+
+def _not_saved(reason: object) -> ImportFailed:
+    return ImportFailed(f"Could not save the audio: {reason}")
 
 
 def _check_link(url: str) -> None:
@@ -65,9 +80,8 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
             progress(min(status.get("downloaded_bytes", 0) / total, 1.0))
 
     options = {
-        "format": "bestaudio[ext=m4a]/bestaudio",
+        "format": "bestaudio[ext=m4a]/bestaudio/best",  # "best" has video too
         "noplaylist": True,
-        "extract_flat": "in_playlist",  # a playlist is refused without reading every video in it
         "allowed_extractors": ["youtube.*"],  # never fetch from another site
         "quiet": True,
         "no_warnings": True,
@@ -80,11 +94,13 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
     }
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
-            info = downloader.extract_info(url, download=False)
+            info = _look_up(downloader, url)
             _check_video(info)
             downloader.process_ie_result(info, download=True)
     except yt_dlp.utils.YoutubeDLError as e:
         reason = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).removeprefix("ERROR: ")
+        if isinstance(e, yt_dlp.utils.UnavailableVideoError):  # how yt-dlp reports a failed write
+            raise _not_saved(reason) from None
         raise ImportFailed(f"YouTube did not give this video: {reason}") from None
     audio = folder / "audio.m4a"
     if not audio.is_file():
@@ -92,9 +108,19 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
     return info.get("title") or "", audio
 
 
+def _look_up(downloader, url: str) -> dict:
+    """What the link leads to, without choosing formats: a live stream may offer none that fit."""
+    info = downloader.extract_info(url, download=False, process=False)
+    for _ in range(5):  # youtu.be and playlist addresses lead on to the video
+        if info.get("_type") not in ("url", "url_transparent"):
+            break
+        info = downloader.extract_info(info["url"], download=False, process=False, ie_key=info.get("ie_key"))
+    return info
+
+
 def _check_video(info: dict) -> None:
     """Refuse what must not be downloaded."""
-    if info.get("_type") == "playlist":
+    if info.get("_type", "video") != "video":
         raise ImportFailed("This link is a playlist or a channel. Paste the link of one video.")
     if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
         raise ImportFailed("Live streams cannot be used. Paste the link of a finished video.")
