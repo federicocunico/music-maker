@@ -87,10 +87,10 @@ describe("downloading the instruments", () => {
         });
     });
 
-    test("every instrument is ticked and the mix is chosen", async () => {
+    test("every instrument is ticked and no kind is chosen", async () => {
         await open();
         expect(inputs("checkbox").map((c) => c.checked)).toEqual([true, true]);
-        expect(inputs("radio").map((r) => r.checked)).toEqual([true, false]);
+        expect(inputs("radio").map((r) => r.checked)).toEqual([false, false]);
     });
 
     test("the ticked ones are asked for as chosen, with a bar, then fetched", async () => {
@@ -112,18 +112,34 @@ describe("downloading the instruments", () => {
         clicked.mockRestore();
     });
 
+    const why = () => confirm().parentElement!.title;
+
+    test("a kind must be chosen, and the button says so", async () => {
+        await open();
+        expect(confirm().disabled).toBe(true);
+        expect(why()).toBe("Choose a mix or separate tracks.");
+        inputs("radio")[0].click();
+        await nextTick();
+        expect(confirm().disabled).toBe(false);
+        expect(why()).toBe("");
+    });
+
     test("nothing ticked cannot be downloaded", async () => {
         await open();
+        inputs("radio")[0].click();
         for (const box of inputs("checkbox")) {
             box.click();
             await nextTick(); // as between two clicks of a hand
         }
         expect(confirm().disabled).toBe(true);
+        expect(why()).toBe("Tick at least one instrument.");
     });
 
     test("closing while preparing stops the work and fetches nothing", async () => {
         const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
         await open();
+        inputs("radio")[0].click();
+        await nextTick();
         confirm().click();
         button("Cancel").click();
         await nextTick();
@@ -136,6 +152,8 @@ describe("downloading the instruments", () => {
 
     test("a failure is said and can be tried again", async () => {
         await open();
+        inputs("radio")[0].click();
+        await nextTick();
         confirm().click();
         fail(new Error("Could not read Bass."));
         await settled();

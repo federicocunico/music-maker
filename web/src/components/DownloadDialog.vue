@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Choosing which separated instruments to take away, and how, then waiting for the file. */
-import { onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import { api } from "../api.ts";
 import { colorOf, STEM_NAMES } from "../common.ts";
 import ModalDialog from "./ModalDialog.vue";
@@ -15,12 +15,22 @@ const KINDS = [
 ] as const;
 
 const chosen = ref(props.stems.map((s) => s.id));
-const kind = ref<"mix" | "tracks">("mix");
+const kind = ref<"mix" | "tracks" | null>(null); // the user decides
 const fraction = ref<number | null>(null); // how much of the file is made, while it is being made
 const error = ref("");
 let waiting: AbortController | null = null;
 
+/** Why the file cannot be asked for yet; empty when it can. */
+const missing = computed(() =>
+    [chosen.value.length ? "" : "Tick at least one instrument.", kind.value ? "" : "Choose a mix or separate tracks."]
+        .filter(Boolean)
+        .join(" "),
+);
+
 async function download() {
+    if (!kind.value) {
+        return;
+    }
     error.value = "";
     fraction.value = 0;
     const mine = (waiting = new AbortController());
@@ -68,7 +78,12 @@ onUnmounted(() => waiting?.abort());
         <p v-if="error" role="alert" class="alert">{{ error }}</p>
         <template #actions>
             <button type="button" class="button" @click="emit('close')">Cancel</button>
-            <button type="button" class="button primary" :disabled="!chosen.length || fraction !== null" @click="download">Download</button>
+            <!-- The tooltip is on the wrapper: not every browser shows one for a disabled button. -->
+            <span :title="missing">
+                <button type="button" class="button primary" :disabled="!!missing || fraction !== null" :aria-description="missing || undefined" @click="download">
+                    Download
+                </button>
+            </span>
         </template>
     </ModalDialog>
 </template>

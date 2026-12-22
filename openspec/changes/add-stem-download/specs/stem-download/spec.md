@@ -11,11 +11,11 @@ Once a song is separated, the studio SHALL offer one download button that opens 
 
 #### Scenario: Dialog opens
 - **WHEN** the user opens the dialog
-- **THEN** every listed instrument is ticked and one of the two choices is selected
+- **THEN** every listed instrument is ticked and neither choice is selected
 
-#### Scenario: Nothing ticked
-- **WHEN** no instrument is ticked
-- **THEN** nothing can be downloaded
+#### Scenario: Nothing ticked or not chosen
+- **WHEN** no instrument is ticked, or neither the mix nor separate tracks is selected
+- **THEN** the download button is disabled and a tooltip says what is missing
 
 #### Scenario: Closed without downloading
 - **WHEN** the user closes the dialog
