@@ -24,6 +24,7 @@ async function refresh() {
 }
 
 let stop = () => {};
+let left = false; // a download can end after the user has gone to another page
 onMounted(() => {
     document.title = "Music Maker";
     void refresh();
@@ -31,7 +32,10 @@ onMounted(() => {
     api.computer().then((c) => (computer.value = c), () => {});
     stop = watch(() => void refresh());
 });
-onUnmounted(() => stop());
+onUnmounted(() => {
+    left = true;
+    stop();
+});
 
 function choose(list: FileList | null | undefined) {
     over.value = false;
@@ -62,7 +66,7 @@ async function make() {
             last = song.id;
             link.value = "";
         }
-        if (single) {
+        if (single && !left) {
             go(songHref(last, "listen"));
         }
     } catch (e) {
