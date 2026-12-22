@@ -5,7 +5,7 @@ import { clock, colorOf, downloadState, roughly, songHref, STEM_NAMES, stepFor }
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import SongStrip from "../components/SongStrip.vue";
-import WaveForm from "../components/WaveForm.vue";
+import StemWave from "../components/StemWave.vue";
 import { usePlayer } from "../playback/key.ts";
 import { useSolo } from "../playback/solo.ts";
 
@@ -102,7 +102,6 @@ const stop = () => act(() => api.stop(props.song.id));
                 :song="song.id"
                 :duration="song.duration"
                 :done="active && stage ? job!.fraction : undefined"
-                :position="player.state.playing ? player.state.position : undefined"
             />
             <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
             <div v-else class="row">
@@ -138,7 +137,17 @@ const stop = () => act(() => api.stop(props.song.id));
                             @click="solo.toggle(s.id, [s.id])"
                         />
                         <span class="name">{{ STEM_NAMES[s.id] }}</span>
-                        <div class="sound"><WaveForm :song="song.id" :stem="s.id" :color="colorOf(s.kind)" :height="36" /></div>
+                        <div class="sound">
+                            <StemWave
+                                :song="song.id"
+                                :stem="s.id"
+                                :name="STEM_NAMES[s.id]"
+                                :chosen="solo.current.value === s.id"
+                                :color="colorOf(s.kind)"
+                                :height="36"
+                                @play="solo.playFrom(s.id, [s.id], $event)"
+                            />
+                        </div>
                     </li>
                 </ul>
                 <p v-if="player.state.error" role="alert">{{ player.state.error }}</p>
