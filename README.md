@@ -50,7 +50,7 @@ make studio
 
 The first run downloads the models (about 7 GB).
 
-A YouTube link works too: paste it in the field under the drop area. The link must be of one video (a video in a playlist counts, a playlist or a live stream does not) of at most 20 minutes. [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed with the other packages, downloads the audio only. Downloading goes against YouTube's terms of service, so use it only for music you have the rights to. YouTube changes often: when downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`.
+A YouTube link works too: paste it in the field under the drop area. The link must be of one video (a video in a playlist counts, a playlist or a live stream does not) of at most 20 minutes. [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed with the other packages, downloads the audio only. Downloading goes against YouTube's terms of service, so use it only for music you have the rights to. YouTube changes often: when downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`. That applies to a source checkout only: with Docker the image has to be rebuilt, and the Windows program needs a new release.
 
 ## With Docker
 
