@@ -36,7 +36,7 @@ The system SHALL resume from the first incomplete stage, and SHALL NOT treat a p
 - **THEN** completed stages are reused and transcription restarts
 
 ### Requirement: Keep audio local
-The system SHALL process audio on the local machine and SHALL NOT upload audio or derived results. Network access SHALL be limited to downloading software and model weights.
+The system SHALL process audio on the local machine and SHALL NOT upload audio or derived results. Network access SHALL be limited to downloading software, model weights and the audio of links the user gives.
 
 #### Scenario: Offline run
 - **WHEN** all models are already downloaded and the machine is offline

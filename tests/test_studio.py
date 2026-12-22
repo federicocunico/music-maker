@@ -1,6 +1,7 @@
 """The studio server: what it refuses, the queue, questions, and saved versions."""
 
 import base64
+import json
 import time
 
 import pytest
@@ -8,10 +9,11 @@ from fastapi.testclient import TestClient
 
 from fake_studio import WORKER
 from fakes import RATE, doubtful_song
+from music_maker import youtube
 from music_maker.audio import write_audio
 from music_maker.models import registry
 from music_maker.pipeline import Decisions
-from music_maker.project import Project
+from music_maker.project import ImportFailed, Project, import_song
 from music_maker.stages import export
 from music_maker.storage import read_json
 from music_maker.studio.app import create_app
@@ -41,6 +43,52 @@ def add(studio, tmp_path, name="Tune"):
     answer = studio.post("/api/songs", params={"filename": f"{name}.wav"}, content=data)
     assert answer.status_code == 200, answer.text
     return answer.json()["id"]
+
+
+def send_link(studio, monkeypatch, stand_in, **headers):
+    """The lines answered for a link, with a stand-in for the download."""
+    monkeypatch.setattr(youtube, "import_link", stand_in)
+    answer = studio.post("/api/links", json={"url": "https://youtu.be/abc"}, headers=headers)
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in answer.text.splitlines()]
+
+
+def test_a_link_reports_the_download_and_then_the_song(studio, tmp_path, monkeypatch):
+    asked = []
+
+    def download(url, workspace, progress):
+        asked.append(url)
+        progress(0.5)
+        write_audio(tmp_path / "Video.wav", doubtful_song().mix, RATE)
+        return import_song(tmp_path / "Video.wav", workspace)
+
+    first, last = send_link(studio, monkeypatch, download)
+    assert asked == ["https://youtu.be/abc"]
+    assert first == {"fraction": 0.5}
+    assert last["song"]["title"] == "Video"
+    assert [s["id"] for s in studio.get("/api/songs").json()] == [last["song"]["id"]]
+
+
+@pytest.mark.parametrize(
+    "error, said",
+    [(ImportFailed("nope"), "nope"), (KeyError("title"), "The link could not be added: 'title'")],
+)
+def test_a_link_that_fails_ends_with_the_reason(studio, monkeypatch, error, said):
+    def download(url, workspace, progress):
+        progress(0.25)
+        raise error
+
+    assert send_link(studio, monkeypatch, download) == [{"fraction": 0.25}, {"detail": said}]
+
+
+def test_other_websites_cannot_send_links(studio, monkeypatch):
+    asked = []
+    monkeypatch.setattr(youtube, "import_link", lambda *a, **k: asked.append(a))
+    answer = studio.post(
+        "/api/links", json={"url": "https://youtu.be/abc"}, headers={"Origin": "https://example.com"}
+    )
+    assert answer.status_code == 403 and not asked
 
 
 def until(studio, song, *states, stage=None, seconds=60):

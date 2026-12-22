@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import sys
 import threading
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import checkpoints, song, timing
+from .. import checkpoints, song, timing, youtube
 from ..config import MODES, REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
@@ -33,11 +34,16 @@ from .jobs import Jobs
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
 PAGES = REPO / "web" / "dist"
 LOCAL = {"127.0.0.1", "localhost"}
+log = logging.getLogger(__name__)
 
 
 class RunOptions(BaseModel):
     mode: str = "quality"
     auto: bool = False
+
+
+class Link(BaseModel):
+    url: str
 
 
 class Edit(BaseModel):
@@ -107,12 +113,17 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
                 loop.call_soon_threadsafe(listener.tell, name)
 
     jobs = Jobs(worker, lambda job: announce(job.project.name))
+    downloads: set[asyncio.Task] = set()  # asyncio itself does not keep a task alive
+    closing = threading.Event()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         nonlocal loop
         loop = asyncio.get_running_loop()
-        yield
+        try:
+            yield
+        finally:  # also when a second Ctrl+C cancels this instead of closing it in order
+            closing.set()  # Python does not exit before the download threads have ended
         await asyncio.to_thread(jobs.close)
 
     app = FastAPI(title="Music Maker Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -199,6 +210,44 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
                 file.unlink()
             folder.rmdir()
         return songs.summary(project, jobs)
+
+    @app.post("/api/links")
+    async def add_link(body: Link) -> StreamingResponse:
+        """A song from a YouTube link: lines of JSON with the progress, then the song or why not."""
+        lines: asyncio.Queue[dict] = asyncio.Queue()
+        running = asyncio.get_running_loop()
+
+        def progress(fraction: float) -> None:
+            if closing.is_set():
+                raise ImportFailed("The studio is closing.")
+            running.call_soon_threadsafe(lines.put_nowait, {"fraction": fraction})
+
+        async def fetch() -> None:
+            try:
+                project = await asyncio.to_thread(youtube.import_link, body.url, workspace, progress=progress)
+                last = {"song": songs.summary(project, jobs)}
+                announce(project.name)
+            except ImportFailed as e:
+                last = {"detail": str(e)}
+            except Exception as e:  # the answer has begun, so this is the only way to report it
+                log.exception("Could not add %s", body.url)
+                last = {"detail": f"The link could not be added: {e}"}
+            lines.put_nowait(last)
+
+        # Not tied to the answer: the download goes on, and its song is kept, if the page closes.
+        task = asyncio.create_task(fetch())
+        downloads.add(task)
+        task.add_done_callback(downloads.discard)
+
+        async def stream() -> AsyncIterator[str]:
+            line: dict = {}
+            while "song" not in line and "detail" not in line:
+                line = await lines.get()
+                yield json.dumps(line) + "\n"
+
+        return StreamingResponse(
+            stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/api/songs/{name}")
     def one_song(project: Song) -> dict:

@@ -304,6 +304,45 @@ export const api = {
         return new Uint8Array(await answer.arrayBuffer());
     },
 
+    /** A song from a YouTube link. ``progress`` goes from 0 to 1 while its audio is downloaded. */
+    async link(url: string, progress: (fraction: number) => void): Promise<Song> {
+        const lost = "The studio is not running. Start it again with make studio.";
+        const failed = "The link could not be added.";
+        const answer = await fetch("/api/links", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url }),
+        }).catch(() => null);
+        if (!answer) {
+            throw new Error(lost);
+        }
+        if (!answer.ok || !answer.body) {
+            const data = await answer.json().catch(() => null);
+            throw new Error(typeof data?.detail === "string" ? data.detail : failed);
+        }
+        // One JSON object on each line; a part that arrives may end inside a line.
+        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+        let rest = "";
+        for (;;) {
+            const part = await reader.read().catch(() => null);
+            if (!part || part.done) {
+                throw new Error(lost);
+            }
+            const lines = (rest + part.value).split("\n");
+            rest = lines.pop()!;
+            for (const line of lines) {
+                const data = JSON.parse(line);
+                if (data.song) {
+                    return data.song as Song;
+                }
+                if (data.detail !== undefined) {
+                    throw new Error(data.detail);
+                }
+                progress(data.fraction);
+            }
+        }
+    },
+
     /** ``progress`` goes from 0 to 1 while the file is sent. */
     upload(file: File, progress: (fraction: number) => void): Promise<Song> {
         return new Promise((resolve, reject) => {

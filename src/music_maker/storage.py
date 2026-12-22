@@ -41,6 +41,11 @@ def remove_tree(path: Path) -> None:
         _retry(lambda: shutil.rmtree(path))
 
 
+def move_new(src: Path, dst: Path) -> None:
+    """Rename a folder to a name that is not taken; OSError if another folder has it."""
+    _retry(lambda: os.rename(src, dst))
+
+
 def replace_dir(src: Path, dst: Path) -> None:
     remove_tree(dst)
     _retry(lambda: os.replace(src, dst))

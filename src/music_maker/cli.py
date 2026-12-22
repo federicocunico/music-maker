@@ -54,9 +54,27 @@ def open_song(song: str) -> Project:
         raise fail(str(e)) from None
 
 
+def download(url: str) -> Project:
+    """Import the song behind a YouTube link, showing how far the download is."""
+    from . import youtube
+
+    if not console.is_terminal:
+        console.print("Downloading...")
+    columns = [TextColumn("{task.description:<32}"), BarColumn(24), TextColumn("{task.percentage:>3.0f}%")]
+    try:
+        with Progress(*columns, TimeElapsedColumn(), console=console, transient=True) as bars:
+            task = bars.add_task("Downloading", total=1)
+            return youtube.import_link(url, workspace_dir(), lambda f: bars.update(task, completed=f))
+    except ImportFailed as e:
+        raise fail(str(e)) from None
+
+
 @app.command()
 def run(
-    song: Song,
+    song: Annotated[
+        str,
+        typer.Argument(help="An audio file, a YouTube link, or the name of a song already imported."),
+    ],
     auto: Annotated[bool, typer.Option("--auto", help="Accept every proposal without asking.")] = False,
     mode: Annotated[
         str | None, typer.Option(help="quality (default, most accurate) or fast (one pass).")
@@ -69,14 +87,14 @@ def run(
     ] = None,
 ) -> None:
     """Turn a song into a tab, asking you to confirm what is uncertain."""
-    from . import doctor
+    from . import doctor, youtube
 
     if mode is not None and mode not in MODES:
         raise fail(f"Unknown mode {mode!r}. Use {' or '.join(MODES)}.")
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
         if check.state == "problem":
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
-    project = open_song(song)
+    project = download(song) if youtube.is_link(song) else open_song(song)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
     # Always the most accurate way unless this run asks otherwise.
     advance(project, auto=auto, mode=mode or "quality", fallback=bool(fallback))

@@ -8,6 +8,7 @@ import WaveForm from "../components/WaveForm.vue";
 const songs = ref<Song[] | null>(null);
 const computer = ref<Computer | null>(null);
 const files = ref<File[]>([]);
+const link = ref("");
 const mode = ref<"quality" | "fast">("quality");
 const auto = ref(false);
 const over = ref(false);
@@ -23,6 +24,7 @@ async function refresh() {
 }
 
 let stop = () => {};
+let left = false; // a download can end after the user has gone to another page
 onMounted(() => {
     document.title = "Music Maker";
     void refresh();
@@ -30,7 +32,10 @@ onMounted(() => {
     api.computer().then((c) => (computer.value = c), () => {});
     stop = watch(() => void refresh());
 });
-onUnmounted(() => stop());
+onUnmounted(() => {
+    left = true;
+    stop();
+});
 
 function choose(list: FileList | null | undefined) {
     over.value = false;
@@ -39,7 +44,12 @@ function choose(list: FileList | null | undefined) {
 }
 
 async function make() {
+    const url = link.value.trim();
+    if (sending.value !== null || (!files.value.length && !url)) {
+        return;
+    }
     error.value = "";
+    const single = files.value.length + (url ? 1 : 0) === 1;
     let last = "";
     try {
         for (const file of files.value) {
@@ -48,10 +58,17 @@ async function make() {
             await api.run(song.id, mode.value, auto.value);
             last = song.id;
         }
-        if (files.value.length === 1) {
+        files.value = []; // added, so a link that fails does not add them twice
+        if (url) {
+            sending.value = "Downloading";
+            const song = await api.link(url, (f) => (sending.value = `Downloading, ${Math.round(100 * f)}%`));
+            await api.run(song.id, mode.value, auto.value);
+            last = song.id;
+            link.value = "";
+        }
+        if (single && !left) {
             go(songHref(last, "listen"));
         }
-        files.value = [];
     } catch (e) {
         error.value = (e as Error).message;
     }
@@ -102,22 +119,35 @@ function share(song: Song): number | null {
         </header>
         <main>
             <section aria-label="New song" class="new">
-                <label
-                    class="drop"
-                    :class="{ over }"
-                    @dragover.prevent="over = true"
-                    @dragleave="over = false"
-                    @drop.prevent="choose($event.dataTransfer?.files)"
-                >
-                    <span class="big">{{ files.length ? files.map((f) => f.name).join(", ") : "Drop a song here" }}</span>
-                    <span>MP3, WAV, FLAC, OGG or M4A</span>
-                    <input
-                        type="file"
-                        accept=".mp3,.wav,.flac,.ogg,.m4a,audio/*"
-                        multiple
-                        @change="choose(($event.target as HTMLInputElement).files)"
-                    />
-                </label>
+                <div class="sources">
+                    <label
+                        class="drop"
+                        :class="{ over }"
+                        @dragover.prevent="over = true"
+                        @dragleave="over = false"
+                        @drop.prevent="choose($event.dataTransfer?.files)"
+                    >
+                        <span class="big">{{ files.length ? files.map((f) => f.name).join(", ") : "Drop a song here" }}</span>
+                        <span>MP3, WAV, FLAC, OGG or M4A</span>
+                        <input
+                            type="file"
+                            accept=".mp3,.wav,.flac,.ogg,.m4a,audio/*"
+                            multiple
+                            @change="choose(($event.target as HTMLInputElement).files)"
+                        />
+                    </label>
+                    <label class="stack">
+                        <span>Paste a YouTube link</span>
+                        <input
+                            v-model="link"
+                            type="url"
+                            class="field"
+                            placeholder="https://youtu.be/…"
+                            :readonly="!!sending"
+                            @keydown.enter="make"
+                        />
+                    </label>
+                </div>
                 <div class="options">
                     <div role="group" aria-labelledby="accuracy" class="stack">
                         <h3 id="accuracy">Accuracy</h3>
@@ -147,8 +177,8 @@ function share(song: Song): number | null {
                         <code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.
                     </p>
                     <div class="row">
-                        <button type="button" class="button primary" :disabled="!files.length || !!sending" @click="make">Make the tab</button>
-                        <span role="status" class="small">{{ sending ?? (files.length ? "" : "Choose a song first.") }}</span>
+                        <button type="button" class="button primary" :disabled="(!files.length && !link.trim()) || !!sending" @click="make">Make the tab</button>
+                        <span role="status" class="small">{{ sending ?? (files.length || link.trim() ? "" : "Choose a song first.") }}</span>
                     </div>
                 </div>
             </section>
@@ -209,8 +239,14 @@ main {
     flex-wrap: wrap;
     gap: 28px;
 }
-.drop {
+.sources {
     flex: 1 1 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+.drop {
+    flex: 1;
     min-height: 236px;
     display: flex;
     flex-direction: column;
