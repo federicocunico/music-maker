@@ -1,9 +1,11 @@
+import random
+import shutil
 import subprocess
 import threading
 
 import pytest
 
-from music_maker.project import ImportFailed, find_project, import_song
+from music_maker.project import ImportFailed, find_project, import_song, list_projects
 from music_maker.storage import sha256_file
 
 
@@ -98,3 +100,23 @@ def test_two_songs_of_one_name_imported_at_once_are_both_kept(tone, tmp_path, mo
     assert sha256_file(first.original) == sha256_file(tone)
     assert sha256_file(second.original) == sha256_file(other)
     assert len(list(ws.iterdir())) == 2
+
+
+def test_the_reason_a_corrupt_file_cannot_be_decoded_is_readable(tmp_path):
+    path = tmp_path / "corrupt.m4a"
+    tone = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=duration=5", "-c:a", "aac", str(path)]
+    subprocess.run(tone, check=True)
+    data = bytearray(path.read_bytes())
+    third = len(data) // 3  # the sound in the middle, not the headers
+    data[third : 2 * third] = random.Random(1).randbytes(third)
+    path.write_bytes(data)
+    with pytest.raises(ImportFailed, match="Cannot decode") as e:
+        import_song(path, tmp_path / "ws")
+    assert e.value.reason == "Invalid data found when processing input"
+
+
+def test_a_folder_left_by_a_killed_import_is_not_a_song(tone, tmp_path):
+    ws = tmp_path / "ws"
+    project = import_song(tone, ws)
+    shutil.copytree(project.root, ws / ".il-mio-pezzo-1234.tmp")
+    assert list_projects(ws) == [project]

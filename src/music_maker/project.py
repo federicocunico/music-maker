@@ -66,8 +66,11 @@ def slugify(text: str) -> str:
 
 
 def _last_line(said: str, *paths: Path) -> str:
-    """The last line a program wrote, with file names in place of their paths."""
+    """Why a program failed, from the last line it wrote, with file names in place of paths."""
     line = said.strip().splitlines()[-1]
+    if coded := re.search(r"(?:return|error) code:? -\d+ \((.+)\)$", line):
+        return coded[1]  # ffmpeg's words for the error, after the names of its threads
+    line = re.sub(r"^(\[[^\]]* @ [^\]]*\] *)+", "", line)
     for path in paths:
         line = line.removeprefix(f"{path}: ").replace(str(path), path.name)
     return line
@@ -190,4 +193,8 @@ def find_project(name_or_file: str, workspace: Path) -> Project:
 
 
 def list_projects(workspace: Path) -> list[Project]:
-    return [Project(p.parent) for p in sorted(workspace.glob("*/project.json"))] if workspace.exists() else []
+    if not workspace.exists():
+        return []
+    found = sorted(workspace.glob("*/project.json"))
+    # A name starting with a dot is a song still being imported, or left by an import that was killed.
+    return [Project(p.parent) for p in found if not p.parent.name.startswith(".")]
