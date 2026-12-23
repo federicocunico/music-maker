@@ -2,6 +2,7 @@
 
 import base64
 import json
+import sys
 import time
 
 import pytest
@@ -15,8 +16,9 @@ from music_maker.models import registry
 from music_maker.pipeline import Decisions
 from music_maker.project import ImportFailed, Project, import_song
 from music_maker.stages import export
-from music_maker.storage import read_json
+from music_maker.storage import read_json, write_json
 from music_maker.studio.app import create_app
+from music_maker.studio.jobs import Jobs
 from test_cli import call
 from test_export import needs_node
 
@@ -455,3 +457,90 @@ def test_a_song_is_ready_before_techniques_are_looked_for(studio, tmp_path, work
     found = studio.get(f"/api/songs/{song}").json()
     assert found["ready"] and not next(s for s in found["stages"] if s["name"] == "techniques")["done"]
     assert studio.get(f"/api/songs/{song}/score").json()["techniques"] == []
+
+
+def test_lead_and_rhythm_are_chosen_with_the_run(studio, tmp_path, workspace):
+    name = add(studio, tmp_path)
+    project = Project(workspace / name)
+    assert (
+        studio.post(f"/api/songs/{name}/run", json={"mode": "fast", "lead_rhythm": True}).status_code == 200
+    )
+    assert read_json(project.root / "settings.json")["lead_rhythm"] is True
+
+
+def test_the_lead_and_rhythm_tracks_can_be_heard(studio, tmp_path, workspace):
+    name = add(studio, tmp_path)
+    project = Project(workspace / name)
+    folder = project.stage_dir("separate")
+    folder.mkdir(parents=True)
+    write_json(folder / "stems.json", {"stems": {"guitar": {"seconds": 9, "active": True}}})
+    split = project.stage_dir("lead_rhythm")
+    split.mkdir()
+    write_json(split / "stems.json", {"stems": {"lead_guitar": {"seconds": 4, "active": True}}})
+    write_audio(split / "lead_guitar.wav", doubtful_song().mix, RATE)
+
+    def ids():
+        return [s["id"] for s in studio.get(f"/api/songs/{name}").json()["stems"]]
+
+    assert ids() == ["guitar"]  # left over from an earlier choice, so not shown
+    assert studio.get(f"/api/songs/{name}/audio/lead_guitar").status_code == 404
+    write_json(project.root / "settings.json", {"mode": "fast", "fallback": False, "lead_rhythm": True})
+    assert ids() == ["guitar", "lead_guitar"]
+    assert studio.get(f"/api/songs/{name}/audio/lead_guitar").status_code == 200
+
+
+def test_a_deleted_song_is_gone_with_its_files(studio, tmp_path, workspace):
+    name, other = add(studio, tmp_path), add(studio, tmp_path, "Other")
+    assert studio.delete(f"/api/songs/{name}").status_code == 200
+    assert [s["id"] for s in studio.get("/api/songs").json()] == [other]
+    assert [p.name for p in workspace.iterdir()] == [other]
+    assert studio.delete(f"/api/songs/{name}").status_code == 404
+    assert add(studio, tmp_path) == name  # the same recording can be added again
+
+
+def test_a_song_being_processed_is_not_deleted(studio, tmp_path, workspace):
+    slow = add(studio, tmp_path, "Slow")
+    studio.post(f"/api/songs/{slow}/run", json={"auto": True})
+    until(studio, slow, "running", stage="notes_mix")
+    answer = studio.delete(f"/api/songs/{slow}")
+    assert answer.status_code == 409 and "Stop" in answer.json()["detail"]
+    assert (workspace / slow / "project.json").is_file()
+
+
+def test_a_song_says_how_much_disk_it_takes(studio, tmp_path, workspace):
+    name = add(studio, tmp_path)
+    files = [p for p in (workspace / name).rglob("*") if p.is_file()]
+    [listed] = studio.get("/api/songs").json()
+    assert listed["size"] == sum(p.stat().st_size for p in files) > 0
+
+
+def test_what_a_cut_short_removal_left_is_removed_at_start(workspace):
+    left, other = workspace / ".tune-1234abcd.deleted", workspace / ".lead-test"
+    for folder in (left, other):
+        (folder / "audio").mkdir(parents=True)
+        (folder / "audio" / "mix.wav").write_bytes(b"sound")
+    with TestClient(create_app(workspace, WORKER), base_url=HOME):
+        assert not left.exists()
+        assert other.exists()  # only removals are finished
+
+
+def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
+    """A step may report right after it starts and then work for minutes."""
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "for e in ({'kind': 'start', 'stage': 'notes_mix'},\n"
+        "          {'kind': 'progress', 'fraction': 0.3, 'message': 'whole mix'}):\n"
+        "    print(json.dumps({'stage': 'notes_mix', **e}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    told = []
+    jobs = Jobs([sys.executable, str(worker)], lambda job: told.append(job.fraction))
+    (tmp_path / "song").mkdir()
+    jobs.submit(Project(tmp_path / "song"), "quality", True)
+    deadline = time.monotonic() + 10
+    while 0.3 not in told and time.monotonic() < deadline:
+        time.sleep(0.02)
+    reached = 0.3 in told  # before closing, which tells the page once more
+    jobs.close()
+    assert reached

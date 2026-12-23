@@ -116,6 +116,8 @@ export function reached(song: Song, step: Step): boolean {
 
 export const STEM_NAMES: Record<string, string> = {
     guitar: "Guitar",
+    lead_guitar: "Lead guitar",
+    rhythm_guitar: "Rhythm guitar",
     bass: "Bass",
     drums: "Drums",
     lead_vocals: "Voice",

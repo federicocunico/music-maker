@@ -45,7 +45,11 @@ export interface Stem {
 export interface Song {
     id: string;
     title: string;
+    /** The link the song was added from; null for a song added as a file. */
+    url?: string | null;
     duration: number;
+    /** Bytes the song and everything made from it take on the disk. */
+    size: number;
     mode: string;
     stages: Stage[];
     ready: boolean;
@@ -256,7 +260,10 @@ export const api = {
     song: (id: string) => call<Song>(at(id)),
     kinds: () => call<Kinds>("/kinds"),
     computer: () => call<Computer>("/computer"),
-    run: (id: string, mode: string, auto: boolean) => call<Song>(`${at(id)}/run`, "POST", { mode, auto }),
+    remove: (id: string) => call<unknown>(at(id), "DELETE"),
+    // Without leadRhythm the song keeps what it has.
+    run: (id: string, mode: string, auto: boolean, leadRhythm?: boolean) =>
+        call<Song>(`${at(id)}/run`, "POST", { mode, auto, lead_rhythm: leadRhythm }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,
     peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>

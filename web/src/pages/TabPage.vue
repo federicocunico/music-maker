@@ -187,7 +187,9 @@ async function act(what: "save" | "export") {
 // --- sound ---
 
 const channel = (id: string, name: string, color: string, volume: number, mute: boolean): Channel => ({ id, name, color, volume, solo: false, mute });
-const recording = reactive((props.song.stems ?? []).filter((s) => s.active).map((s) => channel(s.id, STEM_NAMES[s.id], colorOf(s.kind), 80, false)));
+// Lead and rhythm together are the guitar track, so with them it would sound twice.
+const apart = (props.song.stems ?? []).some((s) => s.id === "lead_guitar" && s.active);
+const recording = reactive((props.song.stems ?? []).filter((s) => s.active && !(apart && s.id === "guitar")).map((s) => channel(s.id, STEM_NAMES[s.id], colorOf(s.kind), 80, false)));
 const tabChannels = reactive(new Map<string, Channel>());
 const tab = computed(() =>
     (state.value?.tracks ?? []).map((t) => {
@@ -206,8 +208,10 @@ const metronome = ref(false);
 const only = ref(false);
 function compare() {
     const stem = kinds.value.kinds.find((k) => k.id === shown.value?.kind)?.stem;
+    // A part with a track of its own is compared with that one.
+    const own = recording.some((c) => c.id === shown.value?.id) ? shown.value!.id : stem;
     for (const c of recording) {
-        c.solo = only.value && c.id === stem;
+        c.solo = only.value && c.id === own;
     }
     for (const c of tab.value) {
         c.solo = only.value && c.id === `tab:${shown.value?.id}`;

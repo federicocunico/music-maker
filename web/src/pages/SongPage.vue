@@ -92,18 +92,27 @@ async function answered() {
     <div class="page">
         <header>
             <a href="#/" class="small">All songs</a>
-            <h1>{{ song?.title ?? "" }}</h1>
+            <div class="name">
+                <h1>{{ song?.title ?? "" }}</h1>
+                <a v-if="song?.url" :href="song.url" :title="song.url" class="source" target="_blank" rel="noopener noreferrer">
+                    {{ song.url.replace(/^https?:\/\/(www\.)?/, "") }}
+                </a>
+            </div>
             <nav v-if="song" aria-label="Steps" class="small">
-                <template v-for="s in STEPS" :key="s.id">
-                    <span v-if="s.id === step" aria-current="step">{{ s.name }}</span>
-                    <a v-else-if="reached(song, s.id)" :href="songHref(id, s.id)">
-                        <svg v-if="s.id !== 'listen' || song.ready" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-                            <path d="M2 7l3.5 3.5L12 3.5" fill="none" stroke="currentColor" stroke-width="2" />
-                        </svg>
-                        {{ s.name }}
-                    </a>
-                    <span v-else class="soft">{{ s.name }}</span>
-                </template>
+                <!-- Selected or not, a step has the same content, so choosing one moves none of the others. -->
+                <component
+                    :is="s.id !== step && reached(song, s.id) ? 'a' : 'span'"
+                    v-for="s in STEPS"
+                    :key="s.id"
+                    :href="s.id !== step && reached(song, s.id) ? songHref(id, s.id) : undefined"
+                    :aria-current="s.id === step ? 'step' : undefined"
+                    :class="{ soft: s.id !== step && !reached(song, s.id) }"
+                >
+                    <svg v-if="reached(song, s.id) && (s.id !== 'listen' || song.ready)" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                        <path d="M2 7l3.5 3.5L12 3.5" fill="none" stroke="currentColor" stroke-width="2" />
+                    </svg>
+                    {{ s.name }}
+                </component>
             </nav>
             <div id="actions" class="row" />
         </header>
@@ -128,6 +137,20 @@ header {
     padding: 14px 28px;
     border-bottom: 1px solid var(--line);
 }
+.name {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.source {
+    /* Cut short past this, so a long link never pushes the steps far away. */
+    align-self: flex-start;
+    max-width: min(40ch, 100%);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 nav {
     flex: 1 1 360px;
     display: flex;
@@ -146,7 +169,6 @@ nav > * {
 nav [aria-current] {
     background: var(--bright);
     color: var(--bg);
-    font-weight: 600;
 }
 nav .soft {
     color: var(--soft);

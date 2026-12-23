@@ -23,9 +23,8 @@ async function drop(page: Page, name: string): Promise<void> {
 async function start(page: Page, name: string, auto = false): Promise<void> {
     await page.goto("/");
     await drop(page, name);
-    if (auto) {
-        await page.getByRole("button", { name: /Decide alone/ }).click();
-    }
+    await page.getByRole("button", { name: /^Best/ }).click();
+    await page.getByRole("button", { name: auto ? /Decide alone/ : /Ask me/ }).click();
     await page.getByRole("button", { name: "Make the tab" }).click();
 }
 

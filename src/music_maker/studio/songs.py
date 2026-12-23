@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -11,6 +13,7 @@ import soundfile as sf
 from .. import checkpoints, song
 from ..pipeline import Decisions
 from ..project import Project
+from ..stages.lead_rhythm import LEAD, RHYTHM
 from ..stages.parts import apply_operations
 from ..storage import read_json
 from ..timing import seconds_left
@@ -20,6 +23,8 @@ from .jobs import Jobs
 # Stems a listener cares about, and the kind of instrument each one mostly holds.
 STEMS = {
     "guitar": "guitar",
+    LEAD: "guitar",
+    RHYTHM: "guitar",
     "bass": "bass",
     "drums": "drums",
     "lead_vocals": "voice",
@@ -31,6 +36,16 @@ STEMS = {
 
 def stage_rows(project: Project) -> list[tuple[str, bool]]:
     return [(name, state != "pending") for name, state in song.make_pipeline(project).status()]
+
+
+def disk_size(project: Project) -> int:
+    """Bytes taken by all the files of a song."""
+    total = 0
+    for folder, _, files in os.walk(project.root):
+        for name in files:
+            with contextlib.suppress(FileNotFoundError):  # a run replaces its files as it goes
+                total += os.lstat(os.path.join(folder, name)).st_size
+    return total
 
 
 def summary(project: Project, jobs: Jobs) -> dict:
@@ -57,7 +72,9 @@ def summary(project: Project, jobs: Jobs) -> dict:
     return {
         "id": project.name,
         "title": info["title"],
+        "url": info.get("url"),  # only for a song added from a link
         "duration": info["duration"],
+        "size": disk_size(project),
         "mode": mode,
         "stages": [{"name": n, "title": song.TITLES[n], "done": d} for n, d in rows],
         "ready": ready,
@@ -83,7 +100,7 @@ def run_progress(project: Project, job, mode: str, until: list[str], where: str,
 
 def open_question(project: Project, done: list[str]) -> str | None:
     """The question the run stopped at. One that an automatic run went past is not open."""
-    name = next((s.checkpoint for s in song.STAGES if done and s.name == done[-1]), None)
+    name = next((s.checkpoint for s in song.KNOWN_STAGES if done and s.name == done[-1]), None)
     question = checkpoints.load(project, name) if name else None
     return name if question and not question.confirmed else None
 
@@ -92,7 +109,7 @@ def first_stop(project: Project, pending: list[str]) -> int:
     """How many pending stages run before the next question."""
     answered = Decisions(project).all()
     for i, stage in enumerate(pending):
-        checkpoint = next(s.checkpoint for s in song.STAGES if s.name == stage)
+        checkpoint = next(s.checkpoint for s in song.KNOWN_STAGES if s.name == stage)
         if checkpoint and checkpoint not in answered:
             return i + 1
     return len(pending)
@@ -103,11 +120,19 @@ def stems(project: Project) -> list[dict]:
     if not file.exists():
         return []
     found = read_json(file)["stems"]
+    folder = split_folder(project)
+    if folder and (folder / "stems.json").exists():
+        found |= read_json(folder / "stems.json")["stems"]
     return [
         {"id": name, "kind": kind, "seconds": found[name]["seconds"], "active": found[name]["active"]}
         for name, kind in STEMS.items()
         if name in found
     ]
+
+
+def split_folder(project: Project) -> Path | None:
+    """Where lead and rhythm are, for a song that has them apart."""
+    return project.stage_dir("lead_rhythm") if song.saved_settings(project).get("lead_rhythm") else None
 
 
 def accepted_notes(project: Project) -> list[dict]:
@@ -132,8 +157,11 @@ def audio_file(project: Project, name: str) -> Path | None:
     """The mix or one stem. Only known names are accepted, never a path."""
     if name == "mix":
         return project.mix
-    file = project.stage_dir("separate") / f"{name}.wav"
-    return file if name in STEMS and file.exists() else None
+    folder = split_folder(project) if name in (LEAD, RHYTHM) else project.stage_dir("separate")
+    if name not in STEMS or folder is None:
+        return None
+    file = folder / f"{name}.wav"
+    return file if file.exists() else None
 
 
 def peaks(file: Path, start: float, end: float | None, points: int) -> list[float]:

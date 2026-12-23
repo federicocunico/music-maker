@@ -10,6 +10,7 @@ vi.mock("../api.ts", () => {
         parts: [
             { id: "bass", kind: "bass", name: "Bass" },
             { id: "drums", kind: "drums", name: "Drums" },
+            { id: "lead_guitar", kind: "guitar", name: "Lead guitar" },
         ],
     };
     return {
@@ -18,6 +19,7 @@ vi.mock("../api.ts", () => {
                 kinds: [
                     { id: "bass", name: "Bass", stem: "bass" },
                     { id: "drums", name: "Drums", stem: "drums" },
+                    { id: "guitar", name: "Guitar", stem: "guitar" },
                 ],
             })),
             question: vi.fn(async () => ({ value, proposal: { value, uncertain: [] }, confirmed: false })),
@@ -32,6 +34,8 @@ const song = {
     stems: [
         { id: "bass", seconds: 180 },
         { id: "drums", seconds: 190 },
+        { id: "guitar", seconds: 190 },
+        { id: "lead_guitar", seconds: 40 },
     ],
 } as Song;
 
@@ -76,6 +80,11 @@ async function choose(name: string, seconds: number) {
 }
 
 describe("the waveform of an instrument", () => {
+    test("of a lead guitar is that of the lead track alone", async () => {
+        await choose("Lead guitar", 20);
+        expect(player.mix).toHaveBeenLastCalledWith({ lead_guitar: 1 });
+    });
+
     test("plays it alone from the chosen place", async () => {
         await choose("Drums", 100);
         expect(player.mix).toHaveBeenLastCalledWith({ drums: 1 });

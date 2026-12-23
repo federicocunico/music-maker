@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from ..audio import read_audio
@@ -9,6 +11,7 @@ from ..grid import Grid, grid_from_json
 from ..pipeline import PROPOSAL, Context
 from ..storage import read_json, write_json
 from ..types import KINDS, MAX_FRET, TUNINGS
+from .lead_rhythm import LEAD, RHYTHM
 
 TONAL = ("bass", "guitar", "piano", "other")
 VOCAL = ("lead_vocals", "backing_vocals")
@@ -31,7 +34,10 @@ def run(ctx: Context) -> None:
     assignment, margins, seconds = assign(notes, shares, parts, grid)
     passages = []
     guitars = [p["id"] for p in parts if p["kind"] == "guitar"]
-    if len(guitars) > 1:
+    if ctx.settings.get("lead_rhythm") and sorted(guitars) == [LEAD, RHYTHM]:
+        ctx.report(0.9, "dividing lead and rhythm")
+        divide_lead_rhythm(ctx, notes, assignment, margins, seconds)
+    elif len(guitars) > 1:
         ctx.report(0.9, "dividing the guitars")
         audio, rate = mix_stems(ctx, ["guitar", "other"])
         passages = divide_guitars(notes, assignment, margins, seconds, guitars, audio, rate)
@@ -41,6 +47,18 @@ def run(ctx: Context) -> None:
     proposal = propose(notes, assignment, margins, seconds, parts, grid, data["missing"], hits)
     proposal["uncertain"] = guitar_questions(passages, guitars, grid) + proposal["uncertain"]
     write_json(ctx.out / PROPOSAL, proposal)
+
+
+def divide_lead_rhythm(ctx: Context, notes, assignment, margins, seconds) -> None:
+    """Give each guitar note to the track that plays it louder, in place."""
+    mine = [i for i, owner in enumerate(assignment) if owner in (LEAD, RHYTHM)]
+    files = {name: ctx.stage("lead_rhythm") / f"{name}.wav" for name in (LEAD, RHYTHM)}
+    energy = note_energy(files, [notes[i] for i in mine])
+    for i, lead, rhythm in zip(mine, energy[LEAD], energy[RHYTHM], strict=True):
+        share = lead / (lead + rhythm + 1e-12)
+        assignment[i] = LEAD if share > 0.5 else RHYTHM
+        seconds[i] = RHYTHM if share > 0.5 else LEAD
+        margins[i] = abs(2 * share - 1)
 
 
 def mix_stems(ctx: Context, names: list[str]) -> tuple[np.ndarray, int]:
@@ -104,15 +122,15 @@ def guitar_questions(passages: list[dict], guitars: list[str], grid: Grid) -> li
     return questions
 
 
-def stem_shares(ctx: Context, notes: list[dict]) -> list[dict[str, float]]:
-    """For each note, how its energy at the first harmonics divides among stems."""
+def note_energy(files: dict[str, Path], notes: list[dict]) -> dict[str, list[float]]:
+    """For each track, the energy of each note at its first harmonics, just after it starts."""
     import librosa
 
     sr, hop, low, bins = 22050, 512, 22, 96
     harmonics = (0, 12, 19, 24)
     energy = {}
-    for stem in TONAL + VOCAL:
-        audio, rate = read_audio(ctx.stage("separate") / f"{stem}.wav")
+    for stem, file in files.items():
+        audio, rate = read_audio(file)
         mono = librosa.resample(audio.mean(1), orig_sr=rate, target_sr=sr)
         spectrum = (
             np.abs(librosa.cqt(mono, sr=sr, hop_length=hop, fmin=librosa.midi_to_hz(low), n_bins=bins)) ** 2
@@ -123,6 +141,12 @@ def stem_shares(ctx: Context, notes: list[dict]) -> list[dict[str, float]]:
             rows = [note["pitch"] - low + h for h in harmonics if 0 <= note["pitch"] - low + h < bins]
             values.append(float(spectrum[rows, t + 1 : t + 6].sum()))
         energy[stem] = values
+    return energy
+
+
+def stem_shares(ctx: Context, notes: list[dict]) -> list[dict[str, float]]:
+    """For each note, how its energy at the first harmonics divides among stems."""
+    energy = note_energy({s: ctx.stage("separate") / f"{s}.wav" for s in TONAL + VOCAL}, notes)
     result = []
     for i, note in enumerate(notes):
         stems = VOCAL if note["family"] == "voice" else TONAL

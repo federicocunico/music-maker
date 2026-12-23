@@ -24,7 +24,7 @@ from ..config import MODES, REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
 from ..pipeline import Decisions
-from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_projects
+from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_projects, remove_deleted
 from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
@@ -42,6 +42,8 @@ log = logging.getLogger(__name__)
 class RunOptions(BaseModel):
     mode: str = "quality"
     auto: bool = False
+    # Whether to tell lead and rhythm guitar apart; None keeps what the song has.
+    lead_rhythm: bool | None = None
 
 
 class Link(BaseModel):
@@ -128,6 +130,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     async def lifespan(_: FastAPI):
         nonlocal loop
         loop = asyncio.get_running_loop()
+        await asyncio.to_thread(remove_deleted, workspace)
         try:
             yield
         finally:  # also when a second Ctrl+C cancels this instead of closing it in order
@@ -326,6 +329,9 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     def run(project: Song, options: RunOptions) -> dict:
         if options.mode not in MODES:
             raise HTTPException(422, f"Unknown mode {options.mode!r}.")
+        job = jobs.of(project.name)
+        if options.lead_rhythm is not None and not (job and job.active):
+            song.set_lead_rhythm(project, options.lead_rhythm)
         jobs.submit(project, options.mode, options.auto)
         return songs.summary(project, jobs)
 
@@ -367,6 +373,15 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     # One at a time: each loads the transcription model on the graphics card.
     retrying = threading.Lock()
+
+    @app.delete("/api/songs/{name}")
+    def delete_song(project: Song) -> dict:
+        not_running(project)
+        with retrying:  # bars being transcribed again read the song's files
+            project.delete()
+        jobs.forget(project.name)
+        announce(project.name)
+        return {"deleted": project.name}
 
     @app.post("/api/songs/{name}/retry")
     def transcribe_again(project: Song, body: Retry) -> list[dict]:
@@ -428,7 +443,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         seconds = songs.seconds_left(project, mode, again, computer.device(wait=False) or "cuda")
         return {
             "stages": [
-                {"name": s.name, "title": song.TITLES[s.name], "again": s.name in again} for s in song.STAGES
+                {"name": s.name, "title": song.TITLES[s.name], "again": s.name in again}
+                for s in song.make_pipeline(project).stages
             ],
             "again": bool(again),
             "seconds": round(seconds),

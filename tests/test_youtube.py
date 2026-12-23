@@ -11,7 +11,7 @@ import yt_dlp
 from typer.testing import CliRunner
 
 from music_maker import cli, doctor, youtube
-from music_maker.project import ImportFailed
+from music_maker.project import ImportFailed, import_song
 
 LINK = "https://www.youtube.com/watch?v=abc"
 
@@ -150,6 +150,15 @@ def test_unsuitable_videos_are_not_downloaded(info, reason, downloader, workspac
 def test_twenty_minutes_is_still_allowed(downloader, workspace):
     downloader.info["duration"] = 1200
     youtube.import_link(LINK, workspace)
+
+
+def test_the_link_is_kept_with_the_song(downloader, workspace, tmp_path, m4a):
+    (tmp_path / "A song.m4a").write_bytes(m4a)
+    added = import_song(tmp_path / "A song.m4a", workspace)
+    assert "url" not in added.info
+    linked = youtube.import_link(LINK, workspace)  # the same recording: one song, which now has its link
+    assert linked.root == added.root
+    assert linked.info == {**added.info, "url": LINK}
 
 
 def test_only_one_video_is_taken_as_m4a(downloader, workspace):

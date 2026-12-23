@@ -49,7 +49,12 @@ def serve(workspace: Path, port: int) -> None:
     import uvicorn
 
     from music_maker.audio import write_audio
+    from music_maker.studio import jobs
     from music_maker.studio.app import create_app
+
+    # The stand-ins take no time. Learned as this computer's speed, that would leave every
+    # finished step counting for nothing beside the estimates for the others.
+    jobs.remember = lambda *measured: None
 
     # Bars transcribed again run in the studio itself, not in the worker.
     install(setattr, doubtful_song())

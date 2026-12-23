@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..pipeline import PROPOSAL, Context
 from ..storage import read_json, write_json
 from ..types import KINDS, REPEATABLE
+from .lead_rhythm import LEAD, RHYTHM
 
 NAMES = {
     "guitar": "Guitar",
@@ -28,14 +29,17 @@ MIN_PIANO_SECONDS = 15.0
 
 def run(ctx: Context) -> None:
     stems = read_json(ctx.stage("separate") / "stems.json")
-    write_json(ctx.out / PROPOSAL, propose(stems["stems"], stems["wind_share"]))
+    split = None
+    if ctx.settings.get("lead_rhythm"):
+        split = read_json(ctx.stage("lead_rhythm") / "stems.json")
+    write_json(ctx.out / PROPOSAL, propose(stems["stems"], stems["wind_share"], split))
 
 
 def entry(kind: str) -> dict:
     return {"id": kind, "kind": kind, "name": NAMES[kind]}
 
 
-def propose(stems: dict[str, dict], wind_share: float) -> dict:
+def propose(stems: dict[str, dict], wind_share: float, split: dict | None = None) -> dict:
     parts, uncertain = [], []
 
     def add(kind: str) -> None:
@@ -52,7 +56,19 @@ def propose(stems: dict[str, dict], wind_share: float) -> dict:
         )
 
     for stem, kind in (("guitar", "guitar"), ("bass", "bass"), ("drums", "drums"), ("lead_vocals", "voice")):
-        if stems[stem]["active"]:
+        if not stems[stem]["active"]:
+            continue
+        if kind == "guitar" and split and split["two_parts"]:
+            parts.append({"id": LEAD, "kind": "guitar", "name": "Lead guitar"})
+            parts.append({"id": RHYTHM, "kind": "guitar", "name": "Rhythm guitar"})
+            doubt(
+                LEAD,
+                f"A lead guitar is heard apart from the rhythm for {split['heard'][LEAD]:.0f} s (experimental).",
+                [f"-{LEAD}"],
+                [],
+            )
+            uncertain[-1]["listen"] = [f"stages/lead_rhythm/{LEAD}.wav", f"stages/lead_rhythm/{RHYTHM}.wav"]
+        else:
             add(kind)
     if stems["other"]["active"]:
         kind = "winds" if wind_share >= 0.25 else "synth"

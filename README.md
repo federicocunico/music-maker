@@ -52,6 +52,17 @@ The first run downloads the models (about 7 GB).
 
 A YouTube link works too: paste it in the field under the drop area. The link must be of one video (a video in a playlist counts, a playlist or a live stream does not) of at most 20 minutes. [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed with the other packages, downloads the audio only. Downloading goes against YouTube's terms of service, so use it only for music you have the rights to. YouTube changes often: when downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`. That applies to a source checkout only: with Docker, update `uv.lock` (`uv lock --upgrade-package yt-dlp`, or pull a newer version) and then run `make docker-setup`, and the Windows program needs a new release.
 
+### Separate lead and rhythm guitar (experimental)
+
+On the home page, under *Experimental features*, this splits the guitar track in two before the lineup, so that a solo is written as its own part instead of being mixed into the rhythm guitar. It is off unless you turn it on, and it is saved with the song.
+
+- Lead and rhythm guitar are proposed only when each is heard for at least 10 seconds; otherwise there is one guitar, as usual. The lineup question lets you listen to both and remove the lead part; its notes then go to the rhythm part.
+- The split only decides which part each note goes to. The notes are the ones found without it, and a pitch that both guitars play at once is written once.
+- It has been tried on one song. Expect leakage, above all with other kinds of guitar sound.
+- It takes two to three times the length of the song on a CPU with 12 cores, and downloads a 340 MB model the first time.
+- The model is [listra92's](https://huggingface.co/listra92/MyModels) Mel-Band RoFormer. Its repository is tagged `openrail++` and gives no other licence text, nor what it was trained on.
+- Turning it on or off for a song that is already done asks the lineup again, and what follows the lineup runs again, transcription included. Saved versions are kept.
+
 ## With Docker
 
 The same program in a container, with the same songs folder. It uses the NVIDIA GPU when there is one and the CPU otherwise.
@@ -107,6 +118,8 @@ On the tab screen:
 - **Edit** has every tool for notes, rhythm, effects, bars, parts and tunings. Click a string and type a number to write a fret; `?` lists all the keys.
 - **Save a version** keeps your edits apart from the generated tab. Changing an earlier answer later never overwrites them.
 - **Export** writes the `.gp` files and a MIDI file to `workspace/<song>/exports/`.
+
+**Delete**, beside a song in the list, removes its recording and everything made from it, after asking. A song being processed has to be stopped first.
 
 You can change the answer to any step later. The studio first tells you what has to be done again.
 

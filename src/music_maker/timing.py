@@ -14,6 +14,7 @@ from .storage import read_json, write_json
 # One song on an RTX 3090.
 ON_GPU = {
     "separate": 0.78,
+    "lead_rhythm": 0.2,  # not measured
     "lineup": 0.1,
     "rhythm": 0.06,
     "notes_mix": 1.27,
@@ -25,6 +26,7 @@ ON_GPU = {
 # One minute of music on an Intel i9-12900F (12 threads), in the container; see docs/evaluation.md.
 ON_CPU = {
     "separate": 12.7,
+    "lead_rhythm": 2.4,  # one song on a Ryzen CPU
     "lineup": 0.1,
     "rhythm": 0.07,
     "notes_mix": 30.1,
@@ -85,7 +87,11 @@ def seconds_left(
 
 def lengths(device: str) -> dict[str, float]:
     """For each mode, how many times the length of a song it takes."""
-    return {mode: round(sum(rates(None, mode, device).values()), 1) for mode in MODES}
+    # The split is optional, so it is not part of what a song is said to take.
+    return {
+        mode: round(sum(v for k, v in rates(None, mode, device).items() if k != "lead_rhythm"), 1)
+        for mode in MODES
+    }
 
 
 def roughly(seconds: float) -> str:

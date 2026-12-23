@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .project import ImportFailed, Project, import_song
-from .storage import remove_tree
+from .storage import remove_tree, write_json
 
 HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 MAX_SECONDS = 20 * 60
@@ -34,7 +34,10 @@ def import_link(url: str, workspace: Path, progress: Callable[[float], None] = l
             name = _safe_name(title)
             audio = audio.rename(tmp / f"{name}.m4a")
             try:
-                return import_song(audio, workspace)
+                project = import_song(audio, workspace)
+                # Where it came from, to be shown with the song. Also for a song added earlier as a file.
+                write_json(project.root / "project.json", {**project.info, "url": url})
+                return project
             except ImportFailed as e:  # its message names the temporary file, which is about to be deleted
                 raise ImportFailed(f'The audio of "{name}" ({url}) cannot be used: {e.reason}') from None
         finally:
