@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+import threading
 import uuid
 from collections.abc import Callable
+from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,6 +19,9 @@ MAX_SECONDS = 20 * 60
 # Characters and names that Windows or Linux do not allow in a file name.
 UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
+# The files yt-dlp opens during the download of this thread, see _note_open_files.
+_OPENED: ContextVar[list | None] = ContextVar("opened", default=None)
+_NOTING = threading.Lock()
 
 
 def is_link(text: str) -> bool:
@@ -98,6 +104,9 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
         "progress_hooks": [hook],
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "m4a"}],
     }
+    _note_open_files(yt_dlp)
+    opened: list = []
+    noting = _OPENED.set(opened)
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
             info = _look_up(downloader, url)
@@ -108,10 +117,36 @@ def _download(url: str, folder: Path, progress: Callable[[float], None]) -> tupl
         if isinstance(e, yt_dlp.utils.UnavailableVideoError):  # how yt-dlp reports a failed write
             raise _not_saved(reason) from None
         raise ImportFailed(f"YouTube did not give this video: {reason}") from None
+    finally:
+        _OPENED.reset(noting)
+        # Stopped by a raise in a progress hook, a download in fragments leaves its file open until
+        # the raise is forgotten, and Windows cannot delete an open file.
+        for stream in opened:
+            with contextlib.suppress(OSError):  # the file is about to be deleted
+                stream.close()
     audio = folder / "audio.m4a"
     if not audio.is_file():
         raise ImportFailed("YouTube did not give this video: no audio was downloaded")
     return info.get("title") or "", audio
+
+
+def _note_open_files(yt_dlp) -> None:
+    """Have every downloader of yt-dlp note the files it opens, once for the whole program."""
+    downloader = yt_dlp.downloader.common.FileDownloader
+    with _NOTING:
+        if getattr(downloader.sanitize_open, "notes_files", False):
+            return
+        sanitize_open = downloader.sanitize_open
+
+        def noting(self, filename, open_mode):
+            stream, name = sanitize_open(self, filename, open_mode)
+            opened = _OPENED.get()
+            if opened is not None and filename != "-":  # "-" is the standard output
+                opened.append(stream)
+            return stream, name
+
+        noting.notes_files = True
+        downloader.sanitize_open = noting
 
 
 def _look_up(downloader, url: str) -> dict:
