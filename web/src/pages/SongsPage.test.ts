@@ -8,6 +8,7 @@ vi.mock("../api.ts", () => ({
         songs: vi.fn(async () => []),
         computer: vi.fn(async () => ({ device: "cuda", lengths: { quality: 8, fast: 2 } })),
         link: vi.fn(),
+        peaks: vi.fn(async () => []),
         remove: vi.fn(async () => {}),
         run: vi.fn(async () => {}),
     },
