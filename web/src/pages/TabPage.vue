@@ -388,21 +388,34 @@ const outside = {
 };
 const run = computed(() => (session.value ? commands(session.value, outside as Record<string, () => void>) : () => {}));
 const keyboard = new KeyboardController((command, arg) => run.value(command, arg));
+/** The last Space played or paused, so its release must not press the focused button. */
+let spaceUsed = false;
 function key(e: KeyboardEvent) {
     const at = e.target as HTMLElement;
-    // Space and Enter belong to the button that has the focus.
-    const taken = !!at.closest?.("button, a") && ["Space", "Enter", "NumpadEnter"].includes(e.code);
-    if (session.value && !taken && !dialog.value && !leaving.value && !exported.value) {
-        keyboard.handleKeydown(e);
+    // Enter belongs to the button that has the focus. Space always plays.
+    const taken = !!at.closest?.("button, a") && ["Enter", "NumpadEnter"].includes(e.code);
+    const free = !!session.value && !taken && !dialog.value && !leaving.value && !exported.value;
+    const handled = free && keyboard.handleKeydown(e);
+    if (e.code === "Space") {
+        spaceUsed = handled;
+    }
+}
+/** Some browsers press a button on the release of Space even when the press was cancelled. */
+function released(e: KeyboardEvent) {
+    if (e.code === "Space" && spaceUsed) {
+        e.preventDefault();
+        spaceUsed = false;
     }
 }
 window.addEventListener("keydown", key);
+window.addEventListener("keyup", released);
 
 onUnmounted(() => {
     clearTimeout(waiting);
     guard.leave = null;
     window.removeEventListener("beforeunload", warn);
     window.removeEventListener("keydown", key);
+    window.removeEventListener("keyup", released);
     player.mix({});
 });
 </script>

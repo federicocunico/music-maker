@@ -173,3 +173,28 @@ describe("KeyboardController", () => {
         expect(prevented).toBe(1);
     });
 });
+
+describe("Space on a focused control", () => {
+    const control = (type: string) => ({ tagName: "INPUT", type }) as unknown as HTMLInputElement;
+    const press = (init: Parameters<typeof keyEvent>[0]) => {
+        const dispatched: string[] = [];
+        new KeyboardController((command) => dispatched.push(command)).handleKeydown(keyEvent(init));
+        return dispatched;
+    };
+
+    it("plays from a slider", () => {
+        expect(press({ code: "Space", target: control("range") })).toEqual(["playPause"]);
+        expect(press({ code: "Space", shiftKey: true, target: control("range") })).toEqual(["playFromBarStart"]);
+    });
+
+    it("leaves the arrows to the slider", () => {
+        expect(press({ code: "ArrowLeft", target: control("range") })).toEqual([]);
+    });
+
+    it("leaves Space to fields and boxes", () => {
+        for (const type of ["text", "number", "checkbox", "radio"]) {
+            expect(press({ code: "Space", target: control(type) })).toEqual([]);
+        }
+        expect(press({ code: "Space", target: { tagName: "SELECT" } as HTMLSelectElement })).toEqual([]);
+    });
+});

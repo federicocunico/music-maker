@@ -18,6 +18,12 @@ function isTypingTarget(target: EventTarget | null): boolean {
     return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable === true;
 }
 
+/** A slider takes no text, so Space is free to play and pause; its arrow keys stay its own. */
+function isSliderSpace(e: KeyboardEvent): boolean {
+    const el = e.target as { tagName?: string; type?: string } | null;
+    return e.code === "Space" && el?.tagName === "INPUT" && el.type === "range";
+}
+
 const DIGIT_CODES: Record<string, number> = {};
 for (let i = 0; i <= 9; i++) {
     DIGIT_CODES[`Digit${i}`] = i;
@@ -75,7 +81,7 @@ export class KeyboardController {
 
     /** Returns true when the event was handled (and default prevented). */
     handleKeydown(e: KeyboardEvent): boolean {
-        if (isTypingTarget(e.target)) {
+        if (isTypingTarget(e.target) && !isSliderSpace(e)) {
             return false;
         }
 
