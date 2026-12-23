@@ -22,6 +22,7 @@ ON_GPU = {
     "notes_shifted": 2.27,
     "notes_stems": 1.79,
     "drum_hits": 0.1,
+    "harmony": 0.12,  # 6-pacco, with the stems; it uses only the CPU
 }
 # One minute of music on an Intel i9-12900F (12 threads), in the container; see docs/evaluation.md.
 ON_CPU = {
@@ -34,12 +35,15 @@ ON_CPU = {
     "notes_shifted": 22.5,
     "notes_stems": 22.9,
     "drum_hits": 0.04,
+    "harmony": 0.12,  # as on the graphics card computer: it uses only the CPU
 }
 # The one pass of the freely downloadable models on the CPU.
 FALLBACK_ON_CPU = 0.42
 # What fast mode and the fallback models leave out.
 SKIPPED = {"notes_mix": 0.0, "notes_shifted": 0.0, "notes_stems": 0.0}
 OTHER = 0.02
+# Steps only some songs have.
+OPTIONS = ("lead_rhythm", "harmony")
 
 
 def _file(project: Project):
@@ -87,9 +91,9 @@ def seconds_left(
 
 def lengths(device: str) -> dict[str, float]:
     """For each mode, how many times the length of a song it takes."""
-    # The split is optional, so it is not part of what a song is said to take.
+    # The split and the harmony track are optional, so they are not part of what a song is said to take.
     return {
-        mode: round(sum(v for k, v in rates(None, mode, device).items() if k != "lead_rhythm"), 1)
+        mode: round(sum(v for k, v in rates(None, mode, device).items() if k not in OPTIONS), 1)
         for mode in MODES
     }
 

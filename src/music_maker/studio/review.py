@@ -14,7 +14,7 @@ from ..checkpoints import load_grid
 from ..pipeline import MANIFEST, Decisions
 from ..project import Project
 from ..refine import repetition
-from ..stages import export
+from ..stages import export, harmony
 from ..stages.arrange import COPY, DOUBTFUL
 from ..stages.parts import apply_operations
 from ..storage import read_json, write_json
@@ -284,4 +284,6 @@ def export_version(project: Project, version: str) -> list[Path]:
     export.node("attach", source, edits_dir(project) / f"{version}.json", audio, with_audio)
     without_audio.write_bytes(source.read_bytes())
     export.write_midi(export.read_gp(source), midi)
+    if harmony.wanted(project):
+        harmony.add_to_version(project, [with_audio, without_audio])
     return export.publish(project, folder, f" (edit {version})")

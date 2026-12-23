@@ -2,9 +2,9 @@
 
 ## 1. Pipeline
 
-- [ ] 1.1 Add the `harmony` stage for songs with the feature on, after `export`, with `voicing` as its setting and a time estimate in `timing.py`; verify by test that a song without it keeps the stages and every fingerprint it has today, and that changing the shapes reruns only `harmony`
-- [ ] 1.2 Publish the tabs of the `harmony` stage when the song has it; verify by test that the files in `exports/` end with the harmony track and that `export/` and the editor's file are unchanged
-- [ ] 1.3 Save `harmony` and `voicing` with the song and keep them when a run does not mention them; verify by test that turning it on for a finished song runs only `harmony` and that saved versions remain
+- [x] 1.1 Add the `harmony` stage for songs with the feature on, after `export`, with `voicing` as its setting and a time estimate in `timing.py`; verify by test that a song without it keeps the stages and every fingerprint it has today, and that changing the shapes reruns only `harmony`
+- [x] 1.2 Publish the tabs of the `harmony` stage when the song has it; verify by test that the files in `exports/` end with the harmony track and that `export/` and the editor's file are unchanged
+- [x] 1.3 Save `harmony` and `voicing` with the song and keep them when a run does not mention them; verify by test that turning it on for a finished song runs only `harmony` and that saved versions remain
 
 ## 2. Terminal
 
