@@ -473,7 +473,9 @@ def harmony_track(
     song: Annotated[
         str | None, typer.Option(help="A song of the workspace, whose stems and bars help find the chords.")
     ] = None,
-    voicing: Annotated[str, typer.Option(help="jazz (default) or standard (open and barre chords).")] = "jazz",
+    voicing: Annotated[
+        str, typer.Option(help="jazz (default) or standard (open and barre chords).")
+    ] = "jazz",
     output: Annotated[
         Path | None, typer.Option(help='Where to write. Default: "FILE (harmony).gp" beside the file.')
     ] = None,

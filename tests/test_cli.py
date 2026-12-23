@@ -303,7 +303,9 @@ def chords(project, monkeypatch):
         for name in ("song.gp", "song-no-audio.gp"):
             (ctx.out / name).write_text("with chords")
 
-    monkeypatch.setattr(song, "HARMONY", Stage("harmony", add_track, needs=("export",), settings=("voicing",)))
+    monkeypatch.setattr(
+        song, "HARMONY", Stage("harmony", add_track, needs=("export",), settings=("voicing",))
+    )
     return asked
 
 
