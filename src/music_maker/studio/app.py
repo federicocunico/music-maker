@@ -44,6 +44,9 @@ class RunOptions(BaseModel):
     auto: bool = False
     # Whether to tell lead and rhythm guitar apart; None keeps what the song has.
     lead_rhythm: bool | None = None
+    # Whether to add a harmony track, and its chord shapes; None keeps what the song has.
+    harmony: bool | None = None
+    voicing: str | None = None
 
 
 class Link(BaseModel):
@@ -329,9 +332,13 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     def run(project: Song, options: RunOptions) -> dict:
         if options.mode not in MODES:
             raise HTTPException(422, f"Unknown mode {options.mode!r}.")
+        if options.voicing is not None and options.voicing not in song.VOICINGS:
+            raise HTTPException(422, f"Unknown chord shapes {options.voicing!r}.")
         job = jobs.of(project.name)
-        if options.lead_rhythm is not None and not (job and job.active):
-            song.set_lead_rhythm(project, options.lead_rhythm)
+        if not (job and job.active):
+            if options.lead_rhythm is not None:
+                song.set_lead_rhythm(project, options.lead_rhythm)
+            song.set_harmony(project, options.harmony, options.voicing)
         jobs.submit(project, options.mode, options.auto)
         return songs.summary(project, jobs)
 

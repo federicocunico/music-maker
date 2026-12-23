@@ -544,3 +544,29 @@ def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
     reached = 0.3 in told  # before closing, which tells the page once more
     jobs.close()
     assert reached
+
+
+@needs_node
+def test_the_harmony_track_is_chosen_with_the_run_and_kept(studio, tmp_path, workspace):
+    name = add(studio, tmp_path)
+    project = Project(workspace / name)
+    url = f"/api/songs/{name}/run"
+    assert studio.post(url, json={"auto": True, "voicing": "folk"}).status_code == 422
+    assert not (project.root / "settings.json").exists()
+    studio.post(url, json={"auto": True, "harmony": True, "voicing": "standard"})
+    until(studio, name, "finished")
+    found = studio.get(f"/api/songs/{name}").json()
+    assert found["ready"] and next(s for s in found["stages"] if s["name"] == "harmony")["done"]
+    files = sorted(project.exports.glob("*.gp"))
+    assert len(files) == 2 and all(export.read_gp(f)["tracks"][-1]["name"] == "Harmony" for f in files)
+    gp = studio.get(f"/api/songs/{name}/versions/generated/file").content
+    (tmp_path / "editor.gp").write_bytes(gp)
+    assert "Harmony" not in [t["name"] for t in export.read_gp(tmp_path / "editor.gp")["tracks"]]
+
+    run(studio, name)  # a run that leaves the options out keeps them, and has nothing to do
+    settings = read_json(project.root / "settings.json")
+    assert settings["harmony"] is True and settings["voicing"] == "standard"
+    assert studio.get(f"/api/songs/{name}").json()["job"]["seconds"] == {}
+    studio.post(url, json={"auto": True, "harmony": False})
+    until(studio, name, "finished")
+    assert "harmony" not in [s["name"] for s in studio.get(f"/api/songs/{name}").json()["stages"]]

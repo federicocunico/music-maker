@@ -72,7 +72,7 @@ describe("before a tab is made", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "fast", true, false);
+        expect(api.run).toHaveBeenCalledWith("a-song", "fast", true, { leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -93,7 +93,54 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, true);
+        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: true, harmony: false });
+        page.unmount();
+    });
+
+    const chords = () => [...box.querySelectorAll<HTMLInputElement>(".feature input[type=checkbox]")][1]!;
+    const shapes = () => box.querySelector(".shapes");
+    const shape = (name: string) =>
+        [...box.querySelectorAll<HTMLLabelElement>(".shapes label")].find((l) => l.textContent === name)!.querySelector("input")!;
+
+    test("the harmony track is off, and its shapes are shown only when it is on", async () => {
+        expect(chords().closest("label")!.textContent).toContain("Add a harmony track");
+        expect(chords().checked).toBe(false);
+        expect(shapes()).toBeNull();
+        chords().click();
+        await settled();
+        expect(shapes()!.getAttribute("role")).toBe("radiogroup");
+        expect(shape("Jazz grips").checked).toBe(true);
+        expect(shape("Open and barre chords").checked).toBe(false);
+        page.unmount();
+    });
+
+    test.each([
+        ["Jazz grips", "jazz"],
+        ["Open and barre chords", "standard"],
+    ])("the harmony track is sent with %s", async (name, voicing) => {
+        chords().click();
+        await settled();
+        shape(name).click();
+        await choose("Best", "Ask me");
+        make().click();
+        finish();
+        await settled();
+        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: true, voicing });
+        page.unmount();
+    });
+
+    test("turned off again, the harmony track is sent as off, without shapes", async () => {
+        chords().click();
+        await settled();
+        shape("Open and barre chords").click();
+        chords().click();
+        await settled();
+        expect(shapes()).toBeNull();
+        await choose("Best", "Ask me");
+        make().click();
+        finish();
+        await settled();
+        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -116,7 +163,7 @@ describe("after a link has downloaded", () => {
         location.hash = "#/song/other/tab";
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, false);
+        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
         expect(location.hash).toBe("#/song/other/tab");
     });
 });

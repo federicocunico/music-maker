@@ -63,6 +63,10 @@ On the home page, under *Experimental features*, this splits the guitar track in
 - The model is [listra92's](https://huggingface.co/listra92/MyModels) Mel-Band RoFormer. Its repository is tagged `openrail++` and gives no other licence text, nor what it was trained on.
 - Turning it on or off for a song that is already done asks the lineup again, and what follows the lineup runs again, transcription included. Saved versions are kept.
 
+### Add a harmony track (experimental)
+
+Also under *Experimental features*, this adds a *Harmony* track after the other tracks of both tabs, with the name, diagram and fingering of each chord. When it is on, choose the shapes: *Jazz grips* (the default) or *Open and barre chords*. It is off unless you turn it on, and it is saved with the song. For a song already made, turning it on or off or changing the shapes runs only this step, which takes seconds, and saved versions are kept. The editor shows the tab without it, and an edited version you export gets its own chords. How the chords are found, and how often they are right, is under [The chords of a tab](#the-chords-of-a-tab-experimental).
+
 ## With Docker
 
 The same program in a container, with the same songs folder. It uses the NVIDIA GPU when there is one and the CPU otherwise.

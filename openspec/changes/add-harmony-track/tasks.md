@@ -14,9 +14,9 @@
 
 ## 3. Studio
 
-- [ ] 3.1 Accept `harmony` and `voicing` in the run request and save them with the song; verify with API tests, including a run that leaves them out
-- [ ] 3.2 Add "Add a harmony track" to the experimental section of the home page, with the choice of shapes shown when it is on; verify with page tests, type check and build, and describe it in the README
-- [ ] 3.3 Add the track to an exported edited version from its own notes; verify by test that a version with changed guitar notes gets different chords
+- [x] 3.1 Accept `harmony` and `voicing` in the run request and save them with the song; verify with API tests, including a run that leaves them out
+- [x] 3.2 Add "Add a harmony track" to the experimental section of the home page, with the choice of shapes shown when it is on; verify with page tests, type check and build, and describe it in the README
+- [x] 3.3 Add the track to an exported edited version from its own notes; verify by test that a version with changed guitar notes gets different chords
 
 ## 4. Real songs
 
