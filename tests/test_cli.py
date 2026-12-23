@@ -288,3 +288,79 @@ def test_the_cpu_is_announced_and_changes_nothing_else(project, monkeypatch, opt
     assert used == [{"mode": mode, "engine": engine}]
     # Nothing is left to calculate, so there is nothing to warn about.
     assert "runs on the CPU" not in call("run", "tune", "--auto", *options)
+
+
+# --- the harmony track ---------------------------------------------------------
+
+
+@pytest.fixture
+def chords(project, monkeypatch):
+    """A stand-in for the harmony stage, that notes the shapes it was asked for."""
+    asked = []
+
+    def add_track(ctx):
+        asked.append(ctx.settings["voicing"])
+        for name in ("song.gp", "song-no-audio.gp"):
+            (ctx.out / name).write_text("with chords")
+
+    monkeypatch.setattr(
+        song, "HARMONY", Stage("harmony", add_track, needs=("export",), settings=("voicing",))
+    )
+    return asked
+
+
+def published(project):
+    return sorted(p.read_text() for p in project.exports.glob("*.gp"))
+
+
+def test_run_adds_the_harmony_track_only_when_asked(project, chords):
+    from music_maker.song import saved_settings
+
+    call("run", "tune", "--auto")
+    assert chords == [] and "harmony" not in saved_settings(project)
+    assert published(project) == ["result", "result"]
+    call("run", "tune", "--auto", "--harmony")
+    assert chords == ["jazz"] and published(project) == ["with chords", "with chords"]
+    call("run", "tune", "--auto", "--voicing", "standard")
+    assert chords == ["jazz", "standard"]
+    output = call("run", "tune", "--auto")  # a later run without the options keeps them
+    assert chords == ["jazz", "standard"] and "every step was reused" in output
+    assert saved_settings(project)["harmony"] is True and saved_settings(project)["voicing"] == "standard"
+    call("run", "tune", "--auto", "--no-harmony")
+    assert published(project) == ["result", "result"]
+
+
+def test_run_refuses_unknown_shapes(project, chords):
+    assert "Unknown chord shapes 'folk'" in call("run", "tune", "--auto", "--voicing", "folk", code=1)
+    assert chords == [] and not project.stage_dir("arrange").exists()
+
+
+def test_harmony_command_writes_beside_the_original_and_replaces_its_own_track(tmp_path):
+    from music_maker import harmony
+    from test_harmony import CM, G7, make_gp, whole
+
+    gp = make_gp(tmp_path / "song.gp", [whole(CM, "C"), whole(G7, "G")])
+    original = gp.read_bytes()
+    output = call("harmony", str(gp))
+    made = tmp_path / "song (harmony).gp"
+    assert "Key: " in output and "Written:" in output and gp.read_bytes() == original
+    assert [t.name for t in harmony.read_gp(made).tracks] == ["Guitar", "Bass", "Harmony"]
+
+    call("harmony", str(made), "--replace", "--voicing", "standard")
+    assert [t.name for t in harmony.read_gp(made).tracks] == ["Guitar", "Bass", "Harmony"]
+    call("harmony", str(gp), "--output", str(tmp_path / "other.gp"))
+    assert (tmp_path / "other.gp").exists()
+    assert "not both" in call("harmony", str(gp), "--replace", "--output", "x.gp", code=1)
+
+
+def test_harmony_command_uses_a_song_and_refuses_other_files(project, tmp_path):
+    from test_harmony import CM, G7, make_gp, whole
+
+    gp = make_gp(tmp_path / "song.gp", [whole(CM, "C"), whole(G7, "G")])
+    assert "Written:" in call("harmony", str(gp), "--song", "tune")  # a song without stems: the notes alone
+    old = tmp_path / "old.gp5"
+    old.write_bytes(b"\x18FICHIER GUITAR PRO v5.00" + bytes(100))
+    output = call("harmony", str(old), code=1)
+    assert "Nothing was written" in output and "not a Guitar Pro 7 or 8 file" in output
+    assert not (tmp_path / "old (harmony).gp").exists()
+    assert "Unknown chord shapes" in call("harmony", str(gp), "--voicing", "folk", code=1)

@@ -63,6 +63,10 @@ On the home page, under *Experimental features*, this splits the guitar track in
 - The model is [listra92's](https://huggingface.co/listra92/MyModels) Mel-Band RoFormer. Its repository is tagged `openrail++` and gives no other licence text, nor what it was trained on.
 - Turning it on or off for a song that is already done asks the lineup again, and what follows the lineup runs again, transcription included. Saved versions are kept.
 
+### Add a harmony track (experimental)
+
+Also under *Experimental features*, this adds a *Harmony* track after the other tracks of both tabs, with the name, diagram and fingering of each chord. When it is on, choose the shapes: *Jazz grips* (the default) or *Open and barre chords*. It is off unless you turn it on, and it is saved with the song. For a song already made, turning it on or off or changing the shapes runs only this step, which takes seconds, and saved versions are kept. The editor shows the tab without it, and an edited version you export gets its own chords. How the chords are found, and how often they are right, is under [The chords of a tab](#the-chords-of-a-tab-experimental).
+
 ## With Docker
 
 The same program in a container, with the same songs folder. It uses the NVIDIA GPU when there is one and the CPU otherwise.
@@ -152,16 +156,30 @@ uv run music-maker run my-song
 
 If you edited an exported file, the new export gets a different name and yours is kept.
 
-### The chords of a tab
+### The chords of a tab (experimental)
 
-`src/music_maker/harmony.py` adds a *Harmony* track to any Guitar Pro 7 or 8 file: one chord per bar, or up to four where the harmony moves, each with its name, diagram and fingering, and rests where the band stops. It works the chords out by rules from the notes of the pitched tracks and, given a song made here, from its stems. The other tracks are left as they are.
+A *Harmony* track can be added after the other tracks of a tab: one chord per bar, or up to four where the harmony moves, each with its name, diagram and fingering, and rests where the band stops. The chords are worked out by rules from the notes of the pitched tracks and, for a song made here, from its stems. The other tracks are left as they are.
+
+For a song, ask for it when you make the tab. It is off unless you ask, and it is saved with the song, so later runs keep it:
 
 ```
-uv run python src/music_maker/harmony.py "song.gp"
-uv run python src/music_maker/harmony.py "song.gp" --song workspace/my-song --voicing standard
+uv run music-maker run "song.mp3" --harmony
+uv run music-maker run my-song --voicing standard
+uv run music-maker run my-song --no-harmony
 ```
 
-It writes `song (harmony).gp` and prints the chart; `--replace` writes over the file instead, and a *Harmony* track already at the end is replaced. `--voicing jazz`, the default, uses grips with the root on the sixth or fifth string and no open strings; `standard` uses open and barre chords and drops ninths and other colours. The file needs only NumPy, and librosa for the stems, so it can be copied and used on its own.
+Both published tabs then end with the track, and so does an edited version you export from the studio, with chords from its own notes. The studio's editor still shows the tab without it. For a song already made, turning it on or off or changing the shapes runs only this step, which takes seconds: nothing is asked again and saved versions are kept. `music-maker run` and `make run` always use the most accurate mode, so to keep a song made with `--mode fast` as it is, add `--mode fast` again.
+
+For any Guitar Pro 7 or 8 file:
+
+```
+uv run music-maker harmony "song.gp"
+uv run music-maker harmony "song.gp" --song my-song --voicing standard
+```
+
+It writes `song (harmony).gp` and prints the chart; `--output` names another file, `--replace` writes over the file itself, and a *Harmony* track already at the end is replaced. `--song` uses the stems and bars of a song of the workspace. Guitar Pro 6 and older files are refused and nothing is written.
+
+`--voicing jazz`, the default, uses grips with the root on the sixth or fifth string and no open strings; `standard` uses open and barre chords and drops ninths and other colours. `src/music_maker/harmony.py` needs only NumPy, and librosa for the stems, so it can also be copied and used on its own: `python harmony.py "song.gp" [--stems DIR --grid grid.json]`.
 
 On one song checked by hand it found the right root on 86% of the beats with the stems, 83% from the notes alone. Expect mistakes where the transcription is poor, in fills, and in music that does not follow common progressions.
 

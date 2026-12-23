@@ -253,6 +253,14 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     return data as T;
 }
 
+export type Voicing = "jazz" | "standard";
+
+export interface RunOptions {
+    leadRhythm?: boolean;
+    harmony?: boolean;
+    voicing?: Voicing;
+}
+
 const at = (song: string) => `/songs/${encodeURIComponent(song)}`;
 
 export const api = {
@@ -261,9 +269,15 @@ export const api = {
     kinds: () => call<Kinds>("/kinds"),
     computer: () => call<Computer>("/computer"),
     remove: (id: string) => call<unknown>(at(id), "DELETE"),
-    // Without leadRhythm the song keeps what it has.
-    run: (id: string, mode: string, auto: boolean, leadRhythm?: boolean) =>
-        call<Song>(`${at(id)}/run`, "POST", { mode, auto, lead_rhythm: leadRhythm }),
+    // An option left out keeps what the song has.
+    run: (id: string, mode: string, auto: boolean, options: RunOptions = {}) =>
+        call<Song>(`${at(id)}/run`, "POST", {
+            mode,
+            auto,
+            lead_rhythm: options.leadRhythm,
+            harmony: options.harmony,
+            voicing: options.voicing,
+        }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,
     peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>

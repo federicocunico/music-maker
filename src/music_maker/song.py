@@ -12,6 +12,7 @@ from .stages import (
     arrange,
     consensus,
     export,
+    harmony,
     lead_rhythm,
     lineup,
     parts,
@@ -81,22 +82,29 @@ STAGES = [
 LEAD_RHYTHM = Stage("lead_rhythm", lead_rhythm.run, needs=("separate",))
 
 
-def stages_of(split: bool) -> list[Stage]:
-    """The stages of a song. Without the split they are exactly those songs were always made with."""
-    if not split:
+# Added for songs that ask for a harmony track. Only the published tabs change.
+HARMONY = Stage("harmony", harmony.run, needs=("export", "separate", "grid"), settings=("voicing",))
+VOICINGS = harmony.VOICINGS
+
+
+def stages_of(split: bool, chords: bool = False) -> list[Stage]:
+    """The stages of a song. Without the options they are exactly those songs were always made with."""
+    if not split and not chords:
         return STAGES
     found = []
     for stage in STAGES:
-        if stage.name in ("lineup", "parts"):
+        if split and stage.name in ("lineup", "parts"):
             stage = replace(stage, needs=(*stage.needs, LEAD_RHYTHM.name))
         found.append(stage)
-        if stage.name == "separate":
+        if split and stage.name == "separate":
             found.append(LEAD_RHYTHM)
+        if chords and stage.name == "export":
+            found.append(HARMONY)
     return found
 
 
 # Every stage a song can have, for finding one by name.
-KNOWN_STAGES = stages_of(True)
+KNOWN_STAGES = stages_of(True, True)
 
 # Stages the tab does not need: a song is ready without them.
 OPTIONAL = ("techniques",)
@@ -116,6 +124,7 @@ TITLES = {
     "parts": "Assigning notes to parts",
     "arrange": "Writing the tab",
     "export": "Exporting",
+    "harmony": "Adding the harmony track",
     "techniques": "Looking for playing techniques",
 }
 
@@ -140,13 +149,33 @@ def set_lead_rhythm(project: Project, on: bool) -> None:
         decisions.reset(checkpoint)
 
 
+def set_harmony(project: Project, on: bool | None = None, voicing: str | None = None) -> None:
+    """Choose whether this song gets a harmony track, and its chord shapes; None keeps the choice.
+
+    Nothing is asked again: the track changes only the published tabs.
+    """
+    if voicing is not None and voicing not in VOICINGS:
+        raise ValueError(f"Unknown chord shapes {voicing!r}. Use {' or '.join(VOICINGS)}.")
+    saved = saved_settings(project)
+    chosen = {**saved}
+    if on is not None:
+        chosen["harmony"] = on
+    if voicing is not None:
+        chosen["voicing"] = voicing
+    if chosen != saved:
+        write_json(project.root / "settings.json", chosen)
+
+
 def make_pipeline(
     project: Project,
     mode: str | None = None,
     fallback: bool | None = None,
     on_event: Callable[[Event], None] = lambda e: None,
+    harmony: bool | None = None,
+    voicing: str | None = None,
 ) -> Pipeline:
-    """The pipeline for a song. Mode and models stay as last chosen for it."""
+    """The pipeline for a song. Mode, models and the harmony track stay as last chosen for it."""
+    set_harmony(project, harmony, voicing)
     saved = saved_settings(project)
     chosen = {
         **saved,
@@ -160,4 +189,7 @@ def make_pipeline(
     split = bool(chosen.get("lead_rhythm"))
     if split:
         settings["lead_rhythm"] = True
-    return Pipeline(project, stages_of(split), settings, on_event)
+    chords = bool(chosen.get("harmony"))
+    if chords:
+        settings["voicing"] = chosen.get("voicing", "jazz")
+    return Pipeline(project, stages_of(split, chords), settings, on_event)

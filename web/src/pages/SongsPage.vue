@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { api, type Computer, type Song, watch } from "../api.ts";
+import { api, type Computer, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
 import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
@@ -14,6 +14,8 @@ const link = ref("");
 const mode = ref<"quality" | "fast" | null>(null);
 const auto = ref<boolean | null>(null);
 const leadRhythm = ref(false); // experimental, so off until asked for
+const harmony = ref(false);
+const voicing = ref<Voicing>("jazz");
 const over = ref(false);
 const sending = ref<string | null>(null);
 const error = ref("");
@@ -58,7 +60,11 @@ const missing = computed(() => {
 
 async function make() {
     const url = link.value.trim();
-    const chosen = { mode: mode.value, auto: auto.value, leadRhythm: leadRhythm.value };
+    const chosen = { mode: mode.value, auto: auto.value };
+    const options: RunOptions = { leadRhythm: leadRhythm.value, harmony: harmony.value };
+    if (harmony.value) {
+        options.voicing = voicing.value;
+    }
     if (sending.value !== null || missing.value || chosen.mode === null || chosen.auto === null) {
         return;
     }
@@ -69,14 +75,14 @@ async function make() {
         for (const file of files.value) {
             sending.value = `Adding ${file.name}`;
             const song = await api.upload(file, (f) => (sending.value = `Adding ${file.name}, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, chosen.leadRhythm);
+            await api.run(song.id, chosen.mode, chosen.auto, options);
             last = song.id;
         }
         files.value = []; // added, so a link that fails does not add them twice
         if (url) {
             sending.value = "Downloading";
             const song = await api.link(url, (f) => (sending.value = `Downloading, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, chosen.leadRhythm);
+            await api.run(song.id, chosen.mode, chosen.auto, options);
             last = song.id;
             link.value = "";
         }
@@ -217,6 +223,15 @@ function share(song: Song): number | null {
                             <input v-model="leadRhythm" type="checkbox" />
                             <span><strong>Separate lead and rhythm guitar</strong>Writes a solo as its own part, when one is heard. Takes longer, and downloads 340 MB the first time.</span>
                         </label>
+                        <label class="feature">
+                            <input v-model="harmony" type="checkbox" />
+                            <span><strong>Add a harmony track</strong>Writes the chords after the other tracks of the tab, each with its diagram. Takes a few seconds more.</span>
+                        </label>
+                        <div v-if="harmony" role="radiogroup" aria-labelledby="shapes" class="shapes">
+                            <span id="shapes">Chord shapes</span>
+                            <label><input v-model="voicing" type="radio" name="voicing" value="jazz" />Jazz grips</label>
+                            <label><input v-model="voicing" type="radio" name="voicing" value="standard" />Open and barre chords</label>
+                        </div>
                     </div>
                     <p v-if="onCpu" role="status" class="notice">
                         No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
@@ -388,6 +403,27 @@ input::file-selector-button {
     display: block;
     font-size: 15px;
     color: var(--bright);
+}
+/* Under its feature, lined up with the feature's text. */
+.shapes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 20px;
+    margin: -4px 0 0 44px;
+    font-size: 14px;
+}
+.shapes > span {
+    color: var(--soft);
+}
+.shapes label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+.shapes input {
+    margin: 0;
 }
 h2 {
     font-size: 20px;

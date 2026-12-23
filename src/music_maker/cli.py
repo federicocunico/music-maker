@@ -85,19 +85,35 @@ def run(
             "--fallback/--no-fallback", help="Use the freely downloadable models instead of MuScriptor."
         ),
     ] = None,
+    harmony: Annotated[
+        bool | None,
+        typer.Option(
+            "--harmony/--no-harmony",
+            help="Experimental: add a track with the chords. Kept for later runs of the song.",
+        ),
+    ] = None,
+    voicing: Annotated[
+        str | None,
+        typer.Option(help="Chord shapes of the harmony track: jazz (default) or standard (open and barre)."),
+    ] = None,
 ) -> None:
     """Turn a song into a tab, asking you to confirm what is uncertain."""
     from . import doctor, youtube
+    from .song import VOICINGS
 
     if mode is not None and mode not in MODES:
         raise fail(f"Unknown mode {mode!r}. Use {' or '.join(MODES)}.")
+    if voicing is not None and voicing not in VOICINGS:
+        raise fail(f"Unknown chord shapes {voicing!r}. Use {' or '.join(VOICINGS)}.")
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
         if check.state == "problem":
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
     project = download(song) if youtube.is_link(song) else open_song(song)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
     # Always the most accurate way unless this run asks otherwise.
-    advance(project, auto=auto, mode=mode or "quality", fallback=bool(fallback))
+    advance(
+        project, auto=auto, mode=mode or "quality", fallback=bool(fallback), harmony=harmony, voicing=voicing
+    )
 
 
 def advance(project: Project, auto: bool = False, **options) -> None:
@@ -447,6 +463,40 @@ def studio(
         serve(workspace_dir(), port, browser, dev, console.print, host)
     except StudioError as e:
         raise fail(str(e)) from None
+
+
+@app.command("harmony")
+def harmony_track(
+    file: Annotated[
+        Path, typer.Argument(help="A Guitar Pro 7 or 8 file (.gp).", exists=True, dir_okay=False)
+    ],
+    song: Annotated[
+        str | None, typer.Option(help="A song of the workspace, whose stems and bars help find the chords.")
+    ] = None,
+    voicing: Annotated[
+        str, typer.Option(help="jazz (default) or standard (open and barre chords).")
+    ] = "jazz",
+    output: Annotated[
+        Path | None, typer.Option(help='Where to write. Default: "FILE (harmony).gp" beside the file.')
+    ] = None,
+    replace: Annotated[bool, typer.Option("--replace", help="Write over the file itself.")] = False,
+) -> None:
+    """Experimental: add a track with the chords to a Guitar Pro file, worked out from its notes."""
+    from . import harmony
+    from .song import VOICINGS
+
+    if voicing not in VOICINGS:
+        raise fail(f"Unknown chord shapes {voicing!r}. Use {' or '.join(VOICINGS)}.")
+    if replace and output:
+        raise fail("Give --output or --replace, not both.")
+    stems, grid = harmony.stems_of(open_song(song).root) if song else ({}, None)
+    out = file if replace else output or file.with_name(f"{file.stem} (harmony).gp")
+    try:
+        _, text = harmony.add_harmony(file, out, voicing, stems or None, grid)
+    except harmony.GuitarProError as e:
+        raise fail(f"Nothing was written: {e}") from None
+    console.print(escape(text), highlight=False, soft_wrap=True)
+    console.print(f"Written: {escape(shown(out))}", soft_wrap=True)
 
 
 @app.command()

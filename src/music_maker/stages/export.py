@@ -163,15 +163,22 @@ def latin(text: str) -> str:
 
 
 def publish(project: Project, results: Path | None = None, label: str = "") -> list[Path]:
-    """Copy the results to ``exports/`` without touching files the user edited."""
-    results = results or project.stage_dir("export")
+    """Copy the results to ``exports/`` without touching files the user edited.
+
+    Without ``results``, those of the song: its tabs come from the harmony stage when it has one.
+    """
+    from . import harmony
+
+    sources = {name: (results or project.stage_dir("export")) / name for name in FILES}
+    if results is None:
+        sources |= harmony.published(project)
     record_file = project.exports / ".exported.json"
     record = read_json(record_file) if record_file.exists() else {}
     title = "".join(c for c in project.info["title"] if c not in '<>:"/\\|?*').strip(" .") or project.name
     project.exports.mkdir(exist_ok=True)
     written = []
     for name, extra in FILES.items():
-        source = results / name
+        source = sources[name]
         extra = label + extra
         digest = sha256_file(source)
         n = 1
