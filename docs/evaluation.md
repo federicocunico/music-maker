@@ -263,6 +263,21 @@ cannot be played otherwise; octaves are left out before any other note; and a
 repeated chord is judged with its neighbours. GuitarSet stays at 0.766 and
 BabySlakh at 0.416 (it was 0.417).
 
+## Lead and rhythm guitar
+
+The optional split (experimental), tried on one real song of 4:31 with a guitar
+solo over a rhythm guitar, on a 12-core Ryzen CPU:
+
+- the split took 768 seconds, with other work running; 608 in an earlier run;
+- the lead track carried the guitar for 50 seconds and the rhythm track for 262,
+  so both parts were proposed (at least 10 seconds each);
+- of 4419 guitar notes, 608 went to the lead, most of them from 2:00 to 2:30 and
+  from 4:00 on, where the solos are. By ear the two tracks were judged very good.
+
+How many of those notes are in the right part is not known: the song has no
+reference. A song with one guitar and no solo, and a solo without rhythm, have
+not been tried, so the threshold of 10 seconds is a first guess.
+
 ## Windows and the container
 
 The same song (6_Pacco, 2:36) was processed on Windows and in the container on 21

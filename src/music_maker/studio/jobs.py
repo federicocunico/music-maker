@@ -98,6 +98,11 @@ class Jobs:
             end(process)
         self._changed(job)
 
+    def forget(self, name: str) -> None:
+        """Drop what is remembered of a song that is gone. It must have no active run."""
+        with self._wake:
+            self._jobs.pop(name, None)
+
     def close(self) -> None:
         with self._wake:
             self._closed = True

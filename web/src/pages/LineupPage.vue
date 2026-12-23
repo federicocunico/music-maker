@@ -27,6 +27,8 @@ void api.kinds().then((k) => (kinds.value = k.kinds));
 const kindOf = (id: string) => kinds.value.find((k) => k.id === id);
 const nameOf = (id: string) => kindOf(id)?.name ?? id;
 const stemOf = (kind: string) => props.song.stems?.find((s) => s.id === kindOf(kind)?.stem);
+/** A part with a track of its own, such as lead guitar, is heard on that one. */
+const trackOf = (part: { id: string; kind: string }) => props.song.stems?.find((s) => s.id === part.id) ?? stemOf(part.kind);
 const doubts = computed(() => question.value?.proposal.uncertain ?? []);
 /** Instruments a doubtful one could be instead. */
 const swaps = (doubt: Doubt) => (doubt.options ?? []).filter((o) => o.includes("=")).map((o) => o.split("=")[1]);
@@ -34,7 +36,7 @@ const swaps = (doubt: Doubt) => (doubt.options ?? []).filter((o) => o.includes("
 /** One lane for each instrument, then the stems that were heard but left out. */
 const lanes = computed(() => {
     const parts = value.value?.parts ?? [];
-    const inside = parts.map((part) => ({ id: part.id, kind: part.kind, part, stem: stemOf(part.kind), ask: ask(part) }));
+    const inside = parts.map((part) => ({ id: part.id, kind: part.kind, part, stem: trackOf(part), ask: ask(part) }));
     const used = new Set(inside.map((l) => l.stem?.id));
     const outside = doubts.value
         .filter((d) => kindOf(d.about) && !used.has(kindOf(d.about)!.stem))
@@ -60,8 +62,9 @@ function ask(part: { id: string; kind: string }): Ask | null {
         };
     }
     const echo = part.id === "backing_voice";
+    const trace = part.id === "lead_guitar" ? "A solo seems to be apart from the rhythm guitar (experimental). Is it?" : "This may be only a trace of the other instruments.";
     return {
-        text: echo ? "This may be a second singer, or only the echo of the first." : "This may be only a trace of the other instruments.",
+        text: echo ? "This may be a second singer, or only the echo of the first." : trace,
         options: [
             { name: echo ? "Second singer" : "Keep it", on: true, pick: () => {} },
             { name: echo ? "Only echo, remove it" : "Remove it", on: false, pick: () => command(`-${part.id}`) },

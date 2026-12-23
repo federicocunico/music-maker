@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, type Computer, type Song, watch } from "../api.ts";
 import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
+import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import WaveForm from "../components/WaveForm.vue";
 
@@ -9,8 +10,10 @@ const songs = ref<Song[] | null>(null);
 const computer = ref<Computer | null>(null);
 const files = ref<File[]>([]);
 const link = ref("");
-const mode = ref<"quality" | "fast">("quality");
-const auto = ref(false);
+// Both change how long a song takes or whether it stops to ask, so neither is chosen for the user.
+const mode = ref<"quality" | "fast" | null>(null);
+const auto = ref<boolean | null>(null);
+const leadRhythm = ref(false); // experimental, so off until asked for
 const over = ref(false);
 const sending = ref<string | null>(null);
 const error = ref("");
@@ -43,9 +46,20 @@ function choose(list: FileList | null | undefined) {
     files.value = [...(list ?? [])];
 }
 
+/** What is still to choose before a tab can be made, or nothing. */
+const missing = computed(() => {
+    const left = [
+        !files.value.length && !link.value.trim() && "a song",
+        mode.value === null && "the accuracy",
+        auto.value === null && "what to do when it is unsure",
+    ].filter(Boolean);
+    return left.length ? `Still to choose: ${left.join(", ")}.` : "";
+});
+
 async function make() {
     const url = link.value.trim();
-    if (sending.value !== null || (!files.value.length && !url)) {
+    const chosen = { mode: mode.value, auto: auto.value, leadRhythm: leadRhythm.value };
+    if (sending.value !== null || missing.value || chosen.mode === null || chosen.auto === null) {
         return;
     }
     error.value = "";
@@ -55,14 +69,14 @@ async function make() {
         for (const file of files.value) {
             sending.value = `Adding ${file.name}`;
             const song = await api.upload(file, (f) => (sending.value = `Adding ${file.name}, ${Math.round(100 * f)}%`));
-            await api.run(song.id, mode.value, auto.value);
+            await api.run(song.id, chosen.mode, chosen.auto, chosen.leadRhythm);
             last = song.id;
         }
         files.value = []; // added, so a link that fails does not add them twice
         if (url) {
             sending.value = "Downloading";
             const song = await api.link(url, (f) => (sending.value = `Downloading, ${Math.round(100 * f)}%`));
-            await api.run(song.id, mode.value, auto.value);
+            await api.run(song.id, chosen.mode, chosen.auto, chosen.leadRhythm);
             last = song.id;
             link.value = "";
         }
@@ -75,6 +89,32 @@ async function make() {
     sending.value = null;
     await refresh();
 }
+
+// The song whose removal waits to be confirmed.
+const doomed = ref<Song | null>(null);
+const removing = ref(false);
+const refusal = ref("");
+
+function ask(song: Song | null) {
+    doomed.value = song;
+    refusal.value = "";
+}
+
+async function remove() {
+    removing.value = true;
+    try {
+        await api.remove(doomed.value!.id);
+        ask(null);
+        await refresh();
+    } catch (e) {
+        refusal.value = (e as Error).message;
+    }
+    removing.value = false;
+}
+
+const busy = (song: Song) => song.job?.state === "queued" || song.job?.state === "running";
+
+const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
 const onCpu = computed(() => computer.value?.device === "cpu");
 const times = (m: "quality" | "fast") => Math.round(computer.value?.lengths[m] ?? 8);
@@ -163,13 +203,20 @@ function share(song: Song): number | null {
                     <div role="group" aria-labelledby="questions" class="stack">
                         <h3 id="questions">When it is unsure</h3>
                         <div class="row">
-                            <button type="button" class="choice" :aria-pressed="!auto" @click="auto = false">
+                            <button type="button" class="choice" :aria-pressed="auto === false" @click="auto = false">
                                 <strong>Ask me</strong>Stops at the lineup, the rhythm and the parts.
                             </button>
-                            <button type="button" class="choice" :aria-pressed="auto" @click="auto = true">
+                            <button type="button" class="choice" :aria-pressed="auto === true" @click="auto = true">
                                 <strong>Decide alone</strong>Never stops. You can change every answer later.
                             </button>
                         </div>
+                    </div>
+                    <div role="group" aria-labelledby="experimental" class="stack">
+                        <h3 id="experimental">Experimental features</h3>
+                        <label class="feature">
+                            <input v-model="leadRhythm" type="checkbox" />
+                            <span><strong>Separate lead and rhythm guitar</strong>Writes a solo as its own part, when one is heard. Takes longer, and downloads 340 MB the first time.</span>
+                        </label>
                     </div>
                     <p v-if="onCpu" role="status" class="notice">
                         No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
@@ -177,8 +224,11 @@ function share(song: Song): number | null {
                         <code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.
                     </p>
                     <div class="row">
-                        <button type="button" class="button primary" :disabled="(!files.length && !link.trim()) || !!sending" @click="make">Make the tab</button>
-                        <span role="status" class="small">{{ sending ?? (files.length || link.trim() ? "" : "Choose a song first.") }}</span>
+                        <!-- The tooltip is on the wrapper: a disabled button shows none of its own. -->
+                        <span :title="missing || undefined">
+                            <button type="button" class="button primary" :disabled="!!missing || !!sending" @click="make">Make the tab</button>
+                        </span>
+                        <span role="status" class="small">{{ sending ?? missing }}</span>
                     </div>
                 </div>
             </section>
@@ -189,7 +239,7 @@ function share(song: Song): number | null {
                 <ul v-else>
                     <li v-for="song in songs ?? []" :key="song.id">
                         <div class="title">
-                            <strong>{{ song.title }}</strong><span class="mono soft">{{ clock(song.duration) }}</span>
+                            <strong>{{ song.title }}</strong><span class="mono soft">{{ clock(song.duration) }} · {{ megabytes(song.size) }}</span>
                         </div>
                         <div class="sound">
                             <WaveForm :song="song.id" stem="mix" color="#8a97ad" :height="44" />
@@ -212,10 +262,26 @@ function share(song: Song): number | null {
                         >
                             {{ state(song).action }}
                         </a>
+                        <span :title="busy(song) ? 'Stop its run before deleting it.' : undefined">
+                            <button type="button" class="button quiet delete" :disabled="busy(song)" :aria-label="`Delete ${song.title}`" @click="ask(song)">
+                                Delete
+                            </button>
+                        </span>
                     </li>
                 </ul>
             </section>
         </main>
+        <ModalDialog v-if="doomed" :title="`Delete “${doomed.title}”?`" @close="ask(null)">
+            <p>
+                This removes from this computer its recording, the separated instruments, your answers, the saved versions
+                and the exported tabs. It cannot be undone.
+            </p>
+            <p v-if="refusal" role="alert" class="small">{{ refusal }}</p>
+            <template #actions>
+                <button type="button" class="button" @click="ask(null)">Cancel</button>
+                <button type="button" class="button primary confirm" :disabled="removing" @click="remove">Delete song</button>
+            </template>
+        </ModalDialog>
     </div>
 </template>
 
@@ -299,6 +365,29 @@ input::file-selector-button {
 .options > .row {
     align-items: center;
     gap: 16px;
+}
+.feature {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--raised);
+    font-size: 14px;
+    line-height: 1.4;
+    cursor: pointer;
+}
+.feature input {
+    width: 18px;
+    height: 18px;
+    margin: 2px 0 0;
+    flex: none;
+}
+.feature strong {
+    display: block;
+    font-size: 15px;
+    color: var(--bright);
 }
 h2 {
     font-size: 20px;

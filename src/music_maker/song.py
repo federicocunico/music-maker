@@ -3,11 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from .models import registry
-from .pipeline import Event, Pipeline, Stage
+from .pipeline import Decisions, Event, Pipeline, Stage
 from .project import Project
-from .stages import arrange, consensus, export, lineup, parts, rhythm, separate, techniques, transcribe
+from .stages import (
+    arrange,
+    consensus,
+    export,
+    lead_rhythm,
+    lineup,
+    parts,
+    rhythm,
+    separate,
+    techniques,
+    transcribe,
+)
 from .storage import read_json, write_json
 
 CHECKPOINTS = ("lineup", "rhythm", "parts")
@@ -65,11 +77,33 @@ STAGES = [
     Stage("techniques", techniques.run, version=3, needs=("arrange", "separate")),
 ]
 
+# Added for songs that ask for lead and rhythm guitar apart, and needed by the stages that use it.
+LEAD_RHYTHM = Stage("lead_rhythm", lead_rhythm.run, needs=("separate",))
+
+
+def stages_of(split: bool) -> list[Stage]:
+    """The stages of a song. Without the split they are exactly those songs were always made with."""
+    if not split:
+        return STAGES
+    found = []
+    for stage in STAGES:
+        if stage.name in ("lineup", "parts"):
+            stage = replace(stage, needs=(*stage.needs, LEAD_RHYTHM.name))
+        found.append(stage)
+        if stage.name == "separate":
+            found.append(LEAD_RHYTHM)
+    return found
+
+
+# Every stage a song can have, for finding one by name.
+KNOWN_STAGES = stages_of(True)
+
 # Stages the tab does not need: a song is ready without them.
 OPTIONAL = ("techniques",)
 
 TITLES = {
     "separate": "Separating instruments",
+    "lead_rhythm": "Separating lead and rhythm guitar",
     "lineup": "Finding the lineup",
     "rhythm": "Finding the beat",
     "grid": "Drawing the bars",
@@ -91,6 +125,21 @@ def saved_settings(project: Project) -> dict:
     return read_json(file) if file.exists() else {"mode": "quality", "fallback": False}
 
 
+def set_lead_rhythm(project: Project, on: bool) -> None:
+    """Choose whether lead and rhythm guitar are told apart for this song.
+
+    A change makes the lineup a new question: the saved answers were about other
+    parts. Saved versions of the tab are not touched.
+    """
+    saved = saved_settings(project)
+    if bool(saved.get("lead_rhythm")) == on:
+        return
+    write_json(project.root / "settings.json", {**saved, "lead_rhythm": on})
+    decisions = Decisions(project)
+    for checkpoint in ("lineup", "parts"):
+        decisions.reset(checkpoint)
+
+
 def make_pipeline(
     project: Project,
     mode: str | None = None,
@@ -100,6 +149,7 @@ def make_pipeline(
     """The pipeline for a song. Mode and models stay as last chosen for it."""
     saved = saved_settings(project)
     chosen = {
+        **saved,
         "mode": saved["mode"] if mode is None else mode,
         "fallback": saved["fallback"] if fallback is None else fallback,
     }
@@ -107,4 +157,7 @@ def make_pipeline(
         write_json(project.root / "settings.json", chosen)
     usable = not chosen["fallback"] and registry.muscriptor_access()[0]
     settings = {"mode": chosen["mode"], "engine": "muscriptor" if usable else "fallback"}
-    return Pipeline(project, STAGES, settings, on_event)
+    split = bool(chosen.get("lead_rhythm"))
+    if split:
+        settings["lead_rhythm"] = True
+    return Pipeline(project, stages_of(split), settings, on_event)

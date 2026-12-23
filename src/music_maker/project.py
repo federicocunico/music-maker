@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -30,6 +31,13 @@ class ImportFailed(Exception):
 @dataclass(frozen=True)
 class Project:
     root: Path
+
+    def delete(self) -> None:
+        """Remove the song and everything made from it."""
+        # Renamed first: names with a dot are not listed, so a removal cut short leaves no half a song.
+        gone = self.root.with_name(f".{self.name}-{uuid.uuid4().hex[:8]}.deleted")
+        move_new(self.root, gone)
+        remove_tree(gone)
 
     @property
     def name(self) -> str:
@@ -190,6 +198,13 @@ def find_project(name_or_file: str, workspace: Path) -> Project:
     if re.fullmatch(r"[A-Za-z0-9-]+", name_or_file) and (root / "project.json").exists():
         return Project(root)
     return import_song(Path(name_or_file), workspace)
+
+
+def remove_deleted(workspace: Path) -> None:
+    """Finish removals that were cut short. What cannot be removed now is left for the next time."""
+    for folder in Path(workspace).glob(".*.deleted"):
+        with contextlib.suppress(OSError):
+            remove_tree(folder)
 
 
 def list_projects(workspace: Path) -> list[Project]:

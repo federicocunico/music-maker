@@ -26,6 +26,7 @@ class Question:
 def stage_of(checkpoint: str) -> Stage:
     from .song import STAGES
 
+    # The split changes what lineup and parts need, not how their answers are checked.
     return next(s for s in STAGES if s.checkpoint == checkpoint)
 
 
