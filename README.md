@@ -152,6 +152,19 @@ uv run music-maker run my-song
 
 If you edited an exported file, the new export gets a different name and yours is kept.
 
+### The chords of a tab
+
+`src/music_maker/harmony.py` adds a *Harmony* track to any Guitar Pro 7 or 8 file: one chord per bar, or up to four where the harmony moves, each with its name, diagram and fingering, and rests where the band stops. It works the chords out by rules from the notes of the pitched tracks and, given a song made here, from its stems. The other tracks are left as they are.
+
+```
+uv run python src/music_maker/harmony.py "song.gp"
+uv run python src/music_maker/harmony.py "song.gp" --song workspace/my-song --voicing standard
+```
+
+It writes `song (harmony).gp` and prints the chart; `--replace` writes over the file instead, and a *Harmony* track already at the end is replaced. `--voicing jazz`, the default, uses grips with the root on the sixth or fifth string and no open strings; `standard` uses open and barre chords and drops ninths and other colours. The file needs only NumPy, and librosa for the stems, so it can be copied and used on its own.
+
+On one song checked by hand it found the right root on 86% of the beats with the stems, 83% from the notes alone. Expect mistakes where the transcription is poor, in fills, and in music that does not follow common progressions.
+
 ## Commands
 
 | With make | Without make | |
