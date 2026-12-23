@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { api, type Song } from "../api.ts";
 import { clock, colorOf, downloadState, roughly, songHref, STEM_NAMES, stepFor } from "../common.ts";
+import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import SongStrip from "../components/SongStrip.vue";
@@ -14,6 +15,7 @@ const emit = defineEmits<{ refresh: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);
 const error = ref("");
+const downloading = ref(false);
 
 const job = computed(() => props.song.job);
 const active = computed(() => job.value?.state === "queued" || job.value?.state === "running");
@@ -126,7 +128,11 @@ const stop = () => act(() => api.stop(props.song.id));
                 </ol>
             </section>
             <section class="stems">
-                <h3>{{ stems.length ? "Already separated: listen to each one" : "The instruments will appear here once they are separated" }}</h3>
+                <div class="row title">
+                    <h3>{{ stems.length ? "Already separated: listen to each one" : "The instruments will appear here once they are separated" }}</h3>
+                    <button v-if="stems.length" type="button" class="button" @click="downloading = true">Download</button>
+                </div>
+                <DownloadDialog v-if="downloading" :song="song.id" :stems="stems" @close="downloading = false" />
                 <ul class="stack">
                     <li v-for="s in stems" :key="s.id">
                         <PlayButton
@@ -167,6 +173,14 @@ const stop = () => act(() => api.stop(props.song.id));
 }
 h3 {
     margin-bottom: 12px;
+}
+.title {
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.title h3 {
+    margin-bottom: 0;
 }
 .steps {
     flex: 1 1 340px;

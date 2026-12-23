@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type App, createApp, nextTick, reactive, shallowRef } from "vue";
-import type { Song } from "../api.ts";
+import { api, type Song } from "../api.ts";
 import { playerKey } from "../playback/key.ts";
 import type { Player } from "../playback/player.ts";
 import ListenPage from "./ListenPage.vue";
 
-vi.mock("../api.ts", () => ({ api: { peaks: vi.fn(async () => [0.1, 0.2]) } }));
+vi.mock("../api.ts", () => ({ api: { peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn() } }));
 
 const song = {
     id: "tune",
@@ -60,5 +60,118 @@ describe("a separated instrument while the song is processed", () => {
         expect(box.querySelector(".strip .head")).toBeNull();
         const heads = box.querySelectorAll<HTMLElement>(".stems .head");
         expect([...heads].map((h) => h.style.left)).toEqual(["25%"]);
+    });
+});
+
+const button = (name: string) => [...box.querySelectorAll("button")].find((b) => b.textContent!.trim() === name)!;
+const inputs = (type: string) => [...box.querySelectorAll<HTMLInputElement>(`dialog input[type="${type}"]`)];
+const settled = () => new Promise((done) => setTimeout(done, 0));
+
+async function open() {
+    button("Download").click();
+    await nextTick();
+}
+const confirm = () => box.querySelector<HTMLButtonElement>("dialog button.primary")!;
+
+describe("downloading the instruments", () => {
+    let report: (fraction: number) => void;
+    let finish: (url: string) => void;
+    let fail: (error: Error) => void;
+    let signal: AbortSignal;
+
+    beforeEach(() => {
+        vi.mocked(api.prepareDownload).mockImplementation((_id, _kind, _stems, progress, stop) => {
+            report = progress;
+            signal = stop;
+            return new Promise((done, refuse) => [(finish = done), (fail = refuse)]);
+        });
+    });
+
+    test("every instrument is ticked and no kind is chosen", async () => {
+        await open();
+        expect(inputs("checkbox").map((c) => c.checked)).toEqual([true, true]);
+        expect(inputs("radio").map((r) => r.checked)).toEqual([false, false]);
+    });
+
+    test("the ticked ones are asked for as chosen, with a bar, then fetched", async () => {
+        const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+        await open();
+        inputs("checkbox")[0].click();
+        inputs("radio")[1].click();
+        await nextTick();
+        confirm().click();
+        expect(api.prepareDownload).toHaveBeenCalledWith("tune", "tracks", ["drums"], expect.any(Function), expect.any(AbortSignal));
+        report(0.42);
+        await nextTick();
+        expect(box.querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("42");
+        expect(confirm().disabled).toBe(true);
+        finish("/api/songs/tune/downloads/abc");
+        await settled();
+        expect(clicked).toHaveBeenCalledOnce();
+        expect(box.querySelector("dialog")).toBeNull();
+        clicked.mockRestore();
+    });
+
+    const why = () => confirm().parentElement!.title;
+
+    test("all instruments can be ticked or unticked at once", async () => {
+        await open();
+        const ticked = () => inputs("checkbox").map((c) => c.checked);
+        button("Deselect all").click();
+        await nextTick();
+        expect(ticked()).toEqual([false, false]);
+        expect(button("Deselect all").disabled).toBe(true);
+        button("Select all").click();
+        await nextTick();
+        expect(ticked()).toEqual([true, true]);
+        expect(button("Select all").disabled).toBe(true);
+        expect(inputs("radio").map((r) => r.checked)).toEqual([false, false]);
+    });
+
+    test("a kind must be chosen, and the button says so", async () => {
+        await open();
+        expect(confirm().disabled).toBe(true);
+        expect(why()).toBe("Choose a mix or separate tracks.");
+        inputs("radio")[0].click();
+        await nextTick();
+        expect(confirm().disabled).toBe(false);
+        expect(why()).toBe("");
+    });
+
+    test("nothing ticked cannot be downloaded", async () => {
+        await open();
+        inputs("radio")[0].click();
+        for (const box of inputs("checkbox")) {
+            box.click();
+            await nextTick(); // as between two clicks of a hand
+        }
+        expect(confirm().disabled).toBe(true);
+        expect(why()).toBe("Tick at least one instrument.");
+    });
+
+    test("closing while preparing stops the work and fetches nothing", async () => {
+        const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+        await open();
+        inputs("radio")[0].click();
+        await nextTick();
+        confirm().click();
+        button("Cancel").click();
+        await nextTick();
+        expect(signal.aborted).toBe(true);
+        finish("/late");
+        await settled();
+        expect(clicked).not.toHaveBeenCalled();
+        clicked.mockRestore();
+    });
+
+    test("a failure is said and can be tried again", async () => {
+        await open();
+        inputs("radio")[0].click();
+        await nextTick();
+        confirm().click();
+        fail(new Error("Could not read Bass."));
+        await settled();
+        expect(box.querySelector('dialog [role="alert"]')!.textContent).toBe("Could not read Bass.");
+        expect(confirm().disabled).toBe(false);
     });
 });
