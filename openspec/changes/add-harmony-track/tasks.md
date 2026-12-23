@@ -8,9 +8,9 @@
 
 ## 2. Terminal
 
-- [ ] 2.1 Add `--harmony` and `--voicing jazz|standard` to `music-maker run`; verify with CLI tests for the default, both shapes, and a later run without the options
-- [ ] 2.2 Add `music-maker harmony FILE` with `--song`, `--voicing`, `--output` and `--replace`; verify with CLI tests that the original is unchanged, a last harmony track is replaced, and a Guitar Pro 5 file is refused with a message
-- [ ] 2.3 Describe both in the README's terminal section; verify the commands run as written
+- [x] 2.1 Add `--harmony` and `--voicing jazz|standard` to `music-maker run`; verify with CLI tests for the default, both shapes, and a later run without the options
+- [x] 2.2 Add `music-maker harmony FILE` with `--song`, `--voicing`, `--output` and `--replace`; verify with CLI tests that the original is unchanged, a last harmony track is replaced, and a Guitar Pro 5 file is refused with a message
+- [x] 2.3 Describe both in the README's terminal section; verify the commands run as written
 
 ## 3. Studio
 
