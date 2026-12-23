@@ -134,6 +134,7 @@ class Jobs:
 
     def _follow(self, job: Job) -> None:
         stage_started = told = 0.0
+        later = None  # tells of progress that came too soon after the last time
         for line in job.process.stdout:
             event = json.loads(line)
             now = time.monotonic()
@@ -150,6 +151,11 @@ class Jobs:
                 case "progress":
                     job.fraction, job.message = event["fraction"], event["message"]
                     if now - told < 0.25:
+                        # Told a moment later, not dropped: the next event may be minutes away.
+                        if not (later and later.is_alive()):
+                            later = threading.Timer(told + 0.25 - now, self._changed, [job])
+                            later.daemon = True
+                            later.start()
                         continue
                 case "done":
                     job.download = None

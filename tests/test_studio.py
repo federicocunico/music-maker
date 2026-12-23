@@ -2,6 +2,7 @@
 
 import base64
 import json
+import sys
 import time
 
 import pytest
@@ -17,6 +18,7 @@ from music_maker.project import ImportFailed, Project, import_song
 from music_maker.stages import export
 from music_maker.storage import read_json, write_json
 from music_maker.studio.app import create_app
+from music_maker.studio.jobs import Jobs
 from test_cli import call
 from test_export import needs_node
 
@@ -520,3 +522,25 @@ def test_what_a_cut_short_removal_left_is_removed_at_start(workspace):
     with TestClient(create_app(workspace, WORKER), base_url=HOME):
         assert not left.exists()
         assert other.exists()  # only removals are finished
+
+
+def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
+    """A step may report right after it starts and then work for minutes."""
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "for e in ({'kind': 'start', 'stage': 'notes_mix'},\n"
+        "          {'kind': 'progress', 'fraction': 0.3, 'message': 'whole mix'}):\n"
+        "    print(json.dumps({'stage': 'notes_mix', **e}), flush=True)\n"
+        "sys.stdin.read()\n"
+    )
+    told = []
+    jobs = Jobs([sys.executable, str(worker)], lambda job: told.append(job.fraction))
+    (tmp_path / "song").mkdir()
+    jobs.submit(Project(tmp_path / "song"), "quality", True)
+    deadline = time.monotonic() + 10
+    while 0.3 not in told and time.monotonic() < deadline:
+        time.sleep(0.02)
+    reached = 0.3 in told  # before closing, which tells the page once more
+    jobs.close()
+    assert reached
