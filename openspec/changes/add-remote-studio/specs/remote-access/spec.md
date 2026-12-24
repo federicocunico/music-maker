@@ -55,7 +55,7 @@ The remote door SHALL refuse a request that comes from another website, as the l
 - **THEN** the answer forbids showing it in a frame of another website
 
 ### Requirement: What remote users send is limited
-Through the remote door, a recording SHALL be refused above 500 MB, any other request above 50 MB, and a request that needs no session above 8 KB, while it arrives and not after. A recording longer than 20 minutes SHALL be refused before it is decoded, as a link to one is. A file sent as a recording SHALL be read only as one of the supported kinds of audio, whatever it contains, so that it cannot make the server open other files or addresses.
+Through the remote door, a recording SHALL be refused above 500 MB, a Guitar Pro file above 50 MB, any other request above 8 MB, and a request that needs no session above 8 KB, while it arrives and not after. A recording longer than 20 minutes SHALL be refused before it is decoded, as a link to one is. A file sent as a recording SHALL be read only as one of the supported kinds of audio, whatever it contains, so that it cannot make the server open other files or addresses.
 
 #### Scenario: Too large
 - **WHEN** a remote user sends a recording of 2 GB

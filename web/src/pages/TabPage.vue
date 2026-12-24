@@ -70,11 +70,11 @@ async function load(version: string) {
     error.value = "";
     try {
         // The generated tab is described again: suggestions turned down meanwhile are left out, and
-        // it may have been written again.
+        // it may have been written again. A saved version opens also when that tab is gone.
         const [file, saved, fresh] = await Promise.all([
             api.tab(props.song.id, version),
             version === "generated" ? null : api.version(props.song.id, version),
-            session.value ? api.score(props.song.id) : null,
+            session.value ? api.score(props.song.id).catch((e) => (version === "generated" ? Promise.reject(e) : null)) : null,
         ]);
         if (fresh) {
             info.value = fresh;
@@ -86,7 +86,7 @@ async function load(version: string) {
         const keep = state.value?.track ?? 0;
         session.value = new Session(score, settings, review, { render: (next) => view.value?.draw(next, session.value?.controller.cursor.trackIndex ?? 0) });
         open.value = version;
-        madeFrom = scoreInfo.score;
+        madeFrom = saved?.score ?? scoreInfo.score;
         range.first = range.last = 0;
         session.value.showTrack(Math.min(keep, score.tracks.length - 1));
         view.value!.draw(score, session.value.state.track);

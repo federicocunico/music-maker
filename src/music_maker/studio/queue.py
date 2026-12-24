@@ -649,9 +649,12 @@ def chosen_for(job: Job) -> Settings:
     """What its song is made with. The run itself may settle the models, so it is read again; when
     it cannot be read, what was read last holds, and the others in the queue notice nothing."""
     try:
-        job.chosen = load(job.project)
+        found = load(job.project)
     except (OSError, ValueError, TypeError):
         logger.warning("The settings of %s cannot be read", job.project.name)
+    else:
+        if (job.project.root / "project.json").exists():  # else it was deleted, and these are of no song
+            job.chosen = found
     return job.chosen
 
 

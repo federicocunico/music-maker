@@ -15,7 +15,8 @@ vi.mock("../api.ts", async () => {
     return {
         api: {
             score: vi.fn(async () => info),
-            versions: vi.fn(async () => []),
+            versions: vi.fn(async () => [{ id: "generated" }, { id: "1", outdated: true }]),
+            version: vi.fn(async () => ({ score: "older", review: info })),
             kinds: vi.fn(async () => ({ kinds: [], tunings: [] })),
             save: vi.fn(async () => ({ id: "2" })),
             tab: vi.fn(async () => new alphaTab.exporter.Gp7Exporter().export(score, settings)),
@@ -90,6 +91,24 @@ test("what is saved says which tab it was made from, also when that was written 
     button("Save a version").click();
     await vi.waitFor(() => expect(api.save).toHaveBeenCalledOnce());
     expect(vi.mocked(api.save).mock.calls[0][1]).toMatchObject({ score: "first" });
+});
+
+async function choose(version: string) {
+    const list = box.querySelector<HTMLSelectElement>('select[aria-label="Version"]')!;
+    list.value = version;
+    list.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(list.value).toBe(version));
+}
+
+test("a version made from an earlier tab stays one of that tab, also when the generated one is gone", async () => {
+    vi.mocked(api.score).mockRejectedValueOnce(new Error("There is no tab yet."));
+    await choose("1");
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    key("keydown", document.body, "Digit5", { key: "5" });
+    await nextTick();
+    button("Save a version").click();
+    await vi.waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+    expect(vi.mocked(api.save).mock.calls[0][1]).toMatchObject({ score: "older" });
 });
 
 describe("keys on a focused button", () => {

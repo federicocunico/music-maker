@@ -293,6 +293,9 @@ songs above it; it was worked out afterwards from the measured steps.
 | The same minute | 441 s | 420 s | +5% |
 
 Four runs of one song say that learning works, not how often a time will be right: the *Admin* page counts that.
+The first song after a pause reads the models from the disk again, about 45 seconds more
+for the separation. On a whole song that is 4%; half a minute of music in fast mode took
+146 s where 88 were expected, and the next one 71 where the first had taught 124.
 A run held at most 10.4 GB of graphics memory. Two at once were asked for and did not fit in the 24 GB,
 so how much they slow each other is not known.
 

@@ -8,7 +8,7 @@ import pytest
 from music_maker import song
 from music_maker.project import Project
 from music_maker.storage import read_json, write_json
-from music_maker.studio.queue import Job, Load, Queue, Rules, forecast, next_start
+from music_maker.studio.queue import Job, Load, Queue, Rules, chosen_for, forecast, next_start
 from music_maker.studio.worker import explain
 from music_maker.timing import FILE, Times, Way
 
@@ -374,6 +374,16 @@ def test_a_song_that_cannot_be_read_stops_neither_the_queue_nor_the_next_start(b
     (folder / "queue.json").write_text("")
     b.open()
     assert not b.queue.jobs()
+
+
+def test_a_song_deleted_while_it_runs_keeps_what_it_was_made_with(tmp_path):
+    project = Project(tmp_path / "tune")
+    write_json(project.root / "project.json", {"title": "Tune", "duration": 100.0})
+    write_json(project.root / "settings.json", {"mode": "fast"})
+    job = Job(project)
+    assert chosen_for(job).mode == "fast"
+    project.delete()
+    assert chosen_for(job).mode == "fast"
 
 
 def test_a_run_that_has_just_ended_is_not_taken_up_again(bench, tmp_path):
