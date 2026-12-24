@@ -30,6 +30,7 @@ Out of scope: codes from an authenticator app, sign-in with Google or similar, m
 
 ### Modified Capabilities
 - `stem-listening`: sound reaches remote listeners compressed.
+- `extraction-control`: how many songs run at once is the admin's choice on the server, and one in the local studio.
 
 ## Impact
 
