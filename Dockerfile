@@ -75,8 +75,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --inexact
 COPY tests tests
 COPY scripts scripts
 COPY packaging packaging
-COPY --from=pages /app/web web
-# Changed files are copied in by whichever user runs the container.
-RUN chmod -R a+rwX /app/src /app/tests && chmod a+rwX /app/web && chmod -R a+rwX /app/web/src \
-    && chmod -R a+rwX /app/web/node_modules/.v* && chmod a+rwX /app/web/node_modules
+# Changed files are copied in by whichever user runs the container, and Vite writes beside the pages:
+# also fonts and sounds, which only the owner may replace, so they are left for it to make.
+COPY --from=pages --chmod=777 /app/web web
+RUN chmod -R a+rwX /app/src /app/tests && rm -rf web/public/font web/public/soundfont
 USER app
