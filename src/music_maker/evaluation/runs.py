@@ -21,11 +21,11 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..config import MODES
-from ..pipeline import MANIFEST, Event
+from ..pipeline import MANIFEST, Decisions, Event
 from ..project import Project
 from ..settings import load
 from ..song import make_pipeline, stages_of, to_run
@@ -107,8 +107,14 @@ def prepare(song: Project, config: Config, runs: Path) -> Project:
 
 
 def process(project: Project, config: Config, on_event: Callable[[Event], None]) -> None:
-    """Up to the tab, with the song's own options and answers."""
-    pipeline = to_run(project, on_event, mode=config.mode)
+    """Up to the tab, with the song's own options and answers.
+
+    Only the quality run may choose the models: the others are held against it, so they use its own.
+    """
+    if config.is_base:
+        pipeline = to_run(project, on_event, mode=config.mode)
+    else:
+        pipeline = make_pipeline(project, on_event, mode=config.mode, engine=load(project).models)
     pipeline.settings["tuning"] = config.tuning or None
     pipeline.run(auto=True, until="arrange")
 
@@ -122,9 +128,26 @@ def quality_run(
         steps = {step.stage.name: step.done for step in make_pipeline(song).steps()}
         if load(song).mode == base.mode and all(steps[s] for s in before_the_tab(song)):
             return song
-        song = prepare(song, base, runs)
+        song = made_before(song, base, runs) or prepare(song, base, runs)
     process(song, base, on_event)
     return song
+
+
+def made_before(song: Project, base: Config, runs: Path) -> Project | None:
+    """The quality run of an earlier evaluation, while the song has the same choices and answers."""
+    copy = Project(runs / base.folder / song.root.name)
+    if not (copy.root / "project.json").exists() or copy.info != song.info:
+        return None
+    if Decisions(copy).all() != Decisions(song).all():
+        return None
+    ours, theirs = (replace(load(p), mode=base.mode, engine=None) for p in (song, copy))
+    steps = {step.stage.name: step.done for step in make_pipeline(copy).steps()}
+    if ours != theirs or not all(steps.get(s) for s in before_the_tab(song)):
+        return None
+    remove_tree(copy.root / "reference")  # the one part of a song that is only for the evaluation
+    if (song.root / "reference").exists():
+        link_tree(song.root / "reference", copy.root / "reference")
+    return copy
 
 
 def run(

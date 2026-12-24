@@ -9,7 +9,7 @@ import numpy as np
 from ..audio import read_audio
 from ..grid import Grid, grid_from_json
 from ..pipeline import PROPOSAL, Context
-from ..stems import heard_on, recording
+from ..stems import StemId, heard_on, recording
 from ..storage import read_json, write_json
 from ..types import KINDS, MAX_FRET, TUNINGS
 from .lead_rhythm import LEAD, RHYTHM
@@ -127,7 +127,7 @@ def guitar_questions(passages: list[dict], guitars: list[str], grid: Grid) -> li
                 "reason": "Both guitars seem to play the same notes here, one on each side.",
                 "options": [guitars[0], "both"],
                 "parts": guitars[:2],
-                "listen": ["stages/separate/guitar.wav"],
+                "listen": [recording(StemId.GUITAR)],
             }
         )
     return questions

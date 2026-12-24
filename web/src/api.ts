@@ -1,5 +1,5 @@
 /** The studio server. Every function fails with a message that can be shown.
- * The types say what it answers; contract.test.ts holds real answers against them. */
+ * The types say what it answers; contract.examples.ts holds real answers against them. */
 import type { CHECKPOINTS, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
 
 export interface Stage {
@@ -159,7 +159,8 @@ export interface Question<V> extends AnswerView<V> {
 }
 
 export interface Consequences {
-    stages: { name: string; title: string; again: boolean }[];
+    /** again: not kept; asks: its question may be asked again, if the answer no longer fits. */
+    stages: { name: string; title: string; again: boolean; asks: boolean }[];
     again: boolean;
     seconds: number;
     edited: boolean;

@@ -12,7 +12,6 @@ import numpy as np
 import soundfile as sf
 
 from .. import settings, song
-from ..pipeline import Step
 from ..project import Project
 from ..stages.parts import apply_operations
 from ..stems import STEMS
@@ -39,13 +38,11 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
     job = queue.of(project)
     turns = queue.turns() if turns is None else turns
     turn = turns.get(job) if job else None
-    ready = is_ready(steps)
-    asks = pipeline.ahead(auto=False, steps=steps)[1]
-    waiting = None
-    if not ready and not chosen.auto and not (job and job.active):
-        # A question can be answered once its step has run.
-        waiting = asks if any(s.done and s.stage.checkpoint == asks for s in steps) else None
-    until, question = pipeline.ahead(chosen.auto or (ready and not (job and job.active)), steps)
+    ready, alone = song.is_ready(steps), song.goes_alone(chosen, steps)
+    until, question = pipeline.ahead(alone, steps)
+    # A question can be answered once its step has run.
+    asked = any(s.done and s.stage.checkpoint == question for s in steps)
+    waiting = question if asked and not (job and job.active) else None
     running = job.stage if job and job.state == "running" else None
     if running in until:
         until = until[until.index(running) :]
@@ -61,7 +58,7 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "duration": info["duration"],
         "size": disk_size(project),
         "mode": chosen.mode,
-        "auto": chosen.auto,
+        "auto": alone,
         "stages": [{"name": s.stage.name, "title": s.stage.title, "done": s.done} for s in steps],
         "ready": ready,
         "waiting": waiting,
@@ -79,18 +76,6 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "secondsLeft": round(left),
         "runProgress": run_progress(queue.times, way, info["duration"], job, until, left),
     }
-
-
-def is_ready(steps: list[Step]) -> bool:
-    return all(s.done or s.stage.optional for s in steps)
-
-
-def goes_on_alone(project: Project) -> None:
-    """A finished song with questions nobody answered was made without asking, whatever its
-    settings say: what is done to it next must not stop at them."""
-    steps = song.make_pipeline(project).steps()
-    if is_ready(steps) and any(s.stage.checkpoint and not s.confirmed for s in steps):
-        settings.configure(project, auto=True)
 
 
 def run_progress(

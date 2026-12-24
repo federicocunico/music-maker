@@ -70,7 +70,8 @@ def describe(project: Project) -> dict:
                         }
                     )
     problems = {p["id"] for p in read_json(project.stage_dir("arrange") / "report.json")["problems"]}
-    recorded = heard_on(score["tracks"])
+    answer = checkpoints.load(project, "parts").value
+    recorded = heard_on(answer["parts"], answer["operations"])
     return {
         "score": score_id(project),
         "title": score["title"],

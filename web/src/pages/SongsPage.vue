@@ -144,7 +144,7 @@ function state(song: Song): { text: string; action: string; asks?: boolean } {
         const stage = song.stages.find((s) => s.name === job.stage);
         return { text: stage ? `${stage.title}, ${Math.round(100 * job.fraction)}%` : "Starting", action: "Follow" };
     }
-    if (song.ready) {
+    if (song.ready && !song.waiting) {
         return { text: `Tab ready, ${count(song.doubtful ?? 0, "note")} to check`, action: "Open" };
     }
     if (job?.state === "failed") {

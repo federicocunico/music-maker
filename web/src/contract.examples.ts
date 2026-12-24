@@ -1143,82 +1143,98 @@ export const consequences = {
         {
             "name": "separate",
             "title": "Separating instruments",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "lead_rhythm",
             "title": "Separating lead and rhythm guitar",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "lineup",
             "title": "Finding the lineup",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "rhythm",
             "title": "Finding the beat",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "grid",
             "title": "Drawing the bars",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "notes_mix",
             "title": "Transcribing the mix",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "notes_lineup",
             "title": "Transcribing known instruments",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "notes_shifted",
             "title": "Listening a second time",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "notes_stems",
             "title": "Transcribing the stems",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "drum_hits",
             "title": "Transcribing the drums",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "consensus",
             "title": "Combining the results",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "parts",
             "title": "Assigning notes to parts",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "arrange",
             "title": "Writing the tab",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "export",
             "title": "Exporting",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "harmony",
             "title": "Adding the harmony track",
-            "again": false
+            "again": false,
+            "asks": false
         },
         {
             "name": "techniques",
             "title": "Looking for playing techniques",
-            "again": false
+            "again": false,
+            "asks": false
         }
     ],
     "again": false,

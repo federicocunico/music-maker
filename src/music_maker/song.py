@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from .models import registry
-from .pipeline import Event, Pipeline, Stage
+from .pipeline import Event, Pipeline, Stage, Step
 from .project import Project
 from .settings import ENGINES, Settings, configure, load
 from .stages import (
@@ -176,18 +176,55 @@ def make_pipeline(
 ) -> Pipeline:
     """The pipeline of a song, with what was last chosen for it. ``choices`` are saved first."""
     chosen = configure(project, **choices)
+    if chosen.engine is None and not chosen.fallback:
+        # Made before the models were remembered: whose transcriptions are these?
+        for engine in ENGINES:
+            if heard_with(_pipeline(project, replace(chosen, engine=engine))):
+                chosen = configure(project, engine=engine)
+                break
+    return _pipeline(project, chosen, on_event)
+
+
+def _pipeline(
+    project: Project, chosen: Settings, on_event: Callable[[Event], None] = lambda e: None
+) -> Pipeline:
     return Pipeline(
         project, stages_of(chosen.lead_rhythm, chosen.harmony), pipeline_settings(chosen), on_event
     )
 
 
+def heard_with(pipeline: Pipeline) -> bool:
+    """Whether some transcription of the song was made with the pipeline's models."""
+    return any(step.done for step in pipeline.steps() if "engine" in step.stage.settings)
+
+
 def to_run(project: Project, on_event: Callable[[Event], None] = lambda e: None, **choices) -> Pipeline:
-    """The same, about to run: settles which transcription models are used, and remembers it."""
-    pipeline = make_pipeline(project, on_event, **choices)
-    chosen = load(project)
-    left = [step.stage for step in pipeline.steps() if not step.done]
-    if chosen.fallback or not any("engine" in stage.settings for stage in left):
-        engine = chosen.models  # a finished song keeps its notes, also when the models are out of reach
+    """The same, about to run: settles which transcription models are used, and remembers it.
+
+    A song that has transcriptions keeps their models: others would make them all again, and when
+    the better ones are out of reach, replace good notes with worse ones without a word.
+    """
+    pipeline, chosen = make_pipeline(project, on_event, **choices), load(project)
+    if chosen.fallback or heard_with(pipeline):
+        engine = chosen.models
     else:
         engine = ENGINES[0] if registry.muscriptor_access()[0] else ENGINES[1]
     return make_pipeline(project, on_event, engine=engine)
+
+
+def is_ready(steps: list[Step]) -> bool:
+    return all(s.done or s.stage.optional for s in steps)
+
+
+def goes_alone(chosen: Settings, steps: list[Step]) -> bool:
+    """Whether the song is processed without asking. When nobody has said, a finished song with
+    questions that have no answer was made so."""
+    if chosen.auto is not None:
+        return chosen.auto
+    return is_ready(steps) and any(s.stage.checkpoint and not s.confirmed for s in steps)
+
+
+def before_a_change(project: Project) -> None:
+    """Remember that a song was made without asking: once its answers change, nothing would tell."""
+    if load(project).auto is None and goes_alone(load(project), make_pipeline(project).steps()):
+        configure(project, auto=True)

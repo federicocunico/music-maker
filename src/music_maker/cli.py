@@ -123,7 +123,8 @@ def run_again(project: Project) -> str:
 
     chosen = load(project)
     mode = "" if chosen.mode == MODES[0] else f" --mode {chosen.mode}"
-    return f"music-maker run {project.name}{mode}{' --fallback' if chosen.fallback else ''}"
+    rest = (" --fallback" if chosen.fallback else "") + (" --auto" if chosen.auto else "")
+    return f"music-maker run {project.name}{mode}{rest}"
 
 
 def advance(project: Project, auto: bool = False) -> None:
@@ -379,7 +380,7 @@ def decide(
     from .checkpoints import change, load
     from .edits import EditError
     from .pipeline import Decisions
-    from .song import CHECKPOINTS
+    from .song import CHECKPOINTS, before_a_change
 
     if checkpoint not in CHECKPOINTS:
         raise fail(f"Unknown checkpoint {checkpoint!r}. Use {', '.join(CHECKPOINTS)}.")
@@ -408,6 +409,7 @@ def decide(
     else:
         show(project, checkpoint, value, proposal, problem)
         return
+    before_a_change(project)
     decisions.set(checkpoint, value)
     console.print(f"Saved. Run `{run_again(project)}` to update the tab.")
 

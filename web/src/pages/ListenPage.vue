@@ -29,7 +29,7 @@ const title = computed(() => {
     if (active.value) {
         return stage.value?.title ?? "Starting";
     }
-    if (props.song.ready) {
+    if (props.song.ready && !props.song.waiting) {
         return "The tab is ready";
     }
     if (props.song.waiting) {
@@ -109,7 +109,7 @@ const stop = () => act(() => api.stop(props.song.id));
             <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
             <div v-else class="row">
                 <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">
-                    {{ song.ready ? "Open the tab" : "Answer" }}
+                    {{ song.waiting ? "Answer" : "Open the tab" }}
                 </a>
                 <button v-else type="button" class="button primary" @click="start">Continue</button>
             </div>

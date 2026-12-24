@@ -31,4 +31,4 @@
 
 - [x] 6.1 All tests, lint, types, build and browser tests
 - [x] 6.2 The real songs have the same state as before
-- [ ] 6.3 An independent reviewer tries to break it
+- [x] 6.3 An independent reviewer tries to break it

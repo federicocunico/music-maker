@@ -7,8 +7,7 @@ import ModalDialog from "./ModalDialog.vue";
 const props = defineProps<{ checkpoint: Checkpoint; result: Consequences }>();
 const emit = defineEmits<{ close: []; confirm: [] }>();
 const listens = props.result.stages.some((s) => s.again && s.name.startsWith("notes_"));
-const note = (name: string, again: boolean) =>
-    !again ? "kept" : name === "parts" && props.checkpoint === "lineup" ? "you will be asked again" : "done again";
+const note = (s: Consequences["stages"][number]) => (!s.again ? "kept" : s.asks ? "done again; you may be asked again" : "done again");
 </script>
 
 <template>
@@ -17,7 +16,7 @@ const note = (name: string, again: boolean) =>
         <p v-else>The tab is written again. The recording is not transcribed again, so this takes {{ roughly(result.seconds) }}.</p>
         <ul>
             <li v-for="s in result.stages" :key="s.name" :class="{ again: s.again }">
-                <span>{{ s.title }}</span><span class="small">{{ note(s.name, s.again) }}</span>
+                <span>{{ s.title }}</span><span class="small">{{ note(s) }}</span>
             </li>
         </ul>
         <p v-if="result.edited">

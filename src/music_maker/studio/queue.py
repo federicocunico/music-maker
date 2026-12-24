@@ -221,7 +221,7 @@ class Queue:
             since = time.monotonic() - job.began if job.state == "running" else 0.0
             return self.times.left(way, length_of(job), [RETRY], Now(RETRY, since, job.fraction))
         pipeline, chosen = song.make_pipeline(job.project), load(job.project)
-        until, _ = pipeline.ahead(chosen.auto)
+        until, _ = pipeline.ahead(bool(chosen.auto))
         return self.times.left(way_of(chosen, job.device), length, until, now(job))
 
     def turns(self) -> dict[Job, Turn]:
@@ -545,7 +545,7 @@ def now(job: Job | None) -> Now:
 def uses_card(project: Project) -> bool:
     """Whether a run would do anything on the graphics card."""
     pipeline: Pipeline = song.make_pipeline(project)
-    names, _ = pipeline.ahead(load(project).auto)
+    names, _ = pipeline.ahead(bool(load(project).auto))
     return any(song.KNOWN_STAGES[name].gpu for name in names)
 
 

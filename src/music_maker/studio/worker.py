@@ -64,7 +64,7 @@ def run(root: Path, send) -> None:
     pipeline = to_run(
         project, on_event=lambda e: send(e.kind, stage=e.stage, fraction=e.fraction, message=e.message)
     )
-    outcome = pipeline.run(auto=settings.load(project).auto)
+    outcome = pipeline.run(auto=bool(settings.load(project).auto))
     if outcome.waiting_for:
         send("waiting", checkpoint=outcome.waiting_for)
     else:

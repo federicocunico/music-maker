@@ -11,6 +11,7 @@ from .storage import read_json, write_json
 
 VOICINGS = ("jazz", "standard")
 ENGINES = ("muscriptor", "fallback")
+ANEW = ""
 
 
 class SettingsError(ValueError):
@@ -22,14 +23,15 @@ class Settings:
     mode: str = MODES[0]
     # The freely downloadable models were asked for.
     fallback: bool = False
-    # Accept every proposal without asking.
-    auto: bool = False
+    # Accept every proposal without asking; None when nobody has said (see song.goes_alone).
+    auto: bool | None = None
     # Tell lead and rhythm guitar apart.
     lead_rhythm: bool = False
     # Add a harmony track, with these chord shapes.
     harmony: bool = False
     voicing: str = VOICINGS[0]
-    # The transcription models of the last run; None before one that saved them.
+    # The transcription models of the last run. None: never said, so its steps may tell.
+    # ANEW: to be chosen again at the next run.
     engine: str | None = None
 
     @property
@@ -66,7 +68,7 @@ def configure(project: Project, **choices) -> Settings:
     for name in ("mode", "voicing", "engine"):
         check(name, given.get(name))
     if before.engine == ENGINES[1] and ("mode" in given or given.get("fallback") is False):
-        given.setdefault("engine", None)  # asked for anew, and the better models may be within reach by now
+        given.setdefault("engine", ANEW)  # asked for anew, and the better models may be within reach by now
     chosen = replace(before, **given)
     if chosen != before:
         write_json(project.root / "settings.json", asdict(chosen))

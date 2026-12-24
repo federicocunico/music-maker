@@ -9,19 +9,21 @@ import os
 import shutil
 import threading
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 
 def read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+    # Windows refuses to open a file in the instant it is being replaced.
+    return json.loads(_retry(lambda: path.read_text(encoding="utf-8"), attempts=5, wait=0.02))
 
 
 def write_json(path: Path, data: Any) -> None:
     """Write through a temporary file so a reader never sees half a document."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")  # its own, if two are written at once
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     _retry(lambda: os.replace(tmp, path))
 
@@ -74,13 +76,12 @@ def replace_dir(src: Path, dst: Path) -> None:
     _retry(lambda: os.replace(src, dst))
 
 
-def _retry(action, attempts: int = 20) -> None:
+def _retry(action, attempts: int = 20, wait: float = 0.1) -> Any:
     """Windows briefly locks fresh files (antivirus, indexer); wait for it."""
     for attempt in range(attempts):
         try:
-            action()
-            return
+            return action()
         except PermissionError:
             if attempt == attempts - 1:
                 raise
-            time.sleep(0.1)
+            time.sleep(wait)

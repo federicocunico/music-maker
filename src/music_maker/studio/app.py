@@ -347,9 +347,11 @@ def create_app(
 
     @app.post("/api/songs/{name}/run")
     def run(project: Song, options: RunOptions) -> dict:
+        settings.check("mode", options.mode)
+        settings.check("voicing", options.voicing)
         job = queue.of(project)
         if not (job and job.active):
-            songs.goes_on_alone(project)
+            song.before_a_change(project)
             settings.configure(project, **options.model_dump())
         queue.run(project)
         return songs.summary(project, queue)
@@ -444,7 +446,7 @@ def create_app(
         if checkpoint == "rhythm":
             view["beats"] = [round(float(b), 4) for b in checkpoints.rhythm_grid(project, value).beats]
         else:
-            view["heard"] = stems.heard_on(value["parts"])
+            view["heard"] = stems.heard_on(value["parts"], value.get("operations", ()))
         if checkpoint == "parts":
             view["owners"] = songs.owners(project, value)
         return view
@@ -473,21 +475,31 @@ def create_app(
 
     @app.post("/api/songs/{name}/questions/{checkpoint}/consequences")
     def consequences(project: Song, checkpoint: str, body: Edit) -> dict:
-        """What saving this answer would run again. Nothing is changed."""
+        """What the next run would do with this answer. Nothing is changed.
+
+        Whether a later answer still fits is known only when its question is made again, so for
+        those the page says that they may be asked again.
+        """
         found = question(project, checkpoint)
         checkpoints.verify(checkpoint, body.value, found.proposal)
         pipeline, chosen = song.make_pipeline(project), settings.load(project)
         answers = {**Decisions(project).all(), checkpoint: body.value}
-        both = zip(pipeline.steps(), pipeline.steps(answers), strict=True)
-        stages = [
-            {"name": now.stage.name, "title": now.stage.title, "again": now.done and not then.done}
-            for now, then in both
-        ]
-        again = [s["name"] for s in stages if s["again"]]
-        seconds = queue.times.left(way_of(chosen, None), project.info["duration"], again)
+        steps, after = pipeline.steps(), pipeline.steps(answers)
+        alone = song.goes_alone(chosen, steps)
+        until, _ = pipeline.ahead(alone, after)
+        seconds = queue.times.left(way_of(chosen, None), project.info["duration"], until)
         return {
-            "stages": stages,
-            "again": bool(again),
+            "stages": [
+                {
+                    "name": then.stage.name,
+                    "title": then.stage.title,
+                    "again": not then.done,
+                    "asks": bool(then.stage.checkpoint) and not then.done and not alone,
+                }
+                for then in after
+            ],
+            # Work already done is lost, so the page asks first.
+            "again": any(now.done and not then.done for now, then in zip(steps, after, strict=True)),
             "seconds": round(seconds),
             "edited": bool([v for v in review.versions(project) if v["id"] != review.GENERATED]),
         }
@@ -497,7 +509,7 @@ def create_app(
         not_running(project)
         found = question(project, checkpoint)
         checkpoints.verify(checkpoint, body.value, found.proposal)
-        songs.goes_on_alone(project)
+        song.before_a_change(project)
         Decisions(project).set(checkpoint, body.value)
         announce(project)
         return songs.summary(project, queue)

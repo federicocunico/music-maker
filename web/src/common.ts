@@ -134,7 +134,7 @@ export function stepFor(song: Song): Step {
     if (song.job?.state === "queued" || song.job?.state === "running") {
         return "listen";
     }
-    return song.ready ? "tab" : (song.waiting ?? "listen");
+    return song.waiting ?? (song.ready ? "tab" : "listen");
 }
 
 /** A question can be opened once its stage has proposed an answer. */

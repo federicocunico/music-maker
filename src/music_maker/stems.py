@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -53,15 +54,18 @@ def of_kind(kind: str) -> StemId:
     return StemId(max(stems, key=stems.get))
 
 
-def heard_on(parts: list[dict]) -> dict[str, StemId]:
+def heard_on(parts: list[dict], operations: Sequence[dict] = ()) -> dict[str, StemId]:
     """The stem on which each part of a lineup is heard, by part.
 
     A part cut from a stem has its own only while all of its siblings, and no other
     part of that kind, are in the lineup. Otherwise its notes come from the whole stem.
+    So they do when the answer about the parts merges one into another; one that is
+    only left out of the tab changes nothing for the others.
     """
+    merged = {o["part"] for o in operations if o["op"] == "merge"}
     found = {}
     for part in parts:
-        same = {p["id"] for p in parts if p["kind"] == part["kind"]}
+        same = {p["id"] for p in parts if p["kind"] == part["kind"] and p["id"] not in merged}
         own = STEMS.get(part["id"])
         siblings = {
             name for name, stem in STEMS.items() if own and own.part_of and stem.part_of == own.part_of
