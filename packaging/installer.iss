@@ -67,8 +67,9 @@ const
 
 function RuntimeMissing: Boolean;
 begin
-  { PyTorch needs this file, and neither PyTorch nor Python brings it. }
-  Result := not FileExists(ExpandConstant('{sys}\msvcp140.dll')) or not FileExists(ExpandConstant('{sys}\vcruntime140_1.dll'));
+  { PyTorch needs these files, and neither PyTorch nor Python brings them. With "sys" this 32-bit
+    installer looks into the folder for 32-bit programs, where the second one never is. }
+  Result := not FileExists(ExpandConstant('{sysnative}\msvcp140.dll')) or not FileExists(ExpandConstant('{sysnative}\vcruntime140_1.dll'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
