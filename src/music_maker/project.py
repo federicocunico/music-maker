@@ -15,6 +15,14 @@ from pathlib import Path
 from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 
 AUDIO_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
+# ffmpeg goes by the content of a file, whatever its name. A playlist would make it open other
+# files, or addresses, so only formats that hold their sound themselves are read.
+READ_ONLY_SOUND = [
+    "-format_whitelist",
+    "mp3,wav,w64,flac,ogg,mov,aac,aiff,matroska",
+    "-protocol_whitelist",
+    "file",
+]
 
 
 class ImportFailed(Exception):
@@ -90,6 +98,7 @@ def probe_duration(path: Path) -> float:
         "ffprobe",
         "-v",
         "error",
+        *READ_ONLY_SOUND,
         "-select_streams",
         "a:0",
         "-show_entries",
@@ -98,7 +107,7 @@ def probe_duration(path: Path) -> float:
         "json",
         str(path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    result = _program(cmd, 120)
     data = json.loads(result.stdout or "{}") if result.returncode == 0 else {}
     if not data.get("streams"):
         said, reason = result.stderr.strip(), "no audio stream found"
@@ -110,8 +119,21 @@ def probe_duration(path: Path) -> float:
     return float(data["format"].get("duration", 0))
 
 
-def import_song(source: Path, workspace: Path) -> Project:
-    """Create a project for an audio file, or return the one it already has."""
+def _program(cmd: list[str], seconds: int) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds
+        )
+    except subprocess.TimeoutExpired:
+        raise ImportFailed(f"{cmd[0]} did not finish reading the recording.") from None
+
+
+def import_song(source: Path, workspace: Path, longest: float | None = None) -> Project:
+    """Create a project for an audio file, or return the one it already has.
+
+    ``longest`` is the most seconds accepted. What a file says of its length may be wrong, so
+    decoding stops there too.
+    """
     source = Path(source)
     if not source.is_file():
         raise ImportFailed(f"File not found: {source}")
@@ -125,7 +147,11 @@ def import_song(source: Path, workspace: Path) -> Project:
     if made:
         return Project(root)
 
-    probe_duration(source)
+    too_long = f"is longer than {longest / 60:.0f} minutes" if longest else ""
+    if longest and probe_duration(source) > longest:
+        raise ImportFailed(f"{source} {too_long}", f"it {too_long}")
+    if not longest:
+        probe_duration(source)
     tmp = workspace / f".{slug}-{uuid.uuid4().hex[:8]}.tmp"  # its own, if the song is imported twice at once
     (tmp / "audio").mkdir(parents=True)
     try:
@@ -138,8 +164,10 @@ def import_song(source: Path, workspace: Path) -> Project:
             "-v",
             "error",
             "-xerror",
+            *READ_ONLY_SOUND,
             "-i",
             str(source),
+            *([] if longest is None else ["-t", str(longest + 1)]),
             "-map",
             "0:a:0",
             "-ac",
@@ -150,7 +178,7 @@ def import_song(source: Path, workspace: Path) -> Project:
             "pcm_s16le",
             str(mix),
         ]
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        result = _program(cmd, 1800)
         if result.returncode != 0 or not mix.exists():
             said = result.stderr.strip()
             raise ImportFailed(
@@ -161,6 +189,8 @@ def import_song(source: Path, workspace: Path) -> Project:
         if duration < 1:
             short = "contains less than one second of audio"
             raise ImportFailed(f"{source} {short}", f"it {short}")
+        if longest and duration > longest:
+            raise ImportFailed(f"{source} {too_long}", f"it {too_long}")
         write_json(
             tmp / "project.json",
             {"title": source.stem, "audio": audio, "sha256": digest, "duration": duration},

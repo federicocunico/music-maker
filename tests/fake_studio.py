@@ -45,11 +45,9 @@ def work() -> None:
     worker.main()
 
 
-def serve(workspace: Path, port: int) -> None:
-    import uvicorn
-
+def songs_to_add(workspace: Path) -> None:
+    """Recordings beside the workspace, for the tests to add."""
     from music_maker.audio import write_audio
-    from music_maker.studio.app import create_app
     from music_maker.timing import Times
 
     # The stand-ins take no time. Learned as this computer's speed, that would leave every
@@ -59,6 +57,14 @@ def serve(workspace: Path, port: int) -> None:
     workspace.mkdir(parents=True, exist_ok=True)
     for name in ("Tune", "Slow", "Broken", "Download"):
         write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)
+
+
+def serve(workspace: Path, port: int) -> None:
+    import uvicorn
+
+    from music_maker.studio.app import create_app
+
+    songs_to_add(workspace)
     uvicorn.run(create_app(workspace, WORKER), host="127.0.0.1", port=port, log_level="warning")
 
 

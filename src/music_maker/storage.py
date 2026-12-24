@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -35,6 +36,9 @@ class Kept:
 
         with kept.changing() as data:
             data["name"] = "value"
+
+    ``data`` is what was last written, and is never changed in place: whoever reads it needs no
+    lock, and a change that fails leaves no trace.
     """
 
     def __init__(self, path: Path, new: Any):
@@ -44,8 +48,10 @@ class Kept:
     @contextlib.contextmanager
     def changing(self) -> Iterator[Any]:
         with self.lock:
-            yield self.data
-            write_json(self.path, self.data)
+            data = copy.deepcopy(self.data)
+            yield data
+            write_json(self.path, data)
+            self.data = data
 
 
 def sha256_file(path: Path) -> str:
@@ -59,6 +65,16 @@ def sha256_file(path: Path) -> str:
 def fingerprint(data: Any) -> str:
     text = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def folder_size(folder: Path) -> int:
+    """Bytes taken by all the files in a folder."""
+    total = 0
+    for where, _, files in os.walk(folder):
+        for name in files:
+            with contextlib.suppress(FileNotFoundError):  # a run replaces its files as it goes
+                total += os.lstat(os.path.join(where, name)).st_size
+    return total
 
 
 def remove_tree(path: Path) -> None:

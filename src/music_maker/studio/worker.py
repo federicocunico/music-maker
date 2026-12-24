@@ -36,7 +36,8 @@ def main() -> None:
         run(root, send) if bars is None else transcribe(root, bars, send)
     except Exception as e:
         traceback.print_exc()
-        send("error", message=explain(e))
+        known = explain(e)
+        send("error", message=known or f"{type(e).__name__}: {e}", unexpected=known is None)
         sys.exit(1)
 
 
@@ -108,8 +109,8 @@ def card_memory() -> dict:
         return {}  # still being imported
 
 
-def explain(error: Exception) -> str:
-    """A reason the user can act on."""
+def explain(error: Exception) -> str | None:
+    """A reason the user can act on; None for what nobody foresaw."""
     from ..refine.retry import RetryProblem
     from ..stages.export import ExportFailed
 
@@ -122,7 +123,7 @@ def explain(error: Exception) -> str:
         return str(error)
     if isinstance(error, OSError) and error.errno == 28:
         return "The disk is full. Free some space, then continue. Finished steps are kept."
-    return f"{type(error).__name__}: {error}"
+    return None
 
 
 if __name__ == "__main__":

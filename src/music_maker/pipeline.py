@@ -213,7 +213,7 @@ class Pipeline:
 
     def _is_complete(self, stage: Stage, expected: str) -> bool:
         try:
-            return read_json(self.project.stage_dir(stage.name) / MANIFEST)["fingerprint"] == expected
+            return read_json(self.project.stage_dir(stage.name) / MANIFEST).get("fingerprint") == expected
         except (FileNotFoundError, PermissionError):
             return False  # missing, or being replaced at this moment by a run in progress
 

@@ -15,7 +15,7 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
-from .config import MODES, shown, workspace_dir
+from .config import MODES, in_container, shown, workspace_dir
 from .project import ImportFailed, Project, find_project, list_projects
 from .storage import read_json, remove_tree
 
@@ -474,6 +474,77 @@ def studio(
         serve(workspace_dir(), port, browser, dev, console.print, host)
     except StudioError as e:
         raise fail(str(e)) from None
+
+
+@app.command()
+def server(
+    port: Annotated[int, typer.Option(help="Port of the local door, for this computer.")] = 4310,
+    remote_port: Annotated[int, typer.Option(help="Port of the remote door, for the tunnel.")] = 4320,
+    browser: Annotated[bool, typer.Option(help="Open the page in the browser.")] = True,
+    host: Annotated[
+        str,
+        typer.Option(
+            envvar="MUSIC_MAKER_HOST", help="Address to listen on; the default is this computer only."
+        ),
+    ] = "127.0.0.1",
+) -> None:
+    """Open the studio to invited people too, who sign in at a second door."""
+    from .studio.serve import HOST, StudioError, serve_everyone
+
+    if host != HOST and not in_container():
+        raise fail("The server listens on this computer only. `music-maker funnel on` opens it to others.")
+    try:
+        serve_everyone(workspace_dir(), port, remote_port, browser, console.print, host)
+    except StudioError as e:
+        raise fail(str(e)) from None
+
+
+@app.command("server-password")
+def server_password() -> None:
+    """Set the admin's password. The server must be closed."""
+    from .studio.accounts import ADMIN, LONG, Accounts, Refused
+    from .studio.serve import StudioError, alone
+    from .studio.server import FOLDER, Log
+
+    if not interactive():
+        raise fail("Run this in a terminal: the password is typed, never given on the command line.")
+    try:
+        with alone(workspace_dir()):
+            password = typer.prompt(f"New password for {ADMIN}", hide_input=True, confirmation_prompt=True)
+            folder = workspace_dir() / FOLDER
+            Accounts(folder).set_admin_password(password)
+            Log(folder / "log.jsonl").add(ADMIN, "changed the password")
+    except (StudioError, Refused) as e:
+        raise fail(str(e)) from None
+    console.print("Saved.")
+    if len(password) < LONG:
+        console.print(
+            f"It has fewer than {LONG} characters, so {ADMIN} can use it on this computer only. "
+            "Set a longer one to sign in from elsewhere."
+        )
+
+
+@app.command()
+def funnel(
+    what: Annotated[str, typer.Argument(help="on, or off.")],
+    port: Annotated[int, typer.Option(help="Port of the local door.")] = 4310,
+    remote_port: Annotated[int, typer.Option(help="Port of the remote door.")] = 4320,
+) -> None:
+    """Put the server's remote door on the internet with Tailscale Funnel, or take it off."""
+    from .studio import online
+
+    if what not in ("on", "off"):
+        raise fail("Say on or off.")
+    try:
+        if what == "off":
+            online.off()
+            console.print("The server is not on the internet any more.")
+            return
+        address = online.on(remote_port)
+        online.tell(workspace_dir(), address, port)
+    except online.NotOnline as e:
+        raise fail(str(e)) from None
+    console.print(f"Online at [bold]{address}[/]. The first time, it may take ten minutes to answer.")
 
 
 @app.command("harmony")

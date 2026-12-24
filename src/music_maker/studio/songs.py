@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import contextlib
-import os
+import copy
 import time
 from functools import lru_cache
 from pathlib import Path
@@ -15,29 +14,22 @@ from .. import settings, song
 from ..project import Project
 from ..stages.parts import apply_operations
 from ..stems import STEMS
-from ..storage import read_json
+from ..storage import folder_size, read_json
 from ..timing import Times, Way
 from .queue import Job, Queue, Turn, now, way_of
-
-
-def disk_size(project: Project) -> int:
-    """Bytes taken by all the files of a song."""
-    total = 0
-    for folder, _, files in os.walk(project.root):
-        for name in files:
-            with contextlib.suppress(FileNotFoundError):  # a run replaces its files as it goes
-                total += os.lstat(os.path.join(folder, name)).st_size
-    return total
 
 
 def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None) -> dict:
     """``turns`` saves asking the queue again for each song of a list."""
     info = project.info
-    pipeline, chosen = song.make_pipeline(project), settings.load(project)
-    steps = pipeline.steps()
     job = queue.of(project)
     turns = queue.turns() if turns is None else turns
     turn = turns.get(job) if job else None
+    # As it is now, before the files are read: a run that stops at a question meanwhile
+    # would be told as stopped, but at no question.
+    job = copy.copy(job)
+    pipeline, chosen = song.make_pipeline(project), settings.load(project)
+    steps = pipeline.steps()
     ready, alone = song.is_ready(steps), song.goes_alone(chosen, steps)
     until, question = pipeline.ahead(alone, steps)
     # A question can be answered once its step has run.
@@ -56,7 +48,7 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "title": info["title"],
         "url": info.get("url"),  # only for a song added from a link
         "duration": info["duration"],
-        "size": disk_size(project),
+        "size": folder_size(project.root),
         "mode": chosen.mode,
         "auto": alone,
         "stages": [{"name": s.stage.name, "title": s.stage.title, "done": s.done} for s in steps],
@@ -152,8 +144,11 @@ def _peaks(file: str, _changed: int, start: float, end: float | None, points: in
         first = min(max(0, int(start * f.samplerate)), f.frames)
         last = f.frames if end is None else min(f.frames, max(first, int(end * f.samplerate)))
         f.seek(first)
-        loud = np.abs(f.read(last - first, dtype="int16", always_2d=True).astype(np.int32)).max(axis=1)
-    if len(loud) == 0:
+        # In blocks: at once, a song of 20 minutes would take 600 MB.
+        blocks = f.blocks(1 << 20, frames=last - first, dtype="int16", always_2d=True) if last > first else ()
+        parts = [np.abs(b.astype(np.int32)).max(axis=1).astype(np.uint16) for b in blocks]
+    if not parts:
         return (0.0,) * points
+    loud = np.concatenate(parts)
     edges = np.linspace(0, len(loud), points, endpoint=False).astype(int)
     return tuple(np.round(np.maximum.reduceat(loud, edges) / 32768, 3).tolist())

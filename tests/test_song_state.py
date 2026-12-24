@@ -49,7 +49,7 @@ class Studio:
         app = create_app(project.root.parent)
         self.client, self.url = TestClient(app, base_url="http://localhost"), f"/api/songs/{project.name}"
         self.ran: list[str] = []
-        app.state.queue.run = lambda p: self.ran.extend(process(p).ran) or Job(p)
+        app.state.queue.run = lambda p, owner: self.ran.extend(process(p).ran) or Job(p)
 
     def get(self, path=""):
         answer = self.client.get(self.url + path)

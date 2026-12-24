@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import zipfile
+import zlib
 from pathlib import Path
 
 import mido
@@ -17,6 +19,7 @@ from ..quantize import TICKS
 from ..storage import read_json, sha256_file, write_json
 
 TICKS_PER_BEAT = 480
+UNPACKED = 300 * 10**6  # bytes a Guitar Pro file may take once unpacked, its recording included
 # Each result and what its published name adds to the title.
 FILES = {"song.gp": "", "song-no-audio.gp": " (no audio)", "song.mid": ""}
 
@@ -56,8 +59,13 @@ def embedded_audio(project: Project, folder: Path) -> Path:
 
 
 def node(*args: object) -> str:
-    cmd = ["node", str(EXPORTER / "export.mjs"), *map(str, args)]
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    cmd = ["node", "--max-old-space-size=1024", str(EXPORTER / "export.mjs"), *map(str, args)]
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300
+        )
+    except subprocess.TimeoutExpired:
+        raise ExportFailed("The exporter did not finish.") from None
     if result.returncode:
         lines = [
             line for line in result.stderr.splitlines() if "Error" in line
@@ -71,7 +79,29 @@ def write_gp(score_file: Path, out: Path, audio: Path | None) -> None:
 
 
 def read_gp(path: Path) -> dict:
+    check_unpacked(path)
     return json.loads(node("read", path))
+
+
+def check_unpacked(path: Path) -> None:
+    """Refuse a Guitar Pro file that is small only because it is packed: it would take all the memory."""
+    with path.open("rb") as f:
+        head = f.read(8)
+    if head.startswith(b"BCFZ"):  # Guitar Pro 6: the size it unpacks to comes first
+        if int.from_bytes(head[4:8], "little") > UNPACKED:
+            raise ExportFailed("This Guitar Pro file is too large.")
+    elif head.startswith(b"PK"):
+        left = UNPACKED
+        try:
+            with zipfile.ZipFile(path) as z:
+                for entry in z.infolist():
+                    with z.open(entry) as packed:  # counted, because a file can lie about its size
+                        while chunk := packed.read(1 << 20):
+                            left -= len(chunk)
+                            if left < 0:
+                                raise ExportFailed("This Guitar Pro file is too large.")
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, EOFError):
+            raise ExportFailed("This Guitar Pro file is damaged.") from None
 
 
 def compare(score: dict, found: dict, with_audio: bool) -> list[str]:

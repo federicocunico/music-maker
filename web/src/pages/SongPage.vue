@@ -26,15 +26,17 @@ const player = shallowRef<Player | null>(null);
 provide(playerKey, player);
 
 function take(next: Song) {
-    const before = song.value?.job?.state;
+    const before = song.value;
     song.value = next;
     player.value ??= new Player(next.duration);
     for (const stem of ["mix", ...(next.stems ?? []).map((s) => s.id)]) {
         player.value.file(stem, api.audioUrl(next.id, stem));
     }
-    // The run just stopped for a question or finished: show it.
+    // The run just stopped for a question or finished: show it. A quick one may go from one question
+    // to the next without being seen at work.
     const now = next.job?.state;
-    if (step.value === "listen" && before && before !== now && (now === "waiting" || now === "finished")) {
+    const moved = before?.job && (before.job.state !== now || before.waiting !== next.waiting);
+    if (step.value === "listen" && moved && (now === "waiting" || now === "finished")) {
         go(songHref(next.id, stepFor(next)));
     }
 }

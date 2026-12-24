@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import threading
 import time
@@ -28,6 +29,11 @@ from . import computer
 DAY = 24 * 60 * 60
 STATES = ("queued", "running", "waiting", "finished", "failed", "stopped")
 OWNER = "admin"
+# Ctrl+C reaches every process of the terminal. A worker that died of it before the queue was
+# closed would count as a run that failed, and not go on at the next start.
+APART = (
+    {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+)
 
 
 @dataclass(eq=False)
@@ -50,6 +56,7 @@ class Job:
     fraction: float = 0.0
     message: str = ""
     error: str | None = None
+    unexpected: bool = False  # nobody foresaw the error, so it says little to who reads it
     device: str | None = None  # "cuda" or "cpu", told by the worker
     download: dict | None = None  # a model being downloaded: name, done, total, checking
     seconds: dict[str, float] = field(default_factory=dict)  # finished steps of this run
@@ -433,6 +440,7 @@ class Queue:
                 stdout=subprocess.PIPE,
                 stderr=errors,
                 encoding="utf-8",
+                **APART,
             )
         job.expected = self.turns()[job].ends
 
@@ -456,6 +464,7 @@ class Queue:
         finally:
             end(job.process)
         if job.state == "running":
+            job.unexpected = True
             job.state = "failed"
             job.error = (
                 f"The run ended unexpectedly. The details are in {shown(job.project.root / 'run.log')}."
@@ -512,6 +521,7 @@ class Queue:
                 case "waiting" | "finished":
                     job.state, job.stage = event["kind"], None
                 case "error":
+                    job.unexpected = event.get("unexpected", False)
                     job.state, job.error = "failed", event["message"]
                 case _:
                     continue
