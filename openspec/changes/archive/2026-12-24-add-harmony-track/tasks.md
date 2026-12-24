@@ -20,7 +20,7 @@
 
 ## 4. Real songs
 
-- [ ] 4.1 Run both songs in the workspace with the feature on, open their tabs in Guitar Pro 8, and compare the chords of `6-pacco` with the chart made by hand; verify by recording the agreement and what was wrong in `docs/evaluation.md`
+- [ ] 4.1 Run both songs in the workspace with the feature on, open their tabs in Guitar Pro 8, and compare the chords of `6-pacco` with the chart made by hand; verify by recording the agreement and what was wrong in `docs/evaluation.md` (Not done: the user archived the change on 24 December 2026 without this check in Guitar Pro)
 
 ## Workflow follow-up
 

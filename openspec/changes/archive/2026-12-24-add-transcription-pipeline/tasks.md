@@ -53,4 +53,4 @@
 
 - [x] 8.1 Run the sample song in guided and automatic modes from a fresh clone; verify both produce a readable `.gp`, and record times and peak GPU memory in the README
 - [x] 8.2 Change the bass tuning and the first downbeat after export; verify separation and transcription are reused
-- [ ] 8.3 Open the exported file in Guitar Pro or another independent reader and listen against the recording; record compatibility problems found
+- [ ] 8.3 Open the exported file in Guitar Pro or another independent reader and listen against the recording; record compatibility problems found (Not done: the user archived the change on 24 December 2026 without this check in Guitar Pro)
