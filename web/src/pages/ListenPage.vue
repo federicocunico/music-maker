@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type Song } from "../api.ts";
-import { clock, colorOf, downloadState, roughly, songHref, STEM_NAMES, stepFor } from "../common.ts";
+import { clock, colorOf, downloadState, once, roughly, songHref, stepFor } from "../common.ts";
 import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
@@ -20,7 +20,7 @@ const downloading = ref(false);
 const job = computed(() => props.song.job);
 const active = computed(() => job.value?.state === "queued" || job.value?.state === "running");
 const stage = computed(() => props.song.stages.find((s) => s.name === job.value?.stage));
-const stems = computed(() => (props.song.stems ?? []).filter((s) => s.active));
+const stems = computed(() => once((props.song.stems ?? []).filter((s) => s.active)));
 
 const title = computed(() => {
     if (job.value?.state === "queued") {
@@ -136,18 +136,18 @@ const stop = () => act(() => api.stop(props.song.id));
                 <ul class="stack">
                     <li v-for="s in stems" :key="s.id">
                         <PlayButton
-                            :name="STEM_NAMES[s.id]"
+                            :name="s.name"
                             :color="colorOf(s.kind)"
                             :on="solo.playing(s.id)"
                             :busy="player.state.loading.includes(s.id)"
                             @click="solo.toggle(s.id, [s.id])"
                         />
-                        <span class="name">{{ STEM_NAMES[s.id] }}</span>
+                        <span class="name">{{ s.name }}</span>
                         <div class="sound">
                             <StemWave
                                 :song="song.id"
                                 :stem="s.id"
-                                :name="STEM_NAMES[s.id]"
+                                :name="s.name"
                                 :chosen="solo.current.value === s.id"
                                 :color="colorOf(s.kind)"
                                 :height="36"

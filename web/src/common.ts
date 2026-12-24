@@ -114,15 +114,8 @@ export function reached(song: Song, step: Step): boolean {
     return step === "tab" ? song.ready : song.stages.some((s) => s.name === step && s.done);
 }
 
-export const STEM_NAMES: Record<string, string> = {
-    guitar: "Guitar",
-    lead_guitar: "Lead guitar",
-    rhythm_guitar: "Rhythm guitar",
-    bass: "Bass",
-    drums: "Drums",
-    lead_vocals: "Voice",
-    backing_vocals: "Backing vocals",
-    other: "Everything else",
-    piano: "Piano",
-    mix: "Whole recording",
-};
+/** A split instrument once: its parts when more than one is there, else the whole. */
+export function once<T extends { id: string; part_of: string | null }>(stems: T[]): T[] {
+    const parts = (id: string) => stems.filter((s) => s.part_of === id).length;
+    return stems.filter((s) => (s.part_of ? parts(s.part_of) > 1 : parts(s.id) < 2));
+}

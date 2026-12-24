@@ -7,10 +7,11 @@ import numpy as np
 from ..audio import ACTIVITY_HOP, AUDIBLE_DB, loudness, read_audio, write_audio
 from ..models import lead_rhythm as model
 from ..pipeline import Context
+from ..stems import StemId
 from ..storage import write_json
 from .separate import describe
 
-LEAD, RHYTHM = "lead_guitar", "rhythm_guitar"
+LEAD, RHYTHM = StemId.LEAD_GUITAR, StemId.RHYTHM_GUITAR
 # Both must carry the guitar for this long to be two parts. Less is taken for leakage.
 MIN_SECONDS = 10.0
 # A track "carries the guitar" where it is at most this much quieter than the whole guitar track.
@@ -18,7 +19,7 @@ WITHIN_DB = 6.0
 
 
 def run(ctx: Context) -> None:
-    guitar, rate = read_audio(ctx.stage("separate") / "guitar.wav")
+    guitar, rate = read_audio(ctx.stage("separate") / f"{StemId.GUITAR}.wav")
     if (loudness(guitar, rate) > AUDIBLE_DB).any():
         ctx.report(0.0, "lead and rhythm guitar")
         lead, rhythm = model.split(guitar, rate, lambda done: ctx.report(done, "lead and rhythm guitar"))

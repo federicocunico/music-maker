@@ -3,7 +3,7 @@
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import { api, type Kinds, type ScoreInfo, type Song, type Version } from "../api.ts";
-import { base64, clock, colorOf, count, go, guard, STEM_NAMES } from "../common.ts";
+import { base64, clock, colorOf, count, go, guard, once } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import SongStrip from "../components/SongStrip.vue";
@@ -188,8 +188,7 @@ async function act(what: "save" | "export") {
 
 const channel = (id: string, name: string, color: string, volume: number, mute: boolean): Channel => ({ id, name, color, volume, solo: false, mute });
 // Lead and rhythm together are the guitar track, so with them it would sound twice.
-const apart = (props.song.stems ?? []).some((s) => s.id === "lead_guitar" && s.active);
-const recording = reactive((props.song.stems ?? []).filter((s) => s.active && !(apart && s.id === "guitar")).map((s) => channel(s.id, STEM_NAMES[s.id], colorOf(s.kind), 80, false)));
+const recording = reactive(once((props.song.stems ?? []).filter((s) => s.active)).map((s) => channel(s.id, s.name, colorOf(s.kind), 80, false)));
 const tabChannels = reactive(new Map<string, Channel>());
 const tab = computed(() =>
     (state.value?.tracks ?? []).map((t) => {

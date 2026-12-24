@@ -2,11 +2,12 @@
 /** Choosing which separated instruments to take away, and how, then waiting for the file. */
 import { computed, onUnmounted, ref } from "vue";
 import { api } from "../api.ts";
-import { colorOf, STEM_NAMES } from "../common.ts";
+import type { Stem } from "../api.ts";
+import { colorOf } from "../common.ts";
 import ModalDialog from "./ModalDialog.vue";
 import ProgressBar from "./ProgressBar.vue";
 
-const props = defineProps<{ song: string; stems: { id: string; kind: string }[] }>();
+const props = defineProps<{ song: string; stems: Stem[] }>();
 const emit = defineEmits<{ close: [] }>();
 
 const KINDS = [
@@ -67,7 +68,7 @@ onUnmounted(() => waiting?.abort());
             <label v-for="s in stems" :key="s.id" class="row">
                 <input v-model="chosen" type="checkbox" :value="s.id" />
                 <span class="swatch" :style="{ background: colorOf(s.kind) }" />
-                {{ STEM_NAMES[s.id] }}
+                {{ s.name }}
             </label>
         </fieldset>
         <fieldset class="kinds" :disabled="fraction !== null">

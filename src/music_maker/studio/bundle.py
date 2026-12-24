@@ -14,17 +14,10 @@ import numpy as np
 
 from ..audio import read_audio, write_audio
 from ..project import Project
+from ..stems import STEMS
 from ..storage import remove_tree
+from . import songs
 
-NAMES = {
-    "guitar": "Guitar",
-    "bass": "Bass",
-    "drums": "Drums",
-    "lead_vocals": "Voice",
-    "backing_vocals": "Backing vocals",
-    "other": "Everything else",
-    "piano": "Piano",
-}
 BITRATE = "320k"
 PEAK = 0.98  # a louder mix is lowered to this, which leaves room for what MP3 adds
 
@@ -46,14 +39,19 @@ def make(
 ) -> Path:
     """A "mix" or the "tracks" of these stems, in a new folder of the workspace. Progress goes from 0 to 1."""
     folder = project.root.parent / f".stems-{uuid.uuid4().hex}"
-    stems = [name for name in NAMES if name in stems]  # in the order of the screen
+    if unknown := set(stems) - STEMS.keys():
+        raise Failed(f"There is no instrument called {', '.join(sorted(unknown))}.")
+    stems = [name for name in STEMS if name in stems]  # in the order of the screen
     title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", project.info["title"])[:100]
-    sources = [project.stage_dir("separate") / f"{name}.wav" for name in stems]
+    sources = [songs.audio_file(project, name) for name in stems]
     seconds = project.info["duration"]
+    for name, source in zip(stems, sources, strict=True):
+        if source is None:
+            raise Failed(f"Could not read {STEMS[name].name}. Its recording is missing.")
     try:
         folder.mkdir()
         if kind == "mix":
-            names = " + ".join(NAMES[s] for s in stems)
+            names = " + ".join(STEMS[s].name for s in stems)
             result = folder / f"{title} ({names[:100]}).mp3"
             mixed = _add(sources, stems, folder / "mixed.wav", stop)
             _encode(mixed, result, names, seconds, progress, stop)
@@ -62,11 +60,11 @@ def make(
             result = folder / f"{title} (stems).zip"
             with zipfile.ZipFile(result, "w", zipfile.ZIP_STORED) as z:  # MP3 does not shrink
                 for i, (name, source) in enumerate(zip(stems, sources, strict=True)):
-                    track = folder / f"{NAMES[name]}.mp3"
+                    track = folder / f"{STEMS[name].name}.mp3"
                     _encode(
                         source,
                         track,
-                        NAMES[name],
+                        STEMS[name].name,
                         seconds,
                         lambda done, i=i: progress((i + done) / len(stems)),
                         stop,
@@ -92,7 +90,7 @@ def _add(sources: list[Path], stems: list[str], out: Path, stop: threading.Event
         try:
             audio, rate = read_audio(source)
         except RuntimeError:  # soundfile's own errors
-            raise Failed(f"Could not read {NAMES[name]}. Its recording may be damaged.") from None
+            raise Failed(f"Could not read {STEMS[name].name}. Its recording may be damaged.") from None
         total = audio if total is None else total + audio
     peak = float(np.abs(total).max())
     write_audio(out, total * (PEAK / peak) if peak > PEAK else total, rate)

@@ -38,6 +38,9 @@ export type Checkpoint = "lineup" | "rhythm" | "parts";
 export interface Stem {
     id: string;
     kind: string;
+    name: string;
+    /** The stem this one was cut from: lead and rhythm are parts of the guitar. */
+    part_of: string | null;
     seconds: number;
     active: boolean;
 }

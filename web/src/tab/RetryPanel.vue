@@ -2,13 +2,13 @@
 /** Transcribe the chosen bars of the shown part again, then compare the two versions by ear. */
 import { computed, reactive, ref, watch } from "vue";
 import { api, type Kinds, type Song } from "../api.ts";
-import { count, STEM_NAMES } from "../common.ts";
+import { count } from "../common.ts";
 import type { Session } from "../review/session.ts";
 
 const props = defineProps<{ song: Song; session: Session; range: { first: number; last: number }; kinds: Kinds }>();
 
 const here = computed(() => props.session.state.tracks[props.session.state.track]);
-const sources = computed(() => ["mix", ...(props.song.stems ?? []).map((s) => s.id).filter((id) => id !== "drums")]);
+const sources = computed(() => [{ id: "mix", name: "Whole recording" }, ...(props.song.stems ?? []).filter((s) => s.id !== "drums")]);
 const instruments = computed(() => props.kinds.kinds.filter((k) => k.id !== "drums"));
 const form = reactive({ source: "mix", kinds: {} as Record<string, boolean> });
 watch(
@@ -16,7 +16,7 @@ watch(
     (part) => {
         const kind = instruments.value.find((k) => k.id === part?.kind);
         form.kinds = Object.fromEntries(instruments.value.map((k) => [k.id, k.id === part?.kind]));
-        form.source = kind && sources.value.includes(kind.stem) ? kind.stem : "mix";
+        form.source = kind && sources.value.some((s) => s.id === kind.stem) ? kind.stem : "mix";
     },
     { immediate: true },
 );
@@ -70,7 +70,7 @@ async function listen() {
         <label class="row small"
             >Listen to
             <select v-model="form.source" class="field" aria-label="Recording to listen to">
-                <option v-for="s in sources" :key="s" :value="s">{{ STEM_NAMES[s] ?? s }}</option>
+                <option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option>
             </select>
         </label>
         <fieldset class="row">
