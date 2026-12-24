@@ -14,6 +14,12 @@ ENGINES = ("muscriptor", "fallback")
 ANEW = ""
 
 
+def every_pass(mode: str, engine: str) -> bool:
+    """Whether the recording is transcribed more than once: not in fast mode, nor by the freely
+    downloadable models."""
+    return mode == MODES[0] and engine == ENGINES[0]
+
+
 class SettingsError(ValueError):
     """The message is shown to the user."""
 

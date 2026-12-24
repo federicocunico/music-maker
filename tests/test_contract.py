@@ -22,7 +22,7 @@ from fakes import RATE, doubtful_song, install
 from music_maker import settings, song
 from music_maker.audio import write_audio
 from music_maker.config import MODES, REPO
-from music_maker.project import import_song
+from music_maker.project import AUDIO_SUFFIXES, import_song
 from music_maker.refine.techniques import TECHNIQUES
 from music_maker.stages.parts import OPERATIONS
 from music_maker.stems import STEMS
@@ -41,6 +41,7 @@ NAMES = REPO / "web" / "src" / "contract.ts"
 EXAMPLES = REPO / "web" / "src" / "contract.examples.ts"
 HEAD = "// Written by `python tests/test_contract.py` from the server's code. Do not edit.\n"
 LISTS = {
+    "AUDIO_SUFFIXES": AUDIO_SUFFIXES,
     "CHECKPOINTS": song.CHECKPOINTS,
     "JOB_STATES": STATES,
     "MODES": MODES,
@@ -52,7 +53,7 @@ LISTS = {
 # Lists shortened in the examples: their items are alike.
 FEW = 2
 # Seconds that both the terminal and the pages put in words.
-SPANS = (0, 49, 50, 89, 91, 150, 5369, 5370, 9100, 36000)
+SPANS = (0, 49, 50, 89, 91, 150, 5369, 5370, 8100, 9100, 36000)
 
 TIMES = ("secondsLeft", "startsAt", "endsAt", "made", "seen", "invited", "changed", "ended", "time")
 

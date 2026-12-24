@@ -11,6 +11,7 @@ from music_maker.studio.queue import Job
 from music_maker.studio.rules import LATEST, ServerRules, Space
 
 GB = 1 << 30
+HEARD = {"separate": 90.0, "notes_mix": 200.0}  # the steps of a run that transcribed
 
 
 @pytest.fixture
@@ -42,6 +43,8 @@ def test_a_run_that_just_started_keeps_the_room_it_will_need(rules, job):
     # The run has one GB, and will want 11.
     assert rules.room(job(), [started], card(1)) is None
     assert rules.room(job(), [started], card(3)) == {"free": 10 * GB, "needed": 11 * GB, "ours": True}
+    # On a card too small for what is expected it goes alone, as soon as that run ends.
+    assert rules.room(job(), [started], card(1, total=8))["ours"]
     # When that run ends there will not be enough either.
     assert rules.room(job(), [started], card(14)) == {"free": 0, "needed": 11 * GB, "ours": False}
 
@@ -55,8 +58,9 @@ def test_what_the_runs_here_hold_is_not_taken_for_another_programs(rules, job, m
 
 
 def test_memory_is_told_in_whole_gb_and_never_as_enough_when_it_is_not(rules, job):
-    rules.over(job(peak=round(9.3 * GB), state="stopped"))  # 10.2 with what is kept free
+    rules.over(job(peak=round(9.3 * GB), seconds=HEARD))  # 10.2 with what is kept free
     assert rules.room(job(), [], card(13.9)) == {"free": 10 * GB, "needed": 11 * GB, "ours": False}
+    assert rules.room(job(), [], card(14.2))["free"] == 9 * GB  # 9.8
 
 
 def test_the_forecast_knows_how_many_runs_really_fit(rules, job):
@@ -71,11 +75,17 @@ def test_the_forecast_knows_how_many_runs_really_fit(rules, job):
 
 
 def test_what_a_run_took_is_what_the_next_one_needs(rules, job, tmp_path):
-    rules.over(job(peak=6 * GB, state="stopped"))
-    rules.over(job(peak=5 * GB, state="stopped"))
+    rules.over(job(peak=4 * GB, state="waiting", seconds={"separate": 90.0}))
+    assert rules.needs(job()) == 11 * GB  # it stopped before what takes the most
+    rules.over(job(peak=6 * GB, state="stopped", seconds=HEARD))
+    rules.over(job(peak=5 * GB, state="finished", seconds=HEARD))
     assert rules.needs(job()) == round(6.6 * GB)
     assert rules.needs(job(bars={})) == 11 * GB  # bars alone take less: learned apart
     assert ServerRules(tmp_path / ".server").needs(job()) == round(6.6 * GB)
+    rules.over(job(peak=12 * GB, state="failed"))  # more than was thought, however it ended
+    assert rules.needs(job()) == round(13.2 * GB)
+    rules.over(job(peak=3 * GB, bars={}, seconds={"retry": 9.0}))
+    assert rules.needs(job(bars={})) == round(3.3 * GB)
 
 
 def test_without_a_card_memory_is_not_looked_at(rules, job):

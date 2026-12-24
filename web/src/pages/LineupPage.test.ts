@@ -93,6 +93,10 @@ test("a name being typed stays while the rest of the page moves", async () => {
     state.loading.pop();
     await nextTick();
     expect(name.value).toBe("Upright b");
+    // Typed back to what it was: the browser tells of no change, and what is typed is over all the same.
+    name.dispatchEvent(new Event("blur"));
+    await nextTick();
+    expect(name.value).toBe("Bass");
 });
 
 describe("the waveform of an instrument", () => {

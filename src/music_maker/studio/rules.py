@@ -7,10 +7,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..settings import load
 from ..storage import Kept
+from ..timing import RETRY, TRANSCRIPTION
 from . import computer
-from .queue import Job, Rules, way_of
+from .queue import Job, Rules, chosen_for, way_of
 
 # Before the first run has told how much it takes.
 NEEDS = 11 << 30
@@ -61,7 +61,7 @@ class ServerRules(Rules):
 
     @staticmethod
     def _way(job: Job) -> str:
-        way = way_of(load(job.project), "cuda")
+        way = way_of(chosen_for(job), "cuda")
         return "bars" if job.bars is not None else f"{way.mode} {way.models}"
 
     def needs(self, job: Job) -> int:
@@ -80,7 +80,7 @@ class ServerRules(Rules):
             return None
         # In whole GB, as it is shown: told again only when that changes. ``ours``: it is enough as
         # soon as a run of the server ends, so nothing is uncertain.
-        ours = bool(running) and self._free([], space) >= needed
+        ours = bool(running) and self.room(job, [], space) is None
         return {"free": free // GB * GB, "needed": -(-needed // GB) * GB, "ours": ours}
 
     def together(self, jobs: list[Job], space: Space | None) -> int:
@@ -92,8 +92,10 @@ class ServerRules(Rules):
     # --- what a run told ---
 
     def over(self, job: Job) -> None:
-        if job.peak:
-            way = self._way(job)
+        way, made = self._way(job), way_of(job.chosen, "cuda")
+        # Transcribing takes the most. A run that ended before it says only when it needs even more.
+        heard = any(s == RETRY or (s in TRANSCRIPTION and not made.skips(s)) for s in job.seconds)
+        if job.peak and (heard or job.peak > self.needs(job)):
             with self._kept.changing() as kept:
                 kept["peaks"][way] = max(job.peak, kept["peaks"].get(way, 0))
         # Only whole runs say whether their time was right: not those stopped, or that waited for a download.

@@ -82,7 +82,8 @@ class Bench:
 def bench(tmp_path, monkeypatch):
     # The songs here have no recording: only what the queue asks about them matters.
     monkeypatch.setattr(
-        "music_maker.studio.queue.uses_card", lambda project: not project.name.startswith("cpu")
+        "music_maker.studio.queue.steps_ahead",
+        lambda project, chosen: [] if project.name.startswith("cpu") else ["notes_mix"],
     )
     monkeypatch.setattr(Queue, "left", lambda self, job: 60.0)
     made = []
@@ -130,7 +131,22 @@ def test_who_used_the_card_least_comes_first_and_the_admin_counts_like_everyone(
 def test_what_was_used_a_day_ago_does_not_count(bench):
     b = bench()
     b.queue._used = {"A": [[time.time() - 90_000, 5000]], "B": [[time.time() - 80_000, 10]]}
-    assert b.queue._shares() == {"A": 0, "B": 10}
+    assert b.queue._shares([]) == {"A": 0, "B": 10}
+
+
+def test_a_running_song_counts_once_whether_or_not_a_page_is_open(bench, monkeypatch):
+    b, left = bench(), {"A1": 1800.0}
+    monkeypatch.setattr(Queue, "left", lambda self, job: left.get(job.project.name, 60.0))
+    job = b.run("A", "A1")
+    b.going("A1")
+    job.started -= 1500  # 25 of its 30 minutes pass, and nobody asks for the times
+    left["A1"] = 300.0
+    assert b.queue._shares([job]) == {"A": pytest.approx(1800, abs=5)}
+    b.queue.turns()
+    assert b.queue._shares([job]) == {"A": pytest.approx(1800, abs=5)}
+    left["A1"] = 900.0  # slower than expected
+    b.queue.turns()
+    assert b.queue._shares([job]) == {"A": pytest.approx(2400, abs=5)}
 
 
 def test_two_places_run_two_jobs_and_one_more_only_when_there_is_one(bench):
@@ -238,6 +254,39 @@ def test_the_card_is_not_looked_at_more_often_whatever_wakes_the_queue(bench, mo
     assert 2 <= len(rules.asked) <= 4
 
 
+def test_what_a_run_leaves_is_looked_at_again_before_another_starts(bench, monkeypatch):
+    monkeypatch.setattr(Queue, "LOOK", 60.0)
+    rules = Card(24)
+    b = bench(rules)
+    first = b.run("A", "A1")
+    b.going("A1")
+    rules.free = 6  # another program took the rest meanwhile
+    second = b.run("B", "B1")
+    b.finish(first)
+    until(lambda: second.waits and second.waits["for"] == "memory")
+
+
+def test_a_look_during_which_a_run_ends_does_not_count(bench, monkeypatch):
+    """What that run held was taken from what others use, and is not there any more."""
+    monkeypatch.setattr(Queue, "LOOK", 0.0)
+    rules = Card(24)
+    b = bench(rules)
+    first = b.run("A", "A1")
+    b.going("A1")
+
+    def look(running):
+        monkeypatch.setattr(Queue, "LOOK", 60.0)
+        if not running:
+            return 6
+        b.queue.stop(first)
+        until(lambda: first not in b.queue.jobs())
+        return 24
+
+    rules.look = look
+    second = b.run("B", "B1")
+    until(lambda: second.waits and second.waits["for"] == "memory")
+
+
 def test_the_admin_can_start_a_job_that_waits_for_memory(bench):
     b = bench(Card(6))
     job = b.run("A", "A1")
@@ -256,6 +305,27 @@ def test_a_job_that_cannot_start_fails_and_the_next_one_goes_on(bench, monkeypat
     b.run("B", "B1")
     b.going("B1")
     assert broken.state == "failed" and "could not start" in broken.error
+
+
+def test_time_beside_another_run_counts_from_when_it_starts_to_when_it_ends(bench):
+    rules = Rules()
+    rules.places = 2
+    b = bench(rules)
+    first = b.run("A", "A1")
+    b.going("A1")
+    assert first.beside_since is None
+    song = b.song("B", "B1")
+    (song.root / "run.log").mkdir()  # it cannot be written, so the run cannot start
+    failed = b.queue.run(song, "B")
+    until(lambda: failed.state == "failed")
+    assert first.beside_since is None
+    second = b.run("B", "B2")
+    b.going("A1", "B2")
+    assert first.beside_since is not None and second.beside_since is not None
+    b.finish(second)
+    b.going("A1")
+    until(lambda: second not in b.queue.jobs())
+    assert first.beside_since is None and first.beside > 0
 
 
 def test_a_paused_queue_lets_runs_finish_and_starts_none(bench):
@@ -284,6 +354,26 @@ def test_the_queue_is_taken_up_after_a_restart(bench, tmp_path):
     # The song that was going goes on first, although its owner has used the card.
     b.going("A1")
     assert [j.project.name for j in b.queue.turns()] == ["A1", "B1", "A2"]
+
+
+def test_a_song_that_cannot_be_read_stops_neither_the_queue_nor_the_next_start(bench, tmp_path):
+    from music_maker.studio.rules import ServerRules
+
+    folder = tmp_path / ".server"
+    b = bench(ServerRules(folder))
+    b.run("A", "A1"), b.run("B", "B1"), b.run("C", "C1")
+    b.going("A1")
+    broken = b.song("B", "B1").root / "settings.json"
+    broken.write_text("")  # cut short with the current
+    assert {j.project.name for j in b.queue.turns()} == {"A1", "B1", "C1"}
+    b.queue.close()
+    (b.song("B", "B1").root / "project.json").write_text("")
+    b.open()
+    assert [j.project.name for j in b.queue.turns()] == ["A1", "C1"]
+    b.queue.close()
+    (folder / "queue.json").write_text("")
+    b.open()
+    assert not b.queue.jobs()
 
 
 def test_a_run_that_has_just_ended_is_not_taken_up_again(bench, tmp_path):
@@ -410,6 +500,32 @@ def test_bars_that_are_gone_meanwhile_stop_neither_the_pages_nor_the_queue(bench
     assert job in b.queue.turns()
 
 
+def test_work_that_is_over_is_not_counted_while_the_process_leaves(tmp_path):
+    queue = Queue(["none"], Times(tmp_path / FILE))
+    bars = Job(Project(tmp_path / "tune"), bars={"first": 1}, length=10.0, state="running", stage="retry")
+    bars.began = time.monotonic()
+    assert queue.left(bars) > 0
+    bars.stage, bars.alone = None, {"retry": 25.0}
+    assert queue.left(bars) == 0
+    assert queue.left(Job(Project(tmp_path / "tune"), length=100.0, state="stopped")) == 0
+    queue.close()
+
+
+def test_the_forecast_lets_as_many_go_together_as_the_card_does(bench):
+    class Full(Card):
+        places = 2
+
+        def together(self, jobs, card):
+            return 1
+
+    b = bench(Full(24))
+    b.run("A", "A1")
+    b.going("A1")
+    b.rules.paused = True
+    second = b.run("B", "B1")
+    assert b.queue.turns()[second].starts == pytest.approx(60)
+
+
 def test_a_song_that_cannot_be_read_spoils_the_times_of_no_other(bench, monkeypatch):
     b = bench()
 
@@ -450,10 +566,16 @@ def test_a_full_disk_does_not_stop_the_queue(bench, monkeypatch, tmp_path):
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr("music_maker.studio.queue.write_json", full)
+    monkeypatch.setattr(b.times, "learn", full)
+    told = []
+    b.queue._changed = lambda job: told.append((job, job in b.queue.jobs()))
     b.rules.over = full
     b.finish(first)
     b.going("B1")
     assert (first.state, second.state) == ("finished", "running")
+    time.sleep(0.3)  # until its progress, which may be told a little later, was told
+    b.finish(second)
+    until(lambda: (second, False) in told)  # the pages still hear that it is over
 
 
 def test_what_a_run_used_before_a_restart_is_counted(bench, tmp_path):
@@ -477,6 +599,8 @@ def test_time_beside_another_run_counts_as_what_it_would_have_taken_alone(tmp_pa
     assert queue._now(job).since == pytest.approx(60, abs=1)  # 30 alone, and 60 that count for 30
     job.beside_since, job.beside, job.beside_before = None, 60.0, 60.0  # all in an earlier step
     assert queue._now(job).since == pytest.approx(90, abs=1)
+    job.started = moment - 100
+    assert queue._share(job)[1] == pytest.approx(70, abs=1)  # what its user is charged
     queue.close()
 
 

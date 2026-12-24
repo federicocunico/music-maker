@@ -68,10 +68,12 @@ class Server:
         self.sound = Turnstile(2, 4, patience=90)
         # Any request until its answer begins: the server has 40 threads, and some stay for this computer.
         self.requests = Turnstile(8, 24)
-        # The same for people not signed in, by address, and whatever else they ask for, such as the
-        # pages. Fewer than the connections of the door, so that some are left for the others.
+        # The same for people not signed in, by address.
         self.strangers = Turnstile(2, 4, line=4, crowd=40)
-        self.visitors = Turnstile(20, 100, line=20, crowd=50)
+        # Their connections, by address, while they sign in and while they read the pages. Fewer than
+        # those of the door, so that some are left for the others.
+        self.callers = Turnstile(8, 40, line=8, crowd=20)
+        self.readers = Turnstile(8, 80, line=40, crowd=80)
 
     def library(self, name: str) -> Path:
         return self.workspace if name == ADMIN else self.folder / "users" / name

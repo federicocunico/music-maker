@@ -27,6 +27,8 @@ const player = usePlayer();
 const view = ref<InstanceType<typeof ScoreView>>();
 const session = shallowRef<Session | null>(null);
 const info = shallowRef<ScoreInfo | null>(null);
+/** The generated tab that what is open was made from. It may be written again meanwhile, in another window. */
+let madeFrom = "";
 const kinds = shallowRef<Kinds>({ kinds: [], tunings: [] });
 const versions = ref<Version[]>([]);
 const open = ref("generated");
@@ -52,6 +54,9 @@ async function lookForTechniques() {
 watch(techniquesDone, async (done) => {
     if (done && session.value) {
         const fresh = await api.score(props.song.id);
+        if (fresh.score !== madeFrom) {
+            return; // about another tab than the one shown
+        }
         info.value = fresh;
         if (open.value === "generated") {
             session.value.state.techniques = fresh.techniques;
@@ -64,11 +69,12 @@ watch(techniquesDone, async (done) => {
 async function load(version: string) {
     error.value = "";
     try {
-        // The generated tab is described again: suggestions turned down meanwhile are left out.
+        // The generated tab is described again: suggestions turned down meanwhile are left out, and
+        // it may have been written again.
         const [file, saved, fresh] = await Promise.all([
             api.tab(props.song.id, version),
             version === "generated" ? null : api.version(props.song.id, version),
-            version === "generated" && session.value ? api.score(props.song.id) : null,
+            session.value ? api.score(props.song.id) : null,
         ]);
         if (fresh) {
             info.value = fresh;
@@ -80,6 +86,7 @@ async function load(version: string) {
         const keep = state.value?.track ?? 0;
         session.value = new Session(score, settings, review, { render: (next) => view.value?.draw(next, session.value?.controller.cursor.trackIndex ?? 0) });
         open.value = version;
+        madeFrom = scoreInfo.score;
         range.first = range.last = 0;
         session.value.showTrack(Math.min(keep, score.tracks.length - 1));
         view.value!.draw(score, session.value.state.track);
@@ -157,7 +164,7 @@ async function store(): Promise<void> {
     const it = session.value!;
     const { gp, sync, review } = it.export();
     const revision = it.state.revision;
-    const { id } = await api.save(props.song.id, { gp: base64(gp), score: info.value!.score, sync, review });
+    const { id } = await api.save(props.song.id, { gp: base64(gp), score: madeFrom, sync, review });
     if (it.state.revision === revision) {
         it.controller.markSaved();
         it.state.dirty = false;

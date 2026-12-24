@@ -133,9 +133,17 @@ describe("the admin page", () => {
         for (const part of ["NVIDIA GeForce RTX 3090, 40% busy", "The queue is paused", "marta", "1 of 1 took what was expected, give or take 15%", "set the address: studio.example.ts.net"]) {
             expect(text).toContain(part);
         }
+        expect(box.querySelectorAll(".over")).toHaveLength(0);
         button("Stop Tune of marta").click();
         await settle();
         expect(asked).toContain("POST /admin/jobs/1/stop");
+    });
+
+    test("marks who has used all the space allowed", async () => {
+        const [boss, marta] = people.people;
+        answers = { ...all, "GET /admin/people": { ...people, people: [boss, { ...marta, over: true }] } };
+        await open("#/admin");
+        expect(box.querySelectorAll(".over")).toHaveLength(1);
     });
 
     test("says what it cannot do, and asks before it deletes anything", async () => {
@@ -220,9 +228,10 @@ test("someone else who signs in in another tab does not get the page of the firs
     await settle();
     expect(reload).not.toHaveBeenCalled();
     answers = { "GET /me": { ...signedIn, name: "luca" } };
-    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange")); // the tab is looked at again
     await settle();
     expect(reload).toHaveBeenCalledOnce();
+    expect(box.textContent).not.toContain("the songs"); // closed first: it cannot ask to stay
 });
 
 test("times are said in the same words as in the terminal", () => {

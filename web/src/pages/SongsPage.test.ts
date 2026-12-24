@@ -34,6 +34,11 @@ beforeEach(async () => {
 });
 afterEach(() => box.remove());
 
+test("the files to choose are those the server takes", () => {
+    expect(box.querySelector(".drop")!.textContent).toContain("MP3, WAV, FLAC, OGG or M4A");
+    expect(box.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe(".mp3,.wav,.flac,.ogg,.m4a,audio/*");
+});
+
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 const make = () => box.querySelector<HTMLButtonElement>("button.primary")!;

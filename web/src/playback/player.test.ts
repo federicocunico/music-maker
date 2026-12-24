@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { small } from "./player.ts";
+import { Player, small } from "./player.ts";
 
 const answer = (status: number, detail?: string) => {
     const said = { ok: status < 400, status, arrayBuffer: async () => new ArrayBuffer(8), json: async () => ({ detail }) };
@@ -21,4 +21,16 @@ test("the original is asked for only when compressed sound cannot be had", async
         },
     );
     expect(await small("/listen/mix")).toBeNull();
+});
+
+test("a song's recordings are asked for compressed where that is offered", async () => {
+    answer(501);
+    const player = new Player(1);
+    const made = vi.spyOn(player, "make");
+    player.file("mix", "/audio/mix", "/listen/mix");
+    player.file("bass", "/audio/bass");
+    for (const [, maker] of made.mock.calls) {
+        await maker().catch(() => {}); // the answers here are no recordings
+    }
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/listen/mix", "/audio/mix", "/audio/bass"]);
 });

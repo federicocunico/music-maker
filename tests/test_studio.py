@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,8 +19,9 @@ from music_maker.pipeline import Decisions
 from music_maker.project import ImportFailed, Project, import_song
 from music_maker.stages import export
 from music_maker.storage import read_json, write_json
+from music_maker.studio import songs
 from music_maker.studio.app import create_app
-from music_maker.studio.queue import Queue
+from music_maker.studio.queue import Job, Queue, Turn
 from music_maker.timing import Times
 from test_cli import call
 from test_export import needs_node
@@ -193,6 +195,19 @@ def test_the_page_shows_a_download_and_how_much_of_the_run_is_done(studio, tmp_p
     assert 0 < progress < 1  # separation and the rhythm are done, the transcriptions are not
     studio.post(f"/api/songs/{song}/stop")
     assert studio.get(f"/api/songs/{song}").json()["runProgress"] is None
+
+
+def test_the_times_of_a_song_are_those_of_the_queue(tmp_path):
+    write_audio(tmp_path / "Tune.wav", doubtful_song().mix, RATE)
+    song = import_song(tmp_path / "Tune.wav", tmp_path / "songs")
+    job = Job(song, state="running", stage="notes_mix", seconds={"separate": 40.0})
+    job.began = time.monotonic() - 20
+    queue = SimpleNamespace(of=lambda project: job, times=None)
+    said = songs.summary(song, queue, {job: Turn([], 0.0, 180.0)})
+    assert said["secondsLeft"] == 180 and said["runProgress"] == pytest.approx(60 / 240, abs=0.01)
+    job.state, job.stage = "queued", None
+    said = songs.summary(song, queue, {job: Turn([], 100.0, 400.0)})
+    assert said["secondsLeft"] == 300 and said["endsAt"] - said["startsAt"] == pytest.approx(300, abs=1)
 
 
 def test_the_expected_time_depends_on_the_mode(studio, tmp_path):
@@ -552,7 +567,7 @@ def test_progress_sent_at_once_still_reaches_the_page(tmp_path, monkeypatch):
     )
     told = []
     monkeypatch.setattr(Queue, "left", lambda self, job: 60.0)
-    monkeypatch.setattr("music_maker.studio.queue.uses_card", lambda project: True)
+    monkeypatch.setattr("music_maker.studio.queue.steps_ahead", lambda *a: ["notes_mix"])
     write_json(tmp_path / "song" / "project.json", {"title": "Song", "duration": 100.0})
     queue = Queue(
         [sys.executable, str(worker)], Times(tmp_path / "times"), lambda job: told.append(job.fraction)

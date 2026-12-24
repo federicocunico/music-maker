@@ -89,7 +89,7 @@ def is_remote(request: Request) -> bool:
 
 def address(request: Request) -> str:
     """Where a request at the remote door comes from: the tunnel writes it, whatever was sent."""
-    told = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+    told = ",".join(request.headers.getlist("x-forwarded-for")).split(",")[-1].strip()
     return told or (request.client.host if request.client else "")
 
 
@@ -156,7 +156,7 @@ class Guard:
 
         api = scope["path"].startswith("/api")
         opened = (scope["method"], scope["path"]) in OPEN
-        name = self._server.accounts.who(request.cookies.get(COOKIE)) if api else None
+        name = self._server.accounts.who(request.cookies.get(COOKIE))
 
         async def refuse(status: int, why: str) -> None:
             await refusal(status, why)(scope, receive, with_headers(send, api))
@@ -178,9 +178,11 @@ class Guard:
                 receive = counted(receive, limit)
                 leave = await self._server.requests.enter(name)
             else:
-                # From the first byte they send to the last one they read, few of one address.
+                # From the first byte they send to the last one they read, few of one address. Apart
+                # for the pages, which can be read slowly, and for signing in, whose answers are short.
                 place = place_of(address(request))
-                come_in = await self._server.visitors.enter(place)
+                visitors = self._server.callers if opened else self._server.readers
+                come_in = await visitors.enter(place)
                 if opened:
                     # Before its turn: who does not finish asking would keep the others waiting.
                     receive = await whole(counted(receive, limit, PROMPT))

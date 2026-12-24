@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "./api.ts";
 import { route } from "./common.ts";
 import ModalDialog from "./components/ModalDialog.vue";
@@ -30,9 +30,11 @@ onMounted(ask);
 
 const inviting = computed(() => me.value.remote && route.value.page === "invite");
 
-function entered() {
+async function entered() {
     // The address may hold the invitation, which is used up.
     history.replaceState(null, "", location.pathname);
+    known.value = false; // closes what is open, which could else ask to stay
+    await nextTick();
     location.reload();
 }
 

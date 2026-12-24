@@ -15,7 +15,7 @@ from pathlib import Path
 from statistics import median
 
 from .config import MODES
-from .settings import ENGINES
+from .settings import ENGINES, every_pass
 from .storage import Kept
 
 # Seconds of work per second of music, before a step has run here. Two songs of 2:36 and 4:05
@@ -78,7 +78,7 @@ class Way:
 
     def skips(self, step: str) -> bool:
         """The step only writes that there is nothing."""
-        return step in SKIPPED and (self.mode == "fast" or self.models == "fallback")
+        return step in SKIPPED and not every_pass(self.mode, self.models)
 
 
 @dataclass(frozen=True)

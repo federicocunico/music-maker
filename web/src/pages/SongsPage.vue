@@ -6,8 +6,11 @@ import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import TopBar from "../components/TopBar.vue";
 import WaveForm from "../components/WaveForm.vue";
+import { AUDIO_SUFFIXES } from "../contract.ts";
 import { tellAbout } from "../notice.ts";
 import { me } from "../who.ts";
+
+const FORMATS = new Intl.ListFormat("en-GB", { type: "disjunction" }).format(AUDIO_SUFFIXES.map((s) => s.slice(1).toUpperCase()));
 
 const songs = ref<Song[] | null>(null);
 const computer = ref<Computer | null>(null);
@@ -179,10 +182,10 @@ function share(song: Song): number | null {
                         @drop.prevent="choose($event.dataTransfer?.files)"
                     >
                         <span class="big">{{ files.length ? files.map((f) => f.name).join(", ") : "Drop a song here" }}</span>
-                        <span>MP3, WAV, FLAC, OGG or M4A</span>
+                        <span>{{ FORMATS }}</span>
                         <input
                             type="file"
-                            accept=".mp3,.wav,.flac,.ogg,.m4a,audio/*"
+                            :accept="[...AUDIO_SUFFIXES, 'audio/*'].join()"
                             multiple
                             @change="choose(($event.target as HTMLInputElement).files)"
                         />

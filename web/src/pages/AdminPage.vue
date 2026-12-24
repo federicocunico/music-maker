@@ -357,7 +357,7 @@ const songsSize = computed(() => people.value?.people.reduce((all, p) => all + p
         <ModalDialog v-if="spaceFor" :title="`Space of ${spaceFor.name}`" @close="spaceFor = null">
             <form id="space" class="row" @submit.prevent="setSpace">
                 <label for="gigabytes">Songs may take</label>
-                <input id="gigabytes" v-model.number="space" type="number" min="0" max="10000" class="field" required /> GB
+                <input id="gigabytes" v-model.number="space" type="number" min="0" class="field" required /> GB
             </form>
             <p class="small soft">A song of four minutes takes 500 to 800 MB. Over the limit, songs can still be opened and deleted, not added or run.</p>
             <p v-if="refusal" role="alert" class="wrong small">{{ refusal }}</p>

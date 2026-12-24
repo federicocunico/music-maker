@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import uvicorn
-from uvicorn.protocols.http.auto import AutoHTTPProtocol
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from ..config import REPO, in_container
 from .app import PAGES, create_app
@@ -91,9 +91,13 @@ def check_free(port: int, option: str) -> None:
 # --- the server ---
 
 
-class Patient(AutoHTTPProtocol):
+class Patient(H11Protocol):
     """A connection at the remote door. uvicorn would wait for ever for the rest of a request, or
-    for someone who does not read the answer, and a stranger could take all the connections so."""
+    for someone who does not read the answer, and a stranger could take all the connections so.
+
+    Of its two protocols, the one that takes no more than 64 KB of headers, and no second request
+    before the first is answered.
+    """
 
     LOOK, CHANCES = 10, 2  # seconds between two looks, and how many may find that nothing moved
 

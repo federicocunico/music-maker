@@ -18,7 +18,7 @@ from ..storage import folder_size
 from . import computer
 from .accounts import ADMIN
 from .door import admin
-from .queue import Job, Queue
+from .queue import STOP_FIRST, Job, Queue
 from .rules import PLACES
 from .server import FLOOR, Server
 
@@ -215,16 +215,15 @@ def admin_routes(
 
     @routes.delete("/users/{name}")
     def delete(name: str) -> dict:
-        before = accounts.users().get(name, {}).get("disabled", False)
-        accounts.disable(name, True)  # so nothing new begins
+        accounts.disable(name, True)  # so nothing new begins, not even another download
         stop_all(name)
         songs, library = server.songs(name), server.library(name)
         if library.exists():
             try:
                 Project(library).delete()
             except InUse:
-                accounts.disable(name, before)
-                raise
+                log.add(ADMIN, "disabled", name)
+                raise InUse(f"{name} is disabled, but not deleted yet.") from None
         for project in songs:
             queue.forget(project)
         accounts.delete(name)
@@ -249,7 +248,7 @@ def admin_routes(
         """The recording, the choices, the edited and the exported tabs stay."""
         project = open_song(owner, name)
         if queue.busy(project):
-            raise HTTPException(409, "Stop the run before changing this song.")
+            raise HTTPException(409, STOP_FIRST)
         project.free()
         announce(project)
         log.add(ADMIN, "freed the intermediate results", f"{project.info['title']}, of {owner}")

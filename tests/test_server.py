@@ -1,5 +1,6 @@
 """The two doors of the server: who gets in, what each person sees, and what is refused."""
 
+import asyncio
 import base64
 import os
 import re
@@ -12,6 +13,7 @@ from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from fake_studio import WORKER
@@ -24,8 +26,9 @@ from music_maker.storage import write_json
 from music_maker.studio import accounts as accounts_module
 from music_maker.studio import door, listening, songs
 from music_maker.studio.app import UNEXPECTED, create_app
-from music_maker.studio.door import OPEN, Door, without_folders
+from music_maker.studio.door import OPEN, Door, address, without_folders
 from music_maker.studio.server import Server
+from music_maker.studio.turnstile import Turnstile
 from test_export import needs_node
 
 AWAY = "https://studio.example.ts.net"
@@ -336,8 +339,32 @@ def test_attempts_refused_without_a_look_do_not_fill_the_log(place):
     stranger = place.away()
     for _ in range(12):
         stranger.post("/api/session", json={"name": "marta", "password": "guess"})
-    failed = [e for e in place.server.log.latest() if e["what"] == "failed to sign in"]
-    assert len(failed) == 5
+    # An admin's password that is too short to be used from there is no way around it.
+    place.server.accounts.set_admin_password("7 chars")
+    for _ in range(12):
+        stranger.post("/api/session", json={"name": "admin", "password": "guess"})
+    failed = [e["who"] for e in place.server.log.latest() if e["what"] == "failed to sign in"]
+    assert sorted(failed) == ["admin"] * 5 + ["marta"] * 5
+
+
+def test_who_reads_the_pages_slowly_keeps_nobody_from_signing_in(place):
+    marta = place.away("marta")
+
+    async def taken():
+        # As if every place for reading the pages were held from elsewhere.
+        place.server.readers = Turnstile(0, 0, patience=0.01)
+
+    asyncio.run(taken())
+    assert place.away().get("/").status_code == 429
+    assert place.away().get("/api/me").status_code == 200
+    assert place.away().post("/api/session", json={"name": "marta", "password": PASSWORD}).status_code == 200
+    assert marta.get("/").status_code != 429
+
+
+def test_the_last_address_told_is_the_one_the_tunnel_wrote(place):
+    sent = [("x-forwarded-for", "1.1.1.1, 2.2.2.2"), ("x-forwarded-for", "203.0.113.9")]
+    request = Request({"type": "http", "headers": [(k.encode(), v.encode()) for k, v in sent]})
+    assert address(request) == "203.0.113.9"
 
 
 def test_few_bars_of_one_user_are_transcribed_again_at_once(place, sound):
@@ -355,6 +382,8 @@ def test_few_bars_of_one_user_are_transcribed_again_at_once(place, sound):
     [
         ("C:\\songs\\Tune.mp3", "Tune.mp3"),
         ("../../a<b>.gp", "a_b_.gp"),
+        ("..", "_.."),
+        ("", "_"),
         ("NUL.gp", "_NUL.gp"),
         ("con", "_con"),
         ("x" * 300 + ".wav", "x" * 150 + ".wav"),
@@ -524,7 +553,7 @@ def test_what_is_being_listened_to_is_removed_whole_or_not_at_all(place, sound, 
             )
         assert (root / "stages" / "separate" / "a.json").exists() and (root / "project.json").exists()
         [person] = [p for p in place.home.get("/api/admin/people").json()["people"] if p["name"] == "marta"]
-        assert not person["disabled"]
+        assert person["disabled"]  # and nothing new keeps the songs in use
     assert place.home.delete("/api/admin/users/marta").status_code == 200
     assert not root.exists()
 
@@ -536,6 +565,7 @@ def test_deleting_a_user_ends_the_runs_and_removes_the_songs(place, sound):
     until(lambda: place.queue.jobs() and place.queue.jobs()[0].state == "running")
     assert place.home.delete("/api/admin/users/luca").status_code == 200
     assert not place.queue.jobs() and luca.get("/api/songs").status_code == 401
+    assert place.queue.of(Project(place.server.library("luca") / song)) is None
     assert not (place.server.folder / "users" / "luca").exists()
     assert place.home.delete("/api/admin/users/admin").status_code == 404
     assert place.workspace.exists()
@@ -606,6 +636,8 @@ def test_what_a_killed_server_left_is_removed(place):
         place.workspace / ".tune-1.deleted",
         place.server.folder / "users" / ".luca-1.deleted",
         place.workspace / "tune" / ".stages-1.deleted",
+        place.workspace / ".download-1",
+        place.workspace / ".upload-1",
     ]
     for folder in left:
         folder.mkdir(parents=True)

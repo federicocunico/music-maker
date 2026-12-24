@@ -17,7 +17,7 @@ from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 # Characters and names that Windows or Linux do not allow in a file name.
 UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
-AUDIO_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
+AUDIO_SUFFIXES = (".mp3", ".wav", ".flac", ".ogg", ".m4a")
 # ffmpeg goes by the content of a file, whatever its name. A playlist would make it open other
 # files, or addresses, so only formats that hold their sound themselves are read.
 READ_ONLY_SOUND = [
@@ -44,8 +44,9 @@ class InUse(Exception):
 
     status = 409
 
-    def __init__(self):
-        super().__init__("One of the recordings is being listened to or downloaded. Try again in a moment.")
+    def __init__(self, done: str = ""):
+        why = "One of the recordings is being listened to or downloaded. Try again in a moment."
+        super().__init__(f"{done} {why}".strip())
 
 
 def discard(folder: Path) -> None:
@@ -64,7 +65,7 @@ def file_name(sent: str) -> str:
     """The name of a file someone sent, as one this computer can write."""
     name = Path(UNSAFE.sub("_", Path(sent.replace("\\", "/")).name))
     stem = name.stem[:150].encode("utf-8", "ignore")[:200].decode("utf-8", "ignore")
-    return ("_" if RESERVED.fullmatch(stem) else "") + stem + name.suffix[:10]
+    return ("_" if RESERVED.fullmatch(stem) or not stem.strip(". ") else "") + stem + name.suffix[:10]
 
 
 @dataclass(frozen=True)

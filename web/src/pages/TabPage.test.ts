@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { type App, createApp, nextTick, reactive, shallowRef } from "vue";
-import type { Song } from "../api.ts";
+import { type App, createApp, h, nextTick, reactive, shallowRef } from "vue";
+import { api, type ScoreInfo, type Song } from "../api.ts";
+import { guard } from "../common.ts";
 import { playerKey } from "../playback/key.ts";
 import type { Player } from "../playback/player.ts";
 import TabPage from "./TabPage.vue";
@@ -10,12 +11,13 @@ vi.mock("../api.ts", async () => {
     const alphaTab = await import("@coderline/alphatab");
     const settings = new alphaTab.Settings();
     const score = alphaTab.importer.ScoreLoader.loadAlphaTex('\\track "Guitar" \\staff {tabs} :4 3.6 5.6 7.6 8.6', settings);
-    const info = { barTimes: [0, 2], passes: 1, tracks: [{ id: "guitar", kind: "guitar" }], marks: [], candidates: [], suggestions: [], techniques: [] };
+    const info = { score: "first", barTimes: [0, 2], passes: 1, tracks: [{ id: "guitar", kind: "guitar" }], marks: [], candidates: [], suggestions: [], techniques: [] };
     return {
         api: {
             score: vi.fn(async () => info),
             versions: vi.fn(async () => []),
             kinds: vi.fn(async () => ({ kinds: [], tunings: [] })),
+            save: vi.fn(async () => ({ id: "2" })),
             tab: vi.fn(async () => new alphaTab.exporter.Gp7Exporter().export(score, settings)),
         },
     };
@@ -32,7 +34,9 @@ vi.mock("../components/SongStrip.vue", () => nothing);
 vi.mock("../tab/CheckPanel.vue", () => nothing);
 vi.mock("../tab/TabDialogs.vue", () => nothing);
 
-const song = { id: "tune", duration: 2, stages: [], job: null, stems: [] } as unknown as Song;
+const looked = (done: boolean) =>
+    ({ id: "tune", duration: 2, stages: [{ name: "techniques", done }], job: null, stems: [] }) as unknown as Song;
+const song = shallowRef(looked(false));
 
 const state = reactive({ playing: false, position: 0, speed: 1, loop: null, loading: [] as string[], error: null });
 const player = {
@@ -55,7 +59,8 @@ beforeEach(async () => {
     vi.clearAllMocks();
     box = document.body.appendChild(document.createElement("div"));
     box.innerHTML = '<div id="actions"></div><div></div>';
-    page = createApp(TabPage, { song });
+    song.value = looked(false);
+    page = createApp({ render: () => h(TabPage, { song: song.value }) });
     page.provide(playerKey, shallowRef(player as unknown as Player));
     page.mount(box.lastElementChild!);
     await vi.waitFor(() => expect(box.querySelector('[role="tab"]')).not.toBeNull());
@@ -72,6 +77,20 @@ function key(type: "keydown" | "keyup", at: Element, code: string, init: Keyboar
     at.dispatchEvent(event);
     return event.defaultPrevented;
 }
+
+test("what is saved says which tab it was made from, also when that was written again meanwhile", async () => {
+    expect(guard.unsaved()).toBe(false);
+    key("keydown", document.body, "Digit5", { key: "5" }); // another fret
+    await nextTick();
+    expect(guard.unsaved()).toBe(true); // so the page stays when the tab it was made from goes
+    const info = await api.score("tune");
+    vi.mocked(api.score).mockResolvedValueOnce({ ...info, score: "second" } as ScoreInfo);
+    song.value = looked(true); // run again in another window, techniques included
+    await vi.waitFor(() => expect(api.score).toHaveBeenCalledTimes(3));
+    button("Save a version").click();
+    await vi.waitFor(() => expect(api.save).toHaveBeenCalledOnce());
+    expect(vi.mocked(api.save).mock.calls[0][1]).toMatchObject({ score: "first" });
+});
 
 describe("keys on a focused button", () => {
     test("Space plays and does not press the button", () => {

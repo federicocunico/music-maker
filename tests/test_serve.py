@@ -182,6 +182,15 @@ def test_live_updates_are_about_ones_own_songs_and_end_with_the_session(running,
             break
         time.sleep(0.1)
     assert hers.lines and not his.lines
+
+    def freed():
+        return running.ask("/api/admin/songs/marta/broken/results", "DELETE")[0] == 200
+
+    until(freed, 30)  # refused while the run lasts
+    time.sleep(0.5)
+    told = len(hers.lines)
+    assert freed()
+    until(lambda: len(hers.lines) > told, 5)
     assert running.ask("/api/session", "DELETE", None, running.away, luca)[0] == 200
     assert his.over.wait(5) and again.over.wait(5) and not his.lines
     assert running.ask("/api/admin/users/marta", "PATCH", {"disabled": True})[0] == 200
@@ -238,6 +247,11 @@ def test_bars_asked_again_leave_the_queue_with_the_page(running, tmp_path):
     answer = page.getresponse()
     assert answer.status == 200 and json.loads(answer.readline())["job"]["state"] == "queued"
     until(lambda: ("tune", [0, 1], "queued") in queue(), 5)
+    more = http.client.HTTPConnection("127.0.0.1", running.away, timeout=30)
+    more.request("POST", "/api/songs/tune/retry", body, {**marta, **origin})
+    assert more.getresponse().status == 200
+    assert running.ask("/api/songs/tune/retry", "POST", json.loads(body), running.away, marta)[0] == 429
+    more.close()
     answer.close()
     page.close()
     until(lambda: queue() == [("slow", None, "running")], 10)
@@ -253,7 +267,7 @@ def held(port: int, request: bytes) -> socket.socket:
 
 
 def ended(s: socket.socket) -> bool:
-    s.settimeout(10)
+    s.settimeout(40)  # they are ended after 20 to 30
     try:
         while s.recv(1 << 16):
             pass
@@ -277,6 +291,23 @@ def test_connections_on_which_nothing_moves_are_ended(running):
     finally:
         for s in begun + unread:
             s.close()
+
+
+@needs_pages
+def test_headers_without_end_are_refused(running):
+    s = held(running.away, b"GET / HTTP/1.1\r\n")
+    try:
+        s.settimeout(10)
+        with contextlib.suppress(OSError):  # it may be closed while they are sent
+            for _ in range(64):
+                s.sendall(b"X-More: " + b"a" * 4000 + b"\r\n")
+        try:
+            assert s.recv(100).startswith(b"HTTP/1.1 400")
+        except ConnectionError:
+            pass
+        assert ended(s)
+    finally:
+        s.close()
 
 
 @needs_pages

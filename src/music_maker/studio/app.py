@@ -46,7 +46,7 @@ from .account_routes import about, account_routes
 from .accounts import Refused
 from .admin_routes import admin_routes
 from .door import COOKIE, Guard, Viewer, is_remote, nothing, viewer, without_folders
-from .queue import Job, Queue, Turn, way_of
+from .queue import STOP_FIRST, Job, Queue, Turn, way_of
 from .server import Server
 
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
@@ -297,7 +297,7 @@ def create_app(
     def not_running(project: Project) -> None:
         job = queue.of(project)
         if job and job.active:
-            raise HTTPException(409, "Stop the run before changing this song.")
+            raise HTTPException(409, STOP_FIRST)
 
     # --- songs ---
 

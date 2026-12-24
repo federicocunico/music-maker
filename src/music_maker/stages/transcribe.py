@@ -8,6 +8,7 @@ from ..audio import active_ranges, in_ranges, read_audio
 from ..models import adtof, crnn
 from ..models.muscriptor import Transcriber
 from ..pipeline import Context
+from ..settings import every_pass
 from ..storage import read_json, write_json
 from ..types import KINDS
 
@@ -32,7 +33,7 @@ def save(ctx: Context, notes: list[dict], **extra) -> None:
 
 def run_mix(ctx: Context) -> None:
     """The whole recording with no hint about what is playing."""
-    if ctx.settings["engine"] != "muscriptor" or ctx.settings["mode"] != "quality":
+    if not every_pass(ctx.settings["mode"], ctx.settings["engine"]):
         return save(ctx, [], skipped=True)
     audio, rate = read_audio(ctx.project.mix)
     with Transcriber() as model:
@@ -54,7 +55,7 @@ def run_lineup(ctx: Context) -> None:
 
 def run_shifted(ctx: Context) -> None:
     """The same question with the model's five-second windows cut elsewhere."""
-    if ctx.settings["engine"] != "muscriptor" or ctx.settings["mode"] != "quality":
+    if not every_pass(ctx.settings["mode"], ctx.settings["engine"]):
         return save(ctx, [], skipped=True)
     audio, rate = read_audio(ctx.project.mix)
     labels = labels_for(lineup_kinds(ctx))
@@ -86,7 +87,7 @@ def run_fallback(ctx: Context, kinds: list[str]) -> None:
 
 def run_stems(ctx: Context) -> None:
     """Separated stems, as an extra vote on pitch."""
-    if ctx.settings["engine"] != "muscriptor" or ctx.settings["mode"] != "quality":
+    if not every_pass(ctx.settings["mode"], ctx.settings["engine"]):
         return save(ctx, [], skipped=True)
     kinds = lineup_kinds(ctx)
     sung = [k for k in kinds if "voice" in KINDS[k].labels]

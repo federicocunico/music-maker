@@ -257,13 +257,13 @@ class Accounts:
     def sign_in(self, name: str, password: str, address: str) -> str:
         """A new session. Says nothing about which names exist."""
         name = name.strip().lower()[:64]
+        self.attempts.begin(name, address)
         if name == ADMIN and not self.admin_from_elsewhere():
             raise Refused(
                 f"The admin's password must have at least {LONG} characters to be used from elsewhere. "
                 "It is set on the server's computer.",
                 403,
             )
-        self.attempts.begin(name, address)
         user = self._users.data["users"].get(name)
         if not matches(password, user and user["password"]) or user["disabled"]:
             raise Refused(self.WRONG, 401)

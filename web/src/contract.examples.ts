@@ -1575,4 +1575,4 @@ export const runLog = {
     "lines": []
 } satisfies RunLog;
 
-export const spans = [[0, "less than a minute"], [49, "less than a minute"], [50, "about 1 minute"], [89, "about 1 minute"], [91, "about 2 minutes"], [150, "about 3 minutes"], [5369, "about 89 minutes"], [5370, "about 1.5 hours"], [9100, "about 2.5 hours"], [36000, "about 10 hours"]] satisfies [number, string][];
+export const spans = [[0, "less than a minute"], [49, "less than a minute"], [50, "about 1 minute"], [89, "about 1 minute"], [91, "about 2 minutes"], [150, "about 3 minutes"], [5369, "about 89 minutes"], [5370, "about 1.5 hours"], [8100, "about 2.5 hours"], [9100, "about 2.5 hours"], [36000, "about 10 hours"]] satisfies [number, string][];

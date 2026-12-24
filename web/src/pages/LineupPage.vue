@@ -119,6 +119,7 @@ function rename(id: string, name: string) {
                         aria-label="Name of the instrument"
                         :value="typing?.id === lane.id ? typing.name : lane.part.name"
                         maxlength="40"
+                        @blur="typing = null"
                         @input="typing = { id: lane.id, name: ($event.target as HTMLInputElement).value }"
                         @change="rename(lane.id, ($event.target as HTMLInputElement).value)"
                     />

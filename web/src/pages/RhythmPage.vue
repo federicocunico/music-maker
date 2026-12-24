@@ -193,6 +193,7 @@ const notes = computed(() => (question.value?.proposal.uncertain ?? []).flatMap(
                         inputmode="decimal"
                         aria-label="Beats per minute"
                         :value="typing ?? value.bpm"
+                        @blur="typing = null"
                         @input="typing = ($event.target as HTMLInputElement).value"
                         @change="typed(($event.target as HTMLInputElement).value)"
                     />

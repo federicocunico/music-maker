@@ -52,7 +52,7 @@ def run(root: Path, send) -> None:
     from .. import doctor, downloads, settings
     from ..models.registry import device
     from ..project import Project
-    from ..song import to_run
+    from ..song import goes_alone, to_run
     from ..stages.export import publish
 
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
@@ -65,7 +65,7 @@ def run(root: Path, send) -> None:
     pipeline = to_run(
         project, on_event=lambda e: send(e.kind, stage=e.stage, fraction=e.fraction, message=e.message)
     )
-    outcome = pipeline.run(auto=bool(settings.load(project).auto))
+    outcome = pipeline.run(auto=goes_alone(settings.load(project), pipeline.steps()))
     if outcome.waiting_for:
         send("waiting", checkpoint=outcome.waiting_for)
     else:

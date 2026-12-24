@@ -19,7 +19,6 @@ from pathlib import Path
 
 from .. import song
 from ..config import shown
-from ..pipeline import Pipeline
 from ..project import Project
 from ..settings import Settings, load
 from ..storage import read_json, write_json
@@ -30,6 +29,7 @@ from .accounts import ADMIN
 # A job is active in the first two, and over in the others.
 DAY = 24 * 60 * 60
 STATES = ("queued", "running", "waiting", "finished", "failed", "stopped")
+STOP_FIRST = "Stop the run before changing this song."
 # Ctrl+C reaches every process of the terminal. A worker that died of it before the queue was
 # closed would count as a run that failed, and not go on at the next start.
 APART = (
@@ -47,6 +47,8 @@ class Job:
     # Bars to transcribe again (source, first, last, kinds); None for a run of the song.
     bars: dict | None = None
     length: float = 0.0  # seconds of music
+    # What the song is made with, as last read: see ``chosen_for``.
+    chosen: Settings = field(default_factory=Settings)
     number: int = 0  # grows with every job
     # Whether it uses the graphics card, and so takes one of the places.
     place: bool = True
@@ -71,7 +73,9 @@ class Job:
     peak: int = 0
     notes: list[dict] | None = None  # what was heard in the bars transcribed again
     expected: float = 0.0  # seconds until it ends, as forecast when it started
-    work: float = 0.0  # seconds it has left on a card of its own, when last worked out
+    # Seconds it has left, and takes in all, on a card of its own, when last worked out.
+    work: float = 0.0
+    whole: float = 0.0
     started: float = 0.0
     took: float = 0.0
     fetched: bool = False  # it had to download a model
@@ -249,11 +253,11 @@ class Queue:
 
     def left(self, job: Job) -> float:
         """Seconds of work until it ends or stops at a question, on a card of its own."""
-        chosen = load(job.project)
-        if job.bars is None:
-            steps, _ = song.make_pipeline(job.project).ahead(bool(chosen.auto))
-        else:
-            steps = [RETRY]
+        if not job.active:
+            return 0.0  # its process is leaving
+        chosen = chosen_for(job)
+        ahead = [RETRY] if job.bars is not None else steps_ahead(job.project, chosen)
+        steps = [s for s in ahead if s not in job.alone]
         return self.times.left(way_of(chosen, job.device), job.length, steps, self._now(job))
 
     def _now(self, job: Job) -> Now:
@@ -270,7 +274,7 @@ class Queue:
     def turns(self) -> dict[Job, Turn]:
         """The queue played forward: when each active job starts and ends."""
         with self._wake:
-            running, waiting, used = list(self._running), list(self._waiting), self._shares()
+            running, waiting = list(self._running), list(self._waiting)
         if not running and not waiting:
             return {}
         takes = self.rules.takes_place
@@ -284,7 +288,10 @@ class Queue:
             return [Load(j, j.work, takes(j)) for j in jobs]
 
         places = self.rules.together([j for j in [*running, *waiting] if takes(j)], self._card)
-        found = forecast(loads(running), loads(waiting), used, places, self.times.slowdown())
+        going = loads(running)
+        for job in running:
+            job.whole = self._share(job)[1] + job.work
+        found = forecast(going, loads(waiting), self._shares(running), places, self.times.slowdown())
         order = sorted(waiting, key=lambda j: (found[j][0], j.number))
         in_order = [*running, *order]
         return {
@@ -315,7 +322,7 @@ class Queue:
             theirs = [j for j in [*self._running, *self._waiting] if j.bars and j.owner == owner]
             if most is not None and len(theirs) >= most:
                 return None
-            job = self._add(Job(project, owner, bars=bars, length=length))
+            job = self._add(Job(project, owner, bars=bars, length=length, chosen=load(project)))
         self._tell()
         return job
 
@@ -401,30 +408,40 @@ class Queue:
     def _restore(self, find: Callable[[str, str], Project | None]) -> None:
         if self.rules.file is None or not self.rules.file.exists():
             return
-        kept = read_json(self.rules.file)
+        try:
+            kept = read_json(self.rules.file)
+        except ValueError:  # cut short with the current: the songs are there, and can be run again
+            logger.exception("The queue of the last time could not be read")
+            return
         self._used = kept["used"]
         for entry in kept["jobs"]:
             project = find(entry["owner"], entry["song"])
             if project:
-                job = run_of(project, entry["owner"], resumed=entry["going"])
+                try:
+                    job = run_of(project, entry["owner"], resumed=entry["going"])
+                except Exception:  # one song that cannot be read must not keep the server from starting
+                    logger.exception("The run of %s could not be taken up again", project.name)
+                    continue
                 self._number += 1
                 job.number = self._number
                 self._waiting.append(job)
                 self._runs[project.root] = job
 
-    def _shares(self) -> dict[str, float]:
-        """Seconds each user had the card in the last day, a running job with all it is expected to take."""
+    def _today(self, owner: str) -> list[list[float]]:
+        """What a user had of the card in the last day."""
         now = time.time()
-        used = {owner: sum(s for end, s in ends if now - end < DAY) for owner, ends in self._used.items()}
-        for job in self._running:
+        return [e for e in self._used.get(owner, []) if now - e[0] < DAY]
+
+    def _shares(self, running: list[Job]) -> dict[str, float]:
+        """Seconds each user had the card in the last day, a running job with all it is expected to take."""
+        used = {owner: sum(seconds for _, seconds in self._today(owner)) for owner in self._used}
+        for job in running:
             if self.rules.takes_place(job):
-                used[job.owner] = used.get(job.owner, 0.0) + self._share(job)[1] + job.work
+                used[job.owner] = used.get(job.owner, 0.0) + max(self._share(job)[1], job.whole)
         return used
 
     def _charge(self, job: Job) -> None:
-        now = time.time()
-        ends = [e for e in self._used.get(job.owner, []) if now - e[0] < DAY]
-        self._used[job.owner] = [*ends, self._share(job)]
+        self._used[job.owner] = [*self._today(job.owner), self._share(job)]
 
     # --- doing ---
 
@@ -439,11 +456,15 @@ class Queue:
 
     def _step(self) -> None:
         with self._wake:
-            asks, running = any(self.rules.takes_place(j) for j in self._waiting), list(self._running)
+            asks = any(self.rules.takes_place(j) for j in self._waiting)
+            running = [j for j in self._running if j.state == "running"]
         # Not more often, whatever wakes the queue: other programs change what they use all the time.
         if asks and time.monotonic() - self._looked >= self.LOOK:
-            self._card = self.rules.look(running)  # may take a moment, so nobody waits for it
-            self._looked = time.monotonic()
+            card = self.rules.look(running)  # may take a moment, so nobody waits for it
+            with self._wake:
+                if any(j.state != "running" for j in running):
+                    return  # is what it held still taken? Look again
+                self._card, self._looked = card, time.monotonic()
         told: list[Job] = []
         with self._wake:
             if self._closed:
@@ -464,6 +485,7 @@ class Queue:
                         job.process = None
                     job.state, job.error = "failed", f"The run could not start: {e}"
                     self._running = [j for j in self._running if j is not job]
+                    self._note_company()
                     self._keep()
         if job is None:
             for other in told:
@@ -478,7 +500,8 @@ class Queue:
         rules, chosen, short = self.rules, None, None
         busy = [j for j in self._running if rules.takes_place(j)]
         if not rules.paused:
-            chosen = next_start(self._waiting, len(busy), rules.places, self._shares(), rules.takes_place)
+            used = self._shares(self._running)
+            chosen = next_start(self._waiting, len(busy), rules.places, used, rules.takes_place)
             if chosen and rules.takes_place(chosen) and not chosen.anyway:
                 short = rules.room(chosen, busy, card)
         for job in self._waiting:
@@ -536,6 +559,7 @@ class Queue:
                 self._charge(job)
             self._running.remove(job)
             self._note_company()
+            self._looked = -math.inf  # what it held is free
             self._keep()
             self._wake.notify()
         anyhow(self.rules.over, job)
@@ -596,13 +620,14 @@ class Queue:
         if took > 0 and 0.1 < beside / took < 0.9:
             return  # neither alone nor beside another
         shared = took > 0 and beside / took >= 0.9
-        way = way_of(load(job.project), job.device)
+        way = way_of(chosen_for(job), job.device)
         anyhow(self.times.learn, step, way, job.length, took, shared)
 
 
 def _beside(job: Job) -> float:
     """Seconds it has spent beside another job on the graphics card."""
-    return job.beside + (time.monotonic() - job.beside_since if job.beside_since is not None else 0.0)
+    since = job.beside_since  # another thread may end it at any moment
+    return job.beside + (0.0 if since is None else time.monotonic() - since)
 
 
 def anyhow(what: Callable, *args) -> None:
@@ -614,7 +639,20 @@ def anyhow(what: Callable, *args) -> None:
 
 
 def run_of(project: Project, owner: str, resumed: bool = False) -> Job:
-    return Job(project, owner, length=project.info["duration"], place=uses_card(project), resumed=resumed)
+    chosen = load(project)
+    place = any(song.KNOWN_STAGES[name].gpu for name in steps_ahead(project, chosen))
+    length = project.info["duration"]
+    return Job(project, owner, length=length, chosen=chosen, place=place, resumed=resumed)
+
+
+def chosen_for(job: Job) -> Settings:
+    """What its song is made with. The run itself may settle the models, so it is read again; when
+    it cannot be read, what was read last holds, and the others in the queue notice nothing."""
+    try:
+        job.chosen = load(job.project)
+    except (OSError, ValueError, TypeError):
+        logger.warning("The settings of %s cannot be read", job.project.name)
+    return job.chosen
 
 
 def way_of(chosen: Settings, device: str | None) -> Way:
@@ -622,11 +660,12 @@ def way_of(chosen: Settings, device: str | None) -> Way:
     return Way(chosen.mode, chosen.models, device or computer.device(wait=False) or "cuda")
 
 
-def uses_card(project: Project) -> bool:
-    """Whether a run would do anything on the graphics card."""
-    pipeline: Pipeline = song.make_pipeline(project)
-    names, _ = pipeline.ahead(bool(load(project).auto))
-    return any(song.KNOWN_STAGES[name].gpu for name in names)
+def steps_ahead(project: Project, chosen: Settings) -> list[str]:
+    """What a run would do before it ends or stops at a question."""
+    pipeline = song.make_pipeline(project)
+    steps = pipeline.steps()
+    names, _ = pipeline.ahead(song.goes_alone(chosen, steps), steps)
+    return names
 
 
 def end(process: subprocess.Popen) -> None:
