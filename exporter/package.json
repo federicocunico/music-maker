@@ -2,6 +2,7 @@
   "name": "music-maker-exporter",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Writes Guitar Pro files from the pipeline's score.json",
   "engines": { "node": ">=20" },

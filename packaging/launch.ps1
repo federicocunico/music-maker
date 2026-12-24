@@ -174,7 +174,7 @@ Invoke-MusicMaker @welcome
 $ready = "$Data\models.txt"
 if ($MainModel) { Remove-Item $ready -ErrorAction SilentlyContinue }
 if (-not (Test-Path $ready)) {
-    Write-Host 'Downloading the models, up to 7 GB.'
+    Write-Host 'Downloading the other models, about 2 GB.'
     Invoke-MusicMaker models
     Set-Content $ready 'downloaded'
 }

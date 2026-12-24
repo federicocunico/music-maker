@@ -89,7 +89,14 @@ def collect() -> None:
     )  # fmt: skip
     for name in filter(None, known.stdout.split("\0")):
         copy(name, f"app/{name}")
-    for name in ("pyproject.toml", "uv.lock", ".python-version", "README.md", "web/THIRD_PARTY.md"):
+    for name in (
+        "pyproject.toml",
+        "uv.lock",
+        ".python-version",
+        "README.md",
+        "LICENSE",
+        "web/THIRD_PARTY.md",
+    ):
         copy(name, f"app/{name}")
     for name in ("export.mjs", "package.json"):
         copy(f"exporter/{name}", f"app/exporter/{name}")

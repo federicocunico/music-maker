@@ -3,6 +3,7 @@ name = "music-maker"
 version = "0.1.0"
 description = "Turn a recording into an editable multi-track Guitar Pro tab, locally"
 readme = "README.md"
+license = "MIT"
 requires-python = "==3.12.*"
 dependencies = [
     "adtof-pytorch",

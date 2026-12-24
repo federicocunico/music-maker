@@ -31,7 +31,7 @@ UninstallDisplayName=Music Maker
 AppMutex=Music-Maker-Open
 
 [Messages]
-WelcomeLabel2=This will install [name/ver] for you only.%n%nThe first start downloads about 11 GB (Python packages and models), so it needs an internet connection and about 20 GB of free space.%n%nAn NVIDIA graphics card is recommended.
+WelcomeLabel2=This will install [name/ver] for you only.%n%nThe first start downloads about 9 GB (Python packages and models), so it needs an internet connection and about 20 GB of free space.%n%nAn NVIDIA graphics card is recommended.
 
 [InstallDelete]
 ; Files of an older version. "data" holds the downloads and the choice of the model, and stays.

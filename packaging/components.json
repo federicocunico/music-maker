@@ -3,9 +3,10 @@
   "included": [
     {
       "name": "Music Maker",
-      "licence": "not chosen yet",
-      "source": "this repository",
-      "files": ["app/src/*", "app/pyproject.toml", "app/uv.lock", "app/.python-version", "app/README.md", "app/exporter/export.mjs", "app/exporter/package.json", "app/web/dist/index.html", "app/web/dist/assets/*", "app/web/THIRD_PARTY.md", "launch.ps1", "version.txt", "components.json"]
+      "licence": "MIT",
+      "source": "https://github.com/federicocunico/music-maker",
+      "files": ["app/src/*", "app/pyproject.toml", "app/uv.lock", "app/.python-version", "app/README.md", "app/exporter/export.mjs", "app/exporter/package.json", "app/web/dist/index.html", "app/web/dist/assets/*", "app/web/THIRD_PARTY.md", "launch.ps1", "version.txt", "components.json"],
+      "notice": "app/LICENSE"
     },
     {
       "name": "uv 0.10.2",

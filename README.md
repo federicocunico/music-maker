@@ -105,11 +105,11 @@ Good to know:
 
 ## The Windows program
 
-For someone who only wants to make tabs: one file to open, without a terminal, Docker or an administrator's password. Whoever develops the project makes that file with `make installer`; it is not offered for download, because this repository has no licence yet.
+For someone who only wants to make tabs: one file to open, without a terminal, Docker or an administrator's password. Download `Music-Maker-Setup-….exe` from the [releases page](https://github.com/federicocunico/music-maker/releases); whoever develops the project makes it with `make installer`. It is a first version for trying: it was tested on Windows 11, with an RTX 3090 and with the processor alone, and not yet on Windows 10.
 
 **What the computer needs.** Windows 10 (version 1809 or newer) or 11, 64 bit; about 20 GB of free space; an internet connection for the first start. An NVIDIA graphics card is strongly recommended, a GeForce GTX 16, RTX 20 or newer with 8 GB of memory and a driver of version 527 or newer: a song that takes 20 minutes with one takes hours without.
 
-**1. Install.** Open `Music-Maker-Setup-….exe`. Windows may show a blue window, *Windows protected your PC*, because the file is not signed: choose *More info*, then *Run anyway*, only if you got the file from someone you trust. Where [Smart App Control](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003) is on, as on some new computers, Windows blocks every unsigned program without that choice, and this one cannot be used. If a component of Microsoft is missing, it is installed too, which takes some minutes, and Windows asks once for an administrator; on most computers it is there.
+**1. Install.** Open the file. Windows may show a blue window, *Windows protected your PC*, because the file is not signed: choose *More info*, then *Run anyway*, only if the file comes from the releases page above. Where [Smart App Control](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003) is on, as on some new computers, Windows blocks every unsigned program without that choice, and this one cannot be used. If a component of Microsoft is missing, it is installed too, which takes some minutes, and Windows asks once for an administrator; on most computers it is there.
 
 **2. Start it for the first time.** Leave *Start Music Maker* ticked on the installer's last page, or choose *Music Maker* in the Start menu. A black window opens. If it finds no graphics card that it can use, it says why: type `C` and Enter to go on without one. It downloads about 4 GB of packages, which takes some minutes, then waits for your answer about the main model:
 
@@ -317,5 +317,7 @@ A note is right when its pitch is right and it starts within 50 ms of the real o
 - Confidence says how well the models agree, not how likely a note is to be right.
 
 ## Terms
+
+The code of this project is open source, under the [MIT licence](LICENSE). That covers neither the models nor the packages it downloads.
 
 The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).
