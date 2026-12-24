@@ -51,4 +51,4 @@
 - [x] 8.2 Security review by an independent reviewer, who tries the running server from outside its doors; findings fixed
 - [x] 8.3 Independent review of the queue, the times and the pages; findings fixed
 - [x] 8.4 One real song through the server, start to download, with the expected times beside the real ones
-- [ ] 8.5 The owner installs Tailscale, goes online, and a colleague makes a tab from elsewhere
+- [ ] 8.5 The owner installs Tailscale, goes online, and a colleague makes a tab from elsewhere (Not done: only the owner can do it. Until then the way through Tailscale is tested only with imitated requests)

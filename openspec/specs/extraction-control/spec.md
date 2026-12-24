@@ -28,7 +28,11 @@ The studio SHALL show the state of each stage, the progress of the current one a
 - **THEN** the run continues and its current progress is shown
 
 #### Scenario: One job at a time
-- **WHEN** a song is started while another is running
+- **WHEN** a song is started in the local studio while another is running
+- **THEN** the new run is queued and shown as waiting
+
+#### Scenario: On the server
+- **WHEN** a song is started on the server while as many as the admin allows are running
 - **THEN** the new run is queued and shown as waiting
 
 ### Requirement: Cancel a run
