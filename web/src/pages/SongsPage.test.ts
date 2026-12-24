@@ -72,7 +72,7 @@ describe("before a tab is made", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "fast", true, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "fast", auto: true, leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -93,7 +93,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: true, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: true, harmony: false });
         page.unmount();
     });
 
@@ -125,7 +125,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: true, voicing });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: true, voicing });
         page.unmount();
     });
 
@@ -140,7 +140,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -163,7 +163,7 @@ describe("after a link has downloaded", () => {
         location.hash = "#/song/other/tab";
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
         expect(location.hash).toBe("#/song/other/tab");
     });
 });

@@ -9,14 +9,15 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import quantize
+from .. import checkpoints, quantize
 from ..checkpoints import load_grid
-from ..pipeline import MANIFEST, Decisions
+from ..pipeline import MANIFEST
 from ..project import Project
 from ..refine import repetition
 from ..stages import export, harmony
 from ..stages.arrange import COPY, DOUBTFUL
 from ..stages.parts import apply_operations
+from ..stems import heard_on
 from ..storage import read_json, write_json
 from ..types import PERCUSSION
 
@@ -69,6 +70,7 @@ def describe(project: Project) -> dict:
                         }
                     )
     problems = {p["id"] for p in read_json(project.stage_dir("arrange") / "report.json")["problems"]}
+    recorded = heard_on(score["tracks"])
     return {
         "score": score_id(project),
         "title": score["title"],
@@ -76,7 +78,8 @@ def describe(project: Project) -> dict:
         "barTimes": score["bar_times"],
         "passes": len(consensus["passes"]),
         "tracks": [
-            {k: t[k] for k in ("id", "kind", "name", "percussion", "strings")} for t in score["tracks"]
+            {**{k: t[k] for k in ("id", "kind", "name", "percussion", "strings")}, "stem": recorded[t["id"]]}
+            for t in score["tracks"]
         ],
         "marks": marks,
         "candidates": candidates(project, score, consensus, grid, written, keys, problems),
@@ -106,7 +109,7 @@ def candidates(
     project: Project, score: dict, consensus: dict, grid, written: set, keys: set, problems: set
 ) -> list[dict]:
     notes, drums = consensus["notes"], consensus["drums"]
-    operations = (Decisions(project).all().get("parts") or {}).get("operations", [])
+    operations = checkpoints.load(project, "parts").value["operations"]
     owner = apply_operations(notes, read_json(project.stage_dir("parts") / "assignment.json"), operations)
     tracks = {t["id"] for t in score["tracks"]}
     drum_track = next((t["id"] for t in score["tracks"] if t["percussion"]), None)

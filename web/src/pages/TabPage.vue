@@ -2,7 +2,7 @@
 /** The finished tab: hear it against the recording, settle doubts, edit, save and export. */
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
-import { api, type Kinds, type ScoreInfo, type Song, type Version } from "../api.ts";
+import { api, type Kinds, type ScoreInfo, type Song, type StemId, type Version } from "../api.ts";
 import { base64, clock, colorOf, count, go, guard, once } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
@@ -43,7 +43,7 @@ const looking = computed(() => props.song.job?.state === "running" || props.song
 
 async function lookForTechniques() {
     try {
-        await api.run(props.song.id, props.song.mode, true);
+        await api.run(props.song.id);
     } catch (e) {
         state.value!.message = (e as Error).message;
     }
@@ -203,14 +203,18 @@ const tab = computed(() =>
 );
 const metronome = ref(false);
 
+/** Where the shown part is heard; one added in the editor, where its kind mostly is. */
+const heardOn = computed<StemId | null>(() => {
+    const here = shown.value;
+    return info.value?.tracks.find((t) => t.id === here?.id)?.stem ?? kinds.value.kinds.find((k) => k.id === here?.kind)?.stem ?? null;
+});
 /** Solo the shown part, in the recording and in the tab, and follow it from part to part. */
 const only = ref(false);
 function compare() {
-    const stem = kinds.value.kinds.find((k) => k.id === shown.value?.kind)?.stem;
-    // A part with a track of its own is compared with that one.
-    const own = recording.some((c) => c.id === shown.value?.id) ? shown.value!.id : stem;
     for (const c of recording) {
-        c.solo = only.value && c.id === own;
+        // The whole of a split instrument is its parts together.
+        const whole = props.song.stems?.find((s) => s.id === c.id)?.part_of;
+        c.solo = only.value && (c.id === heardOn.value || whole === heardOn.value);
     }
     for (const c of tab.value) {
         c.solo = only.value && c.id === `tab:${shown.value?.id}`;
@@ -517,7 +521,7 @@ onUnmounted(() => {
                 />
                 <template v-else>
                     <EditPanel :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
-                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" />
+                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" :heard="heardOn" />
                 </template>
             </aside>
         </div>

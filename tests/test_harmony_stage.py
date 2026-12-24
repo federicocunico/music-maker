@@ -3,7 +3,7 @@
 import pytest
 
 from fakes import RATE, FakeTranscriber, install, plain_song
-from music_maker import harmony, song
+from music_maker import harmony, settings, song
 from music_maker.audio import write_audio
 from music_maker.pipeline import MANIFEST
 from music_maker.project import import_song
@@ -95,7 +95,7 @@ def test_the_shapes_rerun_only_the_harmony_and_a_later_run_keeps_the_choice(proj
 
 def test_unknown_shapes_are_refused(project):
     with pytest.raises(ValueError, match="jazz or standard"):
-        song.set_harmony(project, True, "folk")
+        settings.configure(project, harmony=True, voicing="folk")
     assert not (project.root / "settings.json").exists()
 
 

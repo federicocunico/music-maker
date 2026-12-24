@@ -103,7 +103,6 @@ def test_a_copy_links_the_song_and_runs_only_what_changes(tmp_path):
     assert (copy.root / "stages" / "notes_mix" / "manifest.json").stat().st_nlink >= 1
     # Three passes left out of twelve timed steps before the tab.
     assert seconds(copy, parse("lineup")) == 90
-    assert prepare(Project(song), parse("quality"), tmp_path / "runs").root == song
 
 
 def test_midi_notes_are_placed_with_the_files_own_tempo(tmp_path):

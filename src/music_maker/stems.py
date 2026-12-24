@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from .types import KINDS
+
 
 class StemId(StrEnum):
     """The value is the name of the audio file, and what saved songs and the page use."""
@@ -26,6 +28,11 @@ class Stem:
     name: str  # on the screen and in downloaded files
     part_of: StemId | None = None  # the stem this one was cut from
 
+    @property
+    def stage(self) -> str:
+        """The stage that writes its recording."""
+        return "lead_rhythm" if self.part_of else "separate"
+
 
 STEMS = {
     StemId.GUITAR: Stem("guitar", "Guitar"),
@@ -38,3 +45,31 @@ STEMS = {
     StemId.OTHER: Stem("other", "Everything else"),
     StemId.PIANO: Stem("piano", "Piano"),
 }
+
+
+def of_kind(kind: str) -> StemId:
+    """The stem that mostly holds this kind of instrument."""
+    stems = KINDS[kind].stems
+    return StemId(max(stems, key=stems.get))
+
+
+def heard_on(parts: list[dict]) -> dict[str, StemId]:
+    """The stem on which each part of a lineup is heard, by part.
+
+    A part cut from a stem has its own only while all of its siblings, and no other
+    part of that kind, are in the lineup. Otherwise its notes come from the whole stem.
+    """
+    found = {}
+    for part in parts:
+        same = {p["id"] for p in parts if p["kind"] == part["kind"]}
+        own = STEMS.get(part["id"])
+        siblings = {
+            name for name, stem in STEMS.items() if own and own.part_of and stem.part_of == own.part_of
+        }
+        found[part["id"]] = StemId(part["id"]) if siblings and same == siblings else of_kind(part["kind"])
+    return found
+
+
+def recording(name: str) -> str:
+    """Where a stem's recording is, from the song's folder."""
+    return f"stages/{STEMS[name].stage}/{name}.wav"

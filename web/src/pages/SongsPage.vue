@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { api, type Computer, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
+import { api, type Computer, type Mode, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
 import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
@@ -11,7 +11,7 @@ const computer = ref<Computer | null>(null);
 const files = ref<File[]>([]);
 const link = ref("");
 // Both change how long a song takes or whether it stops to ask, so neither is chosen for the user.
-const mode = ref<"quality" | "fast" | null>(null);
+const mode = ref<Mode | null>(null);
 const auto = ref<boolean | null>(null);
 const leadRhythm = ref(false); // experimental, so off until asked for
 const harmony = ref(false);
@@ -60,12 +60,16 @@ const missing = computed(() => {
 
 async function make() {
     const url = link.value.trim();
-    const chosen = { mode: mode.value, auto: auto.value };
-    const options: RunOptions = { leadRhythm: leadRhythm.value, harmony: harmony.value };
+    const options: RunOptions = {
+        mode: mode.value ?? undefined,
+        auto: auto.value ?? undefined,
+        leadRhythm: leadRhythm.value,
+        harmony: harmony.value,
+    };
     if (harmony.value) {
         options.voicing = voicing.value;
     }
-    if (sending.value !== null || missing.value || chosen.mode === null || chosen.auto === null) {
+    if (sending.value !== null || missing.value) {
         return;
     }
     error.value = "";
@@ -75,14 +79,14 @@ async function make() {
         for (const file of files.value) {
             sending.value = `Adding ${file.name}`;
             const song = await api.upload(file, (f) => (sending.value = `Adding ${file.name}, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, options);
+            await api.run(song.id, options);
             last = song.id;
         }
         files.value = []; // added, so a link that fails does not add them twice
         if (url) {
             sending.value = "Downloading";
             const song = await api.link(url, (f) => (sending.value = `Downloading, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, options);
+            await api.run(song.id, options);
             last = song.id;
             link.value = "";
         }

@@ -98,33 +98,43 @@ def run(
     ] = None,
 ) -> None:
     """Turn a song into a tab, asking you to confirm what is uncertain."""
-    from . import doctor, youtube
-    from .song import VOICINGS
+    from . import doctor, settings, youtube
 
-    if mode is not None and mode not in MODES:
-        raise fail(f"Unknown mode {mode!r}. Use {' or '.join(MODES)}.")
-    if voicing is not None and voicing not in VOICINGS:
-        raise fail(f"Unknown chord shapes {voicing!r}. Use {' or '.join(VOICINGS)}.")
+    try:
+        settings.check("mode", mode)
+        settings.check("voicing", voicing)
+    except settings.SettingsError as e:
+        raise fail(str(e)) from None
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
         if check.state == "problem":
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
     project = download(song) if youtube.is_link(song) else open_song(song)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
     # Always the most accurate way unless this run asks otherwise.
-    advance(
-        project, auto=auto, mode=mode or "quality", fallback=bool(fallback), harmony=harmony, voicing=voicing
+    settings.configure(
+        project, auto=auto, mode=mode or MODES[0], fallback=bool(fallback), harmony=harmony, voicing=voicing
     )
+    advance(project, auto)
 
 
-def advance(project: Project, auto: bool = False, **options) -> None:
+def run_again(project: Project) -> str:
+    """The command that continues a song the way it was made: `run` alone goes back to the most accurate."""
+    from .settings import load
+
+    chosen = load(project)
+    mode = "" if chosen.mode == MODES[0] else f" --mode {chosen.mode}"
+    return f"music-maker run {project.name}{mode}{' --fallback' if chosen.fallback else ''}"
+
+
+def advance(project: Project, auto: bool = False) -> None:
     """Run as far as possible, asking at checkpoints when there is someone to ask."""
     from .pipeline import Decisions
-    from .song import make_pipeline
+    from .song import to_run
     from .stages.export import ExportFailed, publish
 
     started = time.monotonic()
     while True:
-        pipeline = make_pipeline(project, **options)
+        pipeline = to_run(project)
         if pipeline.settings["engine"] == "fallback":
             announce_fallback(project)
         announce_cpu(project, pipeline)
@@ -134,7 +144,6 @@ def advance(project: Project, auto: bool = False, **options) -> None:
                 outcome = pipeline.run(auto=auto)
         except ExportFailed as e:
             raise fail(str(e)) from None
-        options = {}  # saved with the song by the first round
         if outcome.waiting_for is None:
             break
         if not interactive():
@@ -144,14 +153,14 @@ def advance(project: Project, auto: bool = False, **options) -> None:
                 f'Change it with `music-maker decide {project.name} {outcome.waiting_for} "COMMAND"`, accept it with'
             )
             console.print(
-                f"`music-maker decide {project.name} {outcome.waiting_for} ok`, or use `run --auto`."
+                f"`music-maker decide {project.name} {outcome.waiting_for} ok`, or use `{run_again(project)} --auto`."
             )
             return
         value = ask(
             project, outcome.waiting_for, outcome.proposal["value"], outcome.proposal, outcome.problem
         )
         if value is None:
-            console.print(f"Stopped. Your choices are saved; continue with `music-maker run {project.name}`.")
+            console.print(f"Stopped. Your choices are saved; continue with `{run_again(project)}`.")
             return
         Decisions(project).set(outcome.waiting_for, value)
     if not outcome.ran:
@@ -182,7 +191,7 @@ def announce_cpu(project: Project, pipeline) -> None:
     from . import timing
     from .models.registry import device
 
-    pending = [name for name, state in pipeline.status() if state == "pending"]
+    pending = [step.stage.name for step in pipeline.steps() if not step.done]
     if not pending or (project.name, "cpu") in _announced or device() != "cpu":
         return
     _announced.add((project.name, "cpu"))
@@ -209,7 +218,7 @@ class progress:
     """Shows one line per stage, with a bar for the running one."""
 
     def __enter__(self):
-        from .song import TITLES
+        from .song import KNOWN_STAGES
 
         columns = [
             TextColumn("{task.description:<32}"),
@@ -224,11 +233,12 @@ class progress:
         running: dict[str, tuple] = {}
 
         def on_event(event) -> None:
+            title = KNOWN_STAGES[event.stage].title
             if event.kind == "start":
                 if not console.is_terminal:
-                    console.print(f"{TITLES[event.stage]}...")
+                    console.print(f"{title}...")
                 running[event.stage] = (
-                    bars.add_task(TITLES[event.stage], total=1, message=""),
+                    bars.add_task(title, total=1, message=""),
                     time.monotonic(),
                 )
             elif event.kind == "progress":
@@ -236,9 +246,7 @@ class progress:
             elif event.kind == "done":
                 task, started = running.pop(event.stage)
                 bars.remove_task(task)
-                console.print(
-                    f"[green]done[/]  {TITLES[event.stage]} [dim]{time.monotonic() - started:.0f} s[/]"
-                )
+                console.print(f"[green]done[/]  {title} [dim]{time.monotonic() - started:.0f} s[/]")
 
         bars.start()
         return on_event
@@ -400,7 +408,7 @@ def decide(
         show(project, checkpoint, value, proposal, problem)
         return
     decisions.set(checkpoint, value)
-    console.print(f"Saved. Run `music-maker run {project.name}` to update the tab.")
+    console.print(f"Saved. Run `{run_again(project)}` to update the tab.")
 
 
 def summary(project: Project, files: list[Path], accepted: dict, seconds: float) -> None:
@@ -482,11 +490,12 @@ def harmony_track(
     replace: Annotated[bool, typer.Option("--replace", help="Write over the file itself.")] = False,
 ) -> None:
     """Experimental: add a track with the chords to a Guitar Pro file, worked out from its notes."""
-    from . import harmony
-    from .song import VOICINGS
+    from . import harmony, settings
 
-    if voicing not in VOICINGS:
-        raise fail(f"Unknown chord shapes {voicing!r}. Use {' or '.join(VOICINGS)}.")
+    try:
+        settings.check("voicing", voicing)
+    except settings.SettingsError as e:
+        raise fail(str(e)) from None
     if replace and output:
         raise fail("Give --output or --replace, not both.")
     stems, grid = harmony.stems_of(open_song(song).root) if song else ({}, None)
@@ -504,20 +513,22 @@ def status(
     song: Annotated[str | None, typer.Argument(help="A song name; all songs when omitted.")] = None,
 ) -> None:
     """Show what is done and what waits for you."""
-    from .song import TITLES, make_pipeline
+    from .song import make_pipeline
 
     projects = [open_song(song)] if song else list_projects(workspace_dir())
     if not projects:
         console.print("No songs yet. Start with `music-maker run SONG`.")
     for project in projects:
-        rows = make_pipeline(project).status()
+        steps = make_pipeline(project).steps()
         if song:
             console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}")
-            for name, state in rows:
-                console.print(f"  {TITLES[name]:<32} {state}")
+            for step in steps:
+                state = "done" if step.done else "pending"
+                if step.done and step.stage.checkpoint:
+                    state += ", confirmed" if step.confirmed else ", proposal not confirmed"
+                console.print(f"  {step.stage.title:<32} {state}")
         else:
-            done = sum(state.startswith("done") for _, state in rows)
-            console.print(f"{project.name:<32} {done}/{len(rows)} steps")
+            console.print(f"{project.name:<32} {sum(s.done for s in steps)}/{len(steps)} steps")
 
 
 def bar_range(text: str) -> tuple[int, int]:
@@ -602,7 +613,7 @@ def evaluate(
     from .evaluation.measure import HOW_TO
     from .evaluation.reference import references
     from .evaluation.runs import ConfigError, parse
-    from .song import TITLES
+    from .song import KNOWN_STAGES
 
     try:
         configs = [parse(c) for c in compare.split(",") if c.strip()]
@@ -632,13 +643,13 @@ def evaluate(
     def show(project: Project, config, event) -> None:
         if event.kind == "start":
             console.print(
-                f"  {escape(project.info['title'])} - {escape(config.name)} - {TITLES[event.stage]}"
+                f"  {escape(project.info['title'])} - {escape(config.name)} - {KNOWN_STAGES[event.stage].title}"
             )
 
     console.print(f"{len(projects)} song(s), {len(configs)} configuration(s).")
     try:
         rows, left_out = comparing.evaluate(
-            projects, configs, root / "runs" / (dataset or "songs"), after_base, show
+            projects, configs, root / "runs" / (dataset or "songs"), after_base, show, in_place=bool(dataset)
         )
     except ConfigError as e:
         raise fail(str(e)) from None

@@ -10,21 +10,16 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .. import checkpoints, song
-from ..pipeline import Decisions
+from .. import settings, song
+from ..pipeline import Step
 from ..project import Project
+from ..settings import Settings
 from ..stages.parts import apply_operations
 from ..stems import STEMS
 from ..storage import read_json
 from ..timing import seconds_left
 from .computer import device
 from .jobs import Jobs
-
-# Stems a listener cares about, and the kind of instrument each one mostly holds.
-
-
-def stage_rows(project: Project) -> list[tuple[str, bool]]:
-    return [(name, state != "pending") for name, state in song.make_pipeline(project).status()]
 
 
 def disk_size(project: Project) -> int:
@@ -39,79 +34,75 @@ def disk_size(project: Project) -> int:
 
 def summary(project: Project, jobs: Jobs) -> dict:
     info = project.info
-    rows = stage_rows(project)
-    job = jobs.of(project.name)
-    mode = job.mode if job else song.saved_settings(project)["mode"]
-    ready = all(done for name, done in rows if name not in song.OPTIONAL)
+    pipeline, chosen = song.make_pipeline(project), settings.load(project)
+    steps = pipeline.steps()
+    job = jobs.of(project)
+    ready = is_ready(steps)
+    asks = pipeline.ahead(auto=False, steps=steps)[1]
     waiting = None
-    if not ready and not (job and job.active):
-        waiting = open_question(project, [name for name, done in rows if done])
-    pending = [name for name, done in rows if not done]
+    if not ready and not chosen.auto and not (job and job.active):
+        # A question can be answered once its step has run.
+        waiting = asks if any(s.done and s.stage.checkpoint == asks for s in steps) else None
+    until, _ = pipeline.ahead(chosen.auto or (ready and not (job and job.active)), steps)
     running = job.stage if job and job.state == "running" else None
-    if running in pending:
-        pending = pending[pending.index(running) :]
-    until = pending
-    if job and not job.auto:
-        until = pending[: first_stop(project, pending)]
+    if running in until:
+        until = until[until.index(running) :]
     report = project.stage_dir("arrange") / "report.json"
     counts = read_json(report) if ready else {}
     where = (job.device if job else None) or device(wait=False) or "cuda"
     fraction = job.fraction if job else 0.0
-    left = seconds_left(project, mode, until, device=where, running=running, fraction=fraction)
+    left = seconds_left(
+        project, chosen.mode, until, device=where, engine=chosen.models, running=running, fraction=fraction
+    )
     return {
         "id": project.name,
         "title": info["title"],
         "url": info.get("url"),  # only for a song added from a link
         "duration": info["duration"],
         "size": disk_size(project),
-        "mode": mode,
-        "stages": [{"name": n, "title": song.TITLES[n], "done": d} for n, d in rows],
+        "mode": chosen.mode,
+        "auto": chosen.auto,
+        "stages": [{"name": s.stage.name, "title": s.stage.title, "done": s.done} for s in steps],
         "ready": ready,
         "waiting": waiting,
-        "confirmed": sorted(Decisions(project).all()),
+        "confirmed": sorted(s.stage.checkpoint for s in steps if s.confirmed),
         "notes": counts.get("notes"),
         "doubtful": counts.get("doubtful"),
         "job": job.as_json() if job else None,
         "after": jobs.ahead_of(job) if job and job.state == "queued" else None,
         "secondsLeft": round(left),
-        "runProgress": run_progress(project, job, mode, until, where, left),
+        "runProgress": run_progress(project, job, chosen, until, where, left),
     }
 
 
-def run_progress(project: Project, job, mode: str, until: list[str], where: str, left: float) -> float | None:
+def is_ready(steps: list[Step]) -> bool:
+    return all(s.done or s.stage.optional for s in steps)
+
+
+def goes_on_alone(project: Project) -> None:
+    """A finished song with questions nobody answered was made without asking, whatever its
+    settings say: what is done to it next must not stop at them."""
+    steps = song.make_pipeline(project).steps()
+    if is_ready(steps) and any(s.stage.checkpoint and not s.confirmed for s in steps):
+        settings.configure(project, auto=True)
+
+
+def run_progress(
+    project: Project, job, chosen: Settings, until: list[str], where: str, left: float
+) -> float | None:
     """How much of the current run is done, each step counted by the time it is expected to take."""
     if not job or job.state != "running":
         return None
     finished = [name for name in job.seconds if name not in until]
-    total = seconds_left(project, mode, finished + until, device=where)
+    total = seconds_left(project, chosen.mode, finished + until, device=where, engine=chosen.models)
     return round(min(max(1 - left / total, 0.0), 1.0), 4) if total > 0 else 0.0
 
 
-def open_question(project: Project, done: list[str]) -> str | None:
-    """The question the run stopped at. One that an automatic run went past is not open."""
-    name = next((s.checkpoint for s in song.KNOWN_STAGES if done and s.name == done[-1]), None)
-    question = checkpoints.load(project, name) if name else None
-    return name if question and not question.confirmed else None
-
-
-def first_stop(project: Project, pending: list[str]) -> int:
-    """How many pending stages run before the next question."""
-    answered = Decisions(project).all()
-    for i, stage in enumerate(pending):
-        checkpoint = next(s.checkpoint for s in song.KNOWN_STAGES if s.name == stage)
-        if checkpoint and checkpoint not in answered:
-            return i + 1
-    return len(pending)
-
-
 def stems(project: Project) -> list[dict]:
-    file = project.stage_dir("separate") / "stems.json"
-    if not file.exists():
-        return []
-    found = read_json(file)["stems"]
-    folder = split_folder(project)
-    if folder and (folder / "stems.json").exists():
-        found |= read_json(folder / "stems.json")["stems"]
+    found = {}
+    for folder in stem_folders(project).values():
+        if (folder / "stems.json").exists():
+            found |= read_json(folder / "stems.json")["stems"]
     return [
         {
             "id": name,
@@ -124,11 +115,6 @@ def stems(project: Project) -> list[dict]:
         for name, stem in STEMS.items()
         if name in found
     ]
-
-
-def split_folder(project: Project) -> Path | None:
-    """Where lead and rhythm are, for a song that has them apart."""
-    return project.stage_dir("lead_rhythm") if song.saved_settings(project).get("lead_rhythm") else None
 
 
 def accepted_notes(project: Project) -> list[dict]:
@@ -153,13 +139,15 @@ def audio_file(project: Project, name: str) -> Path | None:
     """The mix or one stem. Only known names are accepted, never a path."""
     if name == "mix":
         return project.mix
-    if name not in STEMS:
-        return None
-    folder = split_folder(project) if STEMS[name].part_of else project.stage_dir("separate")
-    if folder is None:
-        return None
-    file = folder / f"{name}.wav"
-    return file if file.exists() else None
+    folder = stem_folders(project).get(STEMS[name].stage) if name in STEMS else None
+    file = folder / f"{name}.wav" if folder else None
+    return file if file and file.exists() else None
+
+
+def stem_folders(project: Project) -> dict[str, Path]:
+    """Where the song's stems are, by the step that writes them: a split it no longer asks for is left out."""
+    mine = {stage.name for stage in song.make_pipeline(project).stages}
+    return {s.stage: project.stage_dir(s.stage) for s in STEMS.values() if s.stage in mine}
 
 
 def peaks(file: Path, start: float, end: float | None, points: int) -> list[float]:

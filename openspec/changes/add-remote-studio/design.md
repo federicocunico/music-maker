@@ -1,0 +1,99 @@
+# Design
+
+## Context
+
+The studio is one FastAPI app for one person: no accounts, one folder of songs, one queue in memory that runs one worker process at a time, and "transcribe these bars again" running on the graphics card inside the server itself, outside that queue. It answers `127.0.0.1` only. `one-state-of-a-song`, done first, made a song's state, choices and recordings known in one place each, and jobs known by their folder, which this change needs: two people may have songs with the same name.
+
+The computer: Windows 11, one RTX 3090 (24 GB, of which other programs use part), Docker Desktop with WSL. A song of 4 minutes takes 25 to 35 minutes in the most accurate mode and 500 to 800 MB on the disk.
+
+The people: one admin, who owns the computer, and a few colleagues who are trusted with the work but not with the computer. The internet is not trusted at all: a `ts.net` name is public from the moment its certificate is issued, and will be probed.
+
+## Goals / Non-Goals
+
+**Goals:** nothing changes for `make studio`; a stranger who finds the address gets a sign-in page and nothing else; a user cannot reach another user's songs or this computer's files; one queue for the graphics card that is fair and whose times can be believed; no money and no accounts elsewhere for the colleagues.
+
+**Non-Goals:** protection from the admin, or from someone who can already use this computer; many servers, many graphics cards or many hundreds of users; codes from an authenticator app, which can be added to `accounts.py` alone later.
+
+## Decisions
+
+### Two servers around one app, and the door is not something a request can claim
+
+`make server` starts two uvicorn servers in one event loop, on ports 4310 and 4320, both on `127.0.0.1` (in the container on all of its own addresses, published by compose to `127.0.0.1` alone). Each wraps the same app in a small `Door` that writes `scope["music_maker.door"]`. The app reads that and nothing else: no header, host name or client address decides who is the admin. An app made for the server treats a request without a door as remote.
+
+Alternatives: one port and a rule on the client's address, which is wrong as soon as anything forwards requests, and Funnel makes every request come from `127.0.0.1`; two processes, which would need to share the queue and the updates.
+
+### Who is asking is decided in one place
+
+A dependency `viewer(request)` gives `Viewer(name, admin, remote, library)`: the admin at the local door, or the session's user at the remote one, or 401. `open_song` looks inside `viewer.library` only, so a song of someone else is a 404 like one that does not exist. Admin routes live in a router whose dependency refuses everyone else. The guard is a middleware that refuses by default: at the remote door everything under `/api` needs a session except a short list of paths (`session`, `invitation`), so a route added later is closed until someone opens it. A test walks all routes of the app and checks each at the remote door without a session, and with another user's session.
+
+`make studio` is the same app with no accounts: its viewer is always the admin, there are no admin routes, and `/api/me` says that this is not a server.
+
+### Accounts: Python's own scrypt, sessions on the server
+
+- Passwords: `hashlib.scrypt` with n=2^15, r=8, p=1, a salt of 16 bytes, compared with `hmac.compare_digest`; at most two at a time, so that sign-ins cannot take the processor from the runs. A name that does not exist costs the same hash.
+- Sessions: 32 random bytes in a cookie `__Host-session` (HttpOnly, Secure, SameSite=Strict, Path=/); the server keeps only their SHA-256, with the user, when it was made and last used. Not a signed token: signing out, disabling and deleting must work at once.
+- Invitations: 32 random bytes in the fragment of the address (`#/invite/...`), which browsers do not send, so that it is in no log; kept as a SHA-256 with the user and the time.
+- Failures are counted by name and address. Funnel gives the address in `X-Forwarded-For`, which it writes itself; IPv6 counts by its first 64 bits. The table holds the latest 10,000 pairs. An account cannot be locked for its owner by a stranger, which a lock by name alone would allow.
+- Changing requests also need `Origin` equal to the `Host` they were sent to, and `Sec-Fetch-Site` not `cross-site`. Answers carry a content security policy (`default-src 'self'`, `frame-ancestors 'none'`, and what the player and alphaTab need), `nosniff`, no referrer, and `no-store` for `/api`.
+
+Alternatives: Tailscale's own identity, which needs every colleague in the tailnet (6 at most, and an app to install); a library for accounts, which brings a database and e-mail for one page of code.
+
+### Everything the server keeps is in `workspace/.server`
+
+`accounts.json`, `sessions.json`, `queue.json`, `settings.json` (places, address, space), `log.jsonl`, and `users/<name>/` with each user's songs as in a workspace of their own. A name with a dot is not listed as a song by the code that exists, so `make studio` does not see it. On Linux the folder is readable by its owner only. The admin's library is the workspace itself, so the admin's songs are the ones already there.
+
+Files and `write_json`, as everywhere in the project: a few users, a few writes an hour, one process. A lock file stops a second server, or a studio, on the same workspace.
+
+### One queue, with rules given to it
+
+`studio/queue.py` replaces `jobs.py` for both studio and server. A `Job` is a run or bars to transcribe again; both happen in the worker process, so the server never loads PyTorch and the card's memory is free as soon as a job ends. The queue asks a `Rules` object:
+
+| | `make studio` | `make server` |
+|---|---|---|
+| places | 1 | 1 or 2, by the admin |
+| bars again | at once, as today | take a place |
+| memory | not looked at, as today | must be enough |
+| kept on the disk | no | yes |
+
+Which job is next is one pure function, `next_job(waiting, last_started)`: the user whose last start is oldest (never started first, then who queued first), then that user's oldest job. The simulation for the expected times calls the same function, so what is promised and what happens cannot differ.
+
+Whether a job needs the card is read from the song's own plan: `Pipeline.ahead` gives the steps to do, and `Stage.gpu` says which use the card. A job with none starts at once and takes no place.
+
+### Room on the card
+
+`room = total - others - own`, from `nvidia-smi` every 5 seconds while something waits. `own` is, for each running job, the larger of what it needs and what it says it holds; `others` is what the card says is used, minus what our jobs say they hold. A run asks for its needs before it has taken them, so two runs cannot both see the same free memory. The needs are the highest peak a worker reported for that mode and models, plus a tenth, and 11 GB before the first one. When nothing of ours runs and the need is more than the card has, the job starts anyway.
+
+### Expected times
+
+`timing.py` becomes an estimator over a list of finished steps in `.timings.json`: step, mode, models, device, length of the song, seconds, and whether another run shared the card. For each step the latest 30 are fitted with `a + b * length`, both at least 0; with fewer than three different lengths, or for steps never run, `a` is 0. Measured times of the old file are not carried over: they mixed models. In a run, the ratio between real and expected time of the finished transcription steps, weighted by their length and pulled towards 1 while little is known, multiplies those still to come, because their time follows the number of notes more than the length (in 24 excerpts r = 0.93 for the mix and the stems, 0.82 and 0.65 for the other two).
+
+The queue is then played forward: running jobs with what they have left, waiting jobs as `next_job` picks them, two at once as slow as measured. Each run's estimate at its start is kept with its real time, and the admin page shows how many were within 15%. In the two real songs measured, today's estimate was off by 13% and 16%: the target of 9 in 10 is watched, not promised.
+
+### Sound for remote listening
+
+Opus at 128 kbit/s in WebM, made with ffmpeg the first time it is asked for and kept in `stages/listening`, so it goes with the intermediate results. The page asks for `?compressed`, decodes with an `OfflineAudioContext` at 44.1 kHz and hands the player the same 16-bit samples as a WAV would; if that fails, it asks for the WAV. The mix needs 1 MB per minute instead of 10.
+
+### Files from users are hostile
+
+`ffmpeg` recognises formats by content: a playlist named `song.mp3` could make it read files of this computer or call addresses. Both `ffprobe` and `ffmpeg` get a list of allowed formats and only the `file` protocol. Bodies are counted as they arrive. Guitar Pro files are read with limits on the unpacked size. Links are only those of YouTube, as today.
+
+### Pages
+
+`/api/me` decides between the sign-in page and the studio. New pages: sign-in, invitation, account, admin; a menu with the name in the header. They follow the studio's existing design and start from the design skill. The admin page asks for its data every 3 seconds while it is open. A song's page tells the clock times and, if allowed, sends a browser notification when a question comes or the tab is ready.
+
+### Going online
+
+`music-maker funnel on` checks that Tailscale is there and signed in, runs `tailscale funnel --bg 4320`, reads the computer's name from `tailscale status --json`, saves it as the server's address and prints it. The address is never taken from a request, which could then decide where invitation links point.
+
+## Risks / Trade-offs
+
+- [The sign-in page is on the internet] → long passwords, few attempts, no route open by default, a test over every route, and an independent security review before the first use.
+- [Funnel is in beta and its bandwidth limits are not published] → the remote door is an ordinary HTTP port: any other tunnel can point to it.
+- [Two runs at once may be slower than one after the other] → one place by default; two are offered only after they have been measured on this computer, and the numbers are written in `docs/evaluation.md`.
+- [A local program can use the local door as the admin] → as with `make studio` today; it could as well read the files.
+- [The computer restarts for updates] → the queue is on the disk; with the container, Docker starts the server again.
+- [Tailscale's free plan is for non-commercial use] → said in the README.
+
+## Migration Plan
+
+Nothing to migrate: the first `make server` creates `.server`. Removing the feature is deleting that folder. `make studio` and the terminal work on the same songs before and after, but not while the server runs on them.

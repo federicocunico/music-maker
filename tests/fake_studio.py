@@ -1,7 +1,7 @@
 """The studio with stand-ins for the models, for the server and browser tests.
 
     python tests/fake_studio.py serve WORKSPACE PORT
-    python tests/fake_studio.py work PROJECT MODE auto|ask      started by the server
+    python tests/fake_studio.py work PROJECT      started by the server
 
 A song called "Slow" waits in its first transcription; "Broken" fails there;
 "Download" waits there a quarter of the way through downloading a model.

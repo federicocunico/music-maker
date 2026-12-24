@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from fakes import RATE, doubtful_song, install, tones
-from music_maker import song
+from music_maker import settings, song
 from music_maker.audio import write_audio
 from music_maker.models import lead_rhythm as model
 from music_maker.models.registry import ModelRefused
@@ -75,18 +75,17 @@ def project(tmp_path, monkeypatch):
     tune = doubtful_song()
     install(monkeypatch.setattr, tune)
     write_audio(tmp_path / "Tune.wav", tune.mix, RATE)
-    monkeypatch.setattr(model, "split", lambda audio, rate, report=None: (audio * 0.7, audio * 0.6))
     return import_song(tmp_path / "Tune.wav", tmp_path / "workspace")
 
 
 def test_a_song_with_the_split_gets_both_parts_and_loses_no_note(project):
-    song.set_lead_rhythm(project, True)
+    settings.configure(project, lead_rhythm=True)
     outcome = song.make_pipeline(project).run(auto=True, until="parts")
     assert "lead_rhythm" in outcome.ran
     parts = read_json(project.stage_dir("lineup") / "proposal.json")["value"]["parts"]
     assert {LEAD, RHYTHM} <= {p["id"] for p in parts}
     owner = read_json(project.stage_dir("parts") / "assignment.json")["owner"]
-    # The stand-in's lead is the louder track everywhere, so it takes the guitar notes.
+    # The lead of the stand-in takes the guitar notes.
     assert LEAD in owner and RHYTHM not in owner
 
 
@@ -97,9 +96,9 @@ def test_changing_the_choice_asks_the_lineup_again(project):
     saved = project.root / "edits" / "1.gp"  # where the studio keeps saved versions
     saved.parent.mkdir()
     saved.write_bytes(b"PK")
-    song.set_lead_rhythm(project, False)  # no change, nothing forgotten
+    settings.configure(project, lead_rhythm=False)  # no change, nothing forgotten
     assert "lineup" in Decisions(project).all()
-    song.set_lead_rhythm(project, True)
+    settings.configure(project, lead_rhythm=True)
     assert set(Decisions(project).all()) == {"rhythm"}
     assert saved.read_bytes() == b"PK"
     assert song.make_pipeline(project, mode="fast").settings["lead_rhythm"] is True  # kept by a later run
@@ -127,7 +126,7 @@ def test_each_note_goes_to_the_track_that_plays_it(tmp_path):
 
 
 def test_removing_the_lead_keeps_every_note_in_one_part(project):
-    song.set_lead_rhythm(project, True)
+    settings.configure(project, lead_rhythm=True)
     song.make_pipeline(project).run(auto=True, until="parts")
     before = read_json(project.stage_dir("parts") / "assignment.json")["owner"]
     lineup_value = read_json(project.stage_dir("lineup") / "proposal.json")["value"]

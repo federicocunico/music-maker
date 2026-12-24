@@ -12,7 +12,7 @@ from ..project import Project
 from ..storage import write_json
 from .measure import Measure, measure
 from .metrics import Result
-from .runs import Config, parse, run, seconds
+from .runs import Config, parse, quality_run, run, seconds
 from .suggestions import Checked
 
 ONE_SONG = "All references come from one song: these results may not apply to other songs."
@@ -50,15 +50,17 @@ def evaluate(
     runs: Path,
     after_base: Callable[[Project], bool] = lambda p: True,
     on_event: Callable[[Project, Config, Event], None] = lambda p, c, e: None,
+    in_place: bool = False,
 ) -> tuple[list[Row], list[str]]:
     """Measure every configuration; the quality run of each song comes first,
     because the others reuse it. ``after_base`` may add a reference and returns
-    False to leave the song out."""
+    False to leave the song out. ``in_place`` is for songs that exist only to be
+    measured: they are processed where they are, and not again the next time."""
     base = parse("quality")
     kept, left_out = [], []
     for song in songs:
-        run(song, base, runs, lambda e, s=song: on_event(s, base, e))
-        (kept if after_base(song) else left_out).append(song)
+        done = quality_run(song, runs, lambda e, s=song: on_event(s, base, e), in_place)
+        (kept if after_base(done) else left_out).append(done)
     rows = []
     for config in configs:
         row = Row(config)

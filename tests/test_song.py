@@ -3,7 +3,7 @@
 import pytest
 
 from fakes import BASS, BEAT, GUITAR, RATE, FakeTranscriber, install, plain_song
-from music_maker import song
+from music_maker import settings, song
 from music_maker.audio import write_audio
 from music_maker.models import crnn, registry
 from music_maker.pipeline import Decisions
@@ -79,7 +79,7 @@ def test_fast_mode_uses_one_pass_and_says_so(project):
     song.make_pipeline(project, mode="fast").run(auto=True)
     assert FakeTranscriber.passes == 1 and report(project)["cross_checked"] is False
     assert len(track(project, "bass")) == 32
-    assert song.saved_settings(project)["mode"] == "fast"
+    assert settings.load(project).mode == "fast"
 
 
 @needs_node
@@ -92,7 +92,8 @@ def test_without_access_the_fallback_completes_and_lists_what_is_missing(project
         return [{"onset": t, "offset": t + 0.2, "pitch": p, "label": label} for t, p in sorted(events)]
 
     monkeypatch.setattr(crnn, "notes", notes)
-    pipeline = song.make_pipeline(project)
+    pipeline = song.to_run(project)
+    assert settings.load(project).engine == "fallback"
     pipeline.run(auto=True, until="lineup")
     lineup = read_json(project.stage_dir("lineup") / "proposal.json")["value"]
     lineup["parts"].append({"id": "winds", "kind": "winds", "name": "Winds"})

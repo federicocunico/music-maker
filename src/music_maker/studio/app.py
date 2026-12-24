@@ -19,8 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from .. import checkpoints, song, timing, youtube
-from ..config import MODES, REPO, shown
+from .. import checkpoints, settings, song, stems, timing, youtube
+from ..config import REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
 from ..pipeline import Decisions
@@ -40,11 +40,11 @@ log = logging.getLogger(__name__)
 
 
 class RunOptions(BaseModel):
-    mode: str = "quality"
-    auto: bool = False
-    # Whether to tell lead and rhythm guitar apart; None keeps what the song has.
+    """Choices of settings.Settings. One left out keeps what the song has."""
+
+    mode: str | None = None
+    auto: bool | None = None
     lead_rhythm: bool | None = None
-    # Whether to add a harmony track, and its chord shapes; None keeps what the song has.
     harmony: bool | None = None
     voicing: str | None = None
 
@@ -87,21 +87,21 @@ class Download(BaseModel):
 
 
 class Listener:
-    """One open page: the songs it has not heard about yet."""
+    """One open page: the songs it has not heard about yet, by their folder."""
 
     def __init__(self):
-        self.names: set[str] = set()
+        self.songs: set[Path] = set()
         self.wake = asyncio.Event()
 
-    def tell(self, name: str) -> None:
-        self.names.add(name)
+    def tell(self, song: Path) -> None:
+        self.songs.add(song)
         self.wake.set()
 
-    async def next(self) -> set[str]:
+    async def next(self) -> set[Path]:
         await self.wake.wait()
         self.wake.clear()
-        names, self.names = self.names, set()
-        return names
+        songs, self.songs = self.songs, set()
+        return songs
 
 
 def allowed(request: Request) -> bool:
@@ -118,13 +118,13 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
     listeners: set[Listener] = set()
     loop: asyncio.AbstractEventLoop | None = None
 
-    def announce(name: str) -> None:
+    def announce(project: Project) -> None:
         """Called from any thread."""
         if loop and not loop.is_closed():
             for listener in list(listeners):
-                loop.call_soon_threadsafe(listener.tell, name)
+                loop.call_soon_threadsafe(listener.tell, project.root)
 
-    jobs = Jobs(worker, lambda job: announce(job.project.name))
+    jobs = Jobs(worker, lambda job: announce(job.project))
     downloads: set[asyncio.Task] = set()  # asyncio itself does not keep a task alive
     made: dict[str, Path] = {}  # files to download that were not fetched yet
     closing = threading.Event()
@@ -158,6 +158,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         ExportFailed,
         references.ReferenceProblem,
         retry.RetryProblem,
+        settings.SettingsError,
     ):
         app.add_exception_handler(kind, lambda _, e: JSONResponse({"detail": str(e)}, status_code=422))
 
@@ -175,7 +176,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         return found
 
     def not_running(project: Project) -> None:
-        job = jobs.of(project.name)
+        job = jobs.of(project)
         if job and job.active:
             raise HTTPException(409, "Stop the run before changing this song.")
 
@@ -198,7 +199,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
                 {
                     "id": k.name,
                     "name": NAMES[k.name],
-                    "stem": max(k.stems, key=k.stems.get),
+                    "stem": stems.of_kind(k.name),
                     "program": k.program,
                 }
                 for k in KINDS.values()
@@ -242,7 +243,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             try:
                 project = await asyncio.to_thread(youtube.import_link, body.url, workspace, progress=progress)
                 last = {"song": songs.summary(project, jobs)}
-                announce(project.name)
+                announce(project)
             except ImportFailed as e:
                 last = {"detail": str(e)}
             except Exception as e:  # the answer has begun, so this is the only way to report it
@@ -330,21 +331,16 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     @app.post("/api/songs/{name}/run")
     def run(project: Song, options: RunOptions) -> dict:
-        if options.mode not in MODES:
-            raise HTTPException(422, f"Unknown mode {options.mode!r}.")
-        if options.voicing is not None and options.voicing not in song.VOICINGS:
-            raise HTTPException(422, f"Unknown chord shapes {options.voicing!r}.")
-        job = jobs.of(project.name)
+        job = jobs.of(project)
         if not (job and job.active):
-            if options.lead_rhythm is not None:
-                song.set_lead_rhythm(project, options.lead_rhythm)
-            song.set_harmony(project, options.harmony, options.voicing)
-        jobs.submit(project, options.mode, options.auto)
+            songs.goes_on_alone(project)
+            settings.configure(project, **options.model_dump())
+        jobs.submit(project)
         return songs.summary(project, jobs)
 
     @app.post("/api/songs/{name}/stop")
     def stop(project: Song) -> dict:
-        jobs.cancel(project.name)
+        jobs.cancel(project)
         return songs.summary(project, jobs)
 
     @app.get("/api/events")
@@ -358,8 +354,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
                     try:
-                        names = await asyncio.wait_for(listener.next(), 15)
-                        yield f"data: {json.dumps(sorted(names))}\n\n"
+                        changed = await asyncio.wait_for(listener.next(), 15)
+                        yield f"data: {json.dumps(sorted(root.name for root in changed))}\n\n"
                     except TimeoutError:
                         yield ": still here\n\n"
             finally:
@@ -386,8 +382,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         not_running(project)
         with retrying:  # bars being transcribed again read the song's files
             project.delete()
-        jobs.forget(project.name)
-        announce(project.name)
+        jobs.forget(project)
+        announce(project)
         return {"deleted": project.name}
 
     @app.post("/api/songs/{name}/retry")
@@ -412,6 +408,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         view = {"value": value}
         if checkpoint == "rhythm":
             view["beats"] = [round(float(b), 4) for b in checkpoints.rhythm_grid(project, value).beats]
+        else:
+            view["heard"] = stems.heard_on(value["parts"])
         if checkpoint == "parts":
             view["owners"] = songs.owners(project, value)
         return view
@@ -443,16 +441,18 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         """What saving this answer would run again. Nothing is changed."""
         found = question(project, checkpoint)
         checkpoints.verify(checkpoint, body.value, found.proposal)
-        done = {name for name, finished in songs.stage_rows(project) if finished}
-        again = [] if body.value == found.value else checkpoints.affected(checkpoint)
-        again = [name for name in again if name in done]
-        mode = song.saved_settings(project)["mode"]
-        seconds = songs.seconds_left(project, mode, again, computer.device(wait=False) or "cuda")
+        pipeline, chosen = song.make_pipeline(project), settings.load(project)
+        answers = {**Decisions(project).all(), checkpoint: body.value}
+        both = zip(pipeline.steps(), pipeline.steps(answers), strict=True)
+        stages = [
+            {"name": now.stage.name, "title": now.stage.title, "again": now.done and not then.done}
+            for now, then in both
+        ]
+        again = [s["name"] for s in stages if s["again"]]
+        device = computer.device(wait=False) or "cuda"
+        seconds = timing.seconds_left(project, chosen.mode, again, device, chosen.models)
         return {
-            "stages": [
-                {"name": s.name, "title": song.TITLES[s.name], "again": s.name in again}
-                for s in song.make_pipeline(project).stages
-            ],
+            "stages": stages,
             "again": bool(again),
             "seconds": round(seconds),
             "edited": bool([v for v in review.versions(project) if v["id"] != review.GENERATED]),
@@ -463,8 +463,9 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         not_running(project)
         found = question(project, checkpoint)
         checkpoints.verify(checkpoint, body.value, found.proposal)
+        songs.goes_on_alone(project)
         Decisions(project).set(checkpoint, body.value)
-        announce(project.name)
+        announce(project)
         return songs.summary(project, jobs)
 
     # --- tab ---

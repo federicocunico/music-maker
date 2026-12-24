@@ -9,6 +9,7 @@ import numpy as np
 from ..audio import read_audio
 from ..grid import Grid, grid_from_json
 from ..pipeline import PROPOSAL, Context
+from ..stems import heard_on, recording
 from ..storage import read_json, write_json
 from ..types import KINDS, MAX_FRET, TUNINGS
 from .lead_rhythm import LEAD, RHYTHM
@@ -21,6 +22,16 @@ CLOSE = 0.12
 MAX_QUESTIONS = 12
 MIN_QUESTION = 4
 RELIABLE = 0.6
+
+
+# What an answer can do to the notes, and the parts each names.
+OPERATIONS = {
+    "reassign": ("part", "to"),
+    "swap": ("part", "to"),
+    "copy": ("part", "to"),
+    "merge": ("part", "to"),
+    "remove": ("part",),
+}
 
 
 def run(ctx: Context) -> None:
@@ -276,7 +287,7 @@ def group_questions(doubtful: list[int], notes, assignment, seconds, parts, grid
             runs.append({"first": bar, "owners": []})
         runs[-1]["last"] = bar
         runs[-1]["owners"].append(assignment[i])
-    stems = {p["id"]: max(KINDS[p["kind"]].stems, key=KINDS[p["kind"]].stems.get) for p in parts}
+    stems = heard_on(parts)
     questions = []
     for pair, runs in groups.items():
         for run in runs:
@@ -294,7 +305,7 @@ def group_questions(doubtful: list[int], notes, assignment, seconds, parts, grid
                     "notes": count,
                     "reason": f"{count} notes could belong to either part ({split}).",
                     "options": list(pair),
-                    "listen": sorted({f"stages/separate/{stems[p]}.wav" for p in pair}),
+                    "listen": sorted({recording(stems[p]) for p in pair}),
                 }
             )
     questions.sort(key=lambda q: -q["notes"])
@@ -311,13 +322,7 @@ def check(value: dict, proposal: dict) -> str | None:
         if KINDS[part["kind"]].fretted and (error := tuning_error(part["kind"], part.get("tuning"))):
             return error
     for op in value.get("operations", []):
-        names = {
-            "reassign": ("part", "to"),
-            "swap": ("part", "to"),
-            "copy": ("part", "to"),
-            "merge": ("part", "to"),
-            "remove": ("part",),
-        }.get(op.get("op"))
+        names = OPERATIONS.get(op.get("op"))
         if names is None or any(op.get(n) not in known for n in names):
             return f"This change cannot be applied: {op}."
         if "to" in names and "drums" in (known[op["part"]], known[op["to"]]):

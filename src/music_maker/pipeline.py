@@ -11,7 +11,7 @@ answer is kept in ``decisions.json``. Terminal and web are two ways to fill it.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,8 @@ class Context:
 class Stage:
     name: str
     run: Callable[[Context], None]
+    # What it does, in the words of the terminal and of the studio.
+    title: str = ""
     version: int = 1
     needs: tuple[str, ...] = ()
     settings: tuple[str, ...] = ()
@@ -51,6 +53,14 @@ class Stage:
     checkpoint: str | None = None
     # Returns an error text when a stored decision no longer fits the proposal.
     check: Callable[[Any, dict], str | None] | None = None
+    # The tab is ready without it.
+    optional: bool = False
+
+    def answer(self, stored: dict[str, Any], proposal: dict) -> tuple[Any, str | None]:
+        """The stored answer to this stage's question if it is in force, and why it is not."""
+        value = stored.get(self.checkpoint)
+        problem = self.check(value, proposal) if value is not None and self.check else None
+        return (value if problem is None else None), problem
 
 
 @dataclass
@@ -59,6 +69,16 @@ class Event:
     stage: str
     fraction: float = 0.0
     message: str = ""
+
+
+@dataclass(frozen=True)
+class Step:
+    """A stage as it stands."""
+
+    stage: Stage
+    done: bool
+    # For a stage with a question: whether the user's answer is in force.
+    confirmed: bool = False
 
 
 @dataclass
@@ -119,10 +139,8 @@ class Pipeline:
                 outcome.ran.append(stage.name)
             if stage.checkpoint:
                 proposal = read_json(self.project.stage_dir(stage.name) / PROPOSAL)
-                answer, problem = stored.get(stage.checkpoint), None
-                if answer is not None and stage.check:
-                    problem = stage.check(answer, proposal)
-                if answer is not None and problem is None:
+                answer, problem = stage.answer(stored, proposal)
+                if answer is not None:
                     effective[stage.checkpoint] = answer
                 elif auto:
                     effective[stage.checkpoint] = proposal["value"]
@@ -138,28 +156,45 @@ class Pipeline:
                 return outcome
         return outcome
 
-    def status(self) -> list[tuple[str, str]]:
-        """The state of every stage, without running anything."""
-        stored = Decisions(self.project).all()
+    def steps(self, answers: dict[str, Any] | None = None) -> list[Step]:
+        """Every stage as the next run will find it, without running anything.
+
+        ``answers`` takes the place of the stored ones, to see what they would change.
+        """
+        return list(self._look(Decisions(self.project).all() if answers is None else answers))
+
+    def ahead(self, auto: bool, steps: list[Step] | None = None) -> tuple[list[str], str | None]:
+        """The stages a run would do before it ends, and the question it would stop at."""
+        names = []
+        for step in self.steps() if steps is None else steps:
+            if not step.done:
+                names.append(step.stage.name)
+            if step.stage.checkpoint and not step.confirmed and not auto:
+                return names, step.stage.checkpoint
+        return names, None
+
+    def _look(self, stored: dict[str, Any]) -> Iterator[Step]:
         effective: dict[str, Any] = {}
-        prints: dict[str, str] = {}
-        rows, blocked = [], False
+        prints: dict[str, str | None] = {}
         for stage in self.stages:
-            if blocked:
-                rows.append((stage.name, "pending"))
-                continue
-            prints[stage.name] = self._fingerprint(stage, prints, effective)
-            if not self._is_complete(stage, prints[stage.name]):
-                rows.append((stage.name, "pending"))
-                blocked = True
-                continue
-            state = "done"
-            if stage.checkpoint:
-                proposal = read_json(self.project.stage_dir(stage.name) / PROPOSAL)
-                effective[stage.checkpoint] = stored.get(stage.checkpoint, proposal["value"])
-                state = "done, confirmed" if stage.checkpoint in stored else "done, proposal not confirmed"
-            rows.append((stage.name, state))
-        return rows
+            # A fingerprint is known before the stages it needs have run, but not before
+            # the questions it reads have an answer.
+            known = all(prints[n] for n in stage.needs) and all(d in effective for d in stage.decisions)
+            prints[stage.name] = self._fingerprint(stage, prints, effective) if known else None
+            done = known and self._is_complete(stage, prints[stage.name])
+            answer = stored.get(stage.checkpoint) if stage.checkpoint else None
+            if stage.checkpoint and done:
+                try:
+                    proposal = read_json(self.project.stage_dir(stage.name) / PROPOSAL)
+                except (FileNotFoundError, PermissionError):
+                    done = False  # being replaced at this moment by a run in progress
+                else:
+                    answer, _ = stage.answer(stored, proposal)
+                    effective[stage.checkpoint] = proposal["value"]
+            # Whether an answer still fits a proposal not made yet is not known: it is taken to.
+            if answer is not None:
+                effective[stage.checkpoint] = answer
+            yield Step(stage, done, answer is not None)
 
     def _fingerprint(self, stage: Stage, prints: dict[str, str], decisions: dict[str, Any]) -> str:
         return fingerprint(

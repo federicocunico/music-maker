@@ -62,7 +62,7 @@ const rows = computed(() =>
                 key: `${s.name}?`,
                 title: ASKED[s.name],
                 state: asks ? "now" : s.done ? "done" : "next",
-                note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || job.value?.auto ? "decided alone" : "you will be asked",
+                note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || props.song.auto ? "decided alone" : "you will be asked",
             });
         }
         return rows;
@@ -78,7 +78,7 @@ async function act(what: () => Promise<Song>) {
     }
     emit("refresh");
 }
-const start = () => act(() => api.run(props.song.id, props.song.mode, job.value?.auto ?? false));
+const start = () => act(() => api.run(props.song.id));
 const stop = () => act(() => api.stop(props.song.id));
 </script>
 

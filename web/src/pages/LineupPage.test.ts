@@ -22,7 +22,12 @@ vi.mock("../api.ts", () => {
                     { id: "guitar", name: "Guitar", stem: "guitar" },
                 ],
             })),
-            question: vi.fn(async () => ({ value, proposal: { value, uncertain: [] }, confirmed: false })),
+            question: vi.fn(async () => ({
+                value,
+                heard: { bass: "bass", drums: "drums", lead_guitar: "lead_guitar" },
+                proposal: { value, uncertain: [] },
+                confirmed: false,
+            })),
             peaks: vi.fn(async () => [0.1, 0.2]),
         },
     };

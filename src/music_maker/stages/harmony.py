@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import harmony
+from .. import harmony, settings
 from ..pipeline import MANIFEST, Context
 from ..project import Project
 from ..storage import read_json
@@ -22,7 +22,6 @@ FILES = ("song.gp", "song-no-audio.gp")
 # What the stems say at each beat, kept for the edited versions of the tab.
 EVIDENCE = "evidence.npz"
 CHART = "chords.txt"
-VOICINGS = ("jazz", "standard")
 
 
 def run(ctx: Context) -> None:
@@ -73,9 +72,7 @@ def check(score: dict, tab: Path, with_audio: bool) -> None:
 
 
 def wanted(project: Project) -> bool:
-    from ..song import saved_settings
-
-    return bool(saved_settings(project).get("harmony"))
+    return settings.load(project).harmony
 
 
 def published(project: Project) -> dict[str, Path]:
@@ -88,9 +85,7 @@ def published(project: Project) -> dict[str, Path]:
 
 def add_to_version(project: Project, tabs: list[Path]) -> None:
     """Add the track to the tabs of an edited version, from its own notes and the song's stems."""
-    from ..song import saved_settings
-
-    voicing = saved_settings(project).get("voicing", "jazz")
+    voicing = settings.load(project).voicing
     file = project.stage_dir("harmony") / EVIDENCE
     audio = dict(np.load(file)) if file.exists() else None
     for tab in tabs:

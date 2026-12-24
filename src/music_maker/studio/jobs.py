@@ -8,18 +8,21 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..config import shown
 from ..project import Project
+from ..settings import load
 from ..timing import remember
+
+# A job is active in the first two, and over in the others.
+STATES = ("queued", "running", "waiting", "finished", "failed", "stopped")
 
 
 @dataclass
 class Job:
     project: Project
-    mode: str
-    auto: bool
-    state: str = "queued"  # then "running", and one of "waiting", "finished", "failed", "stopped"
+    state: str = STATES[0]
     stage: str | None = None
     fraction: float = 0.0
     message: str = ""
@@ -32,7 +35,7 @@ class Job:
 
     @property
     def active(self) -> bool:
-        return self.state in ("queued", "running")
+        return self.state in STATES[:2]
 
     def as_json(self) -> dict:
         return {
@@ -42,27 +45,26 @@ class Job:
             "message": self.message,
             "error": self.error,
             "seconds": self.seconds,
-            "mode": self.mode,
-            "auto": self.auto,
             "device": self.device,
             "download": self.download if self.state == "running" else None,
         }
 
 
 class Jobs:
-    """Runs jobs in order. ``command`` starts the worker; the job's arguments follow."""
+    """Runs jobs in order. ``command`` starts the worker; the song's folder follows."""
 
     def __init__(self, command: Sequence[str], changed: Callable[[Job], None] = lambda job: None):
         self._command, self._changed = list(command), changed
-        self._jobs: dict[str, Job] = {}  # the last job of each song
+        # The last job of each song, by its folder: two people may have songs of the same name.
+        self._jobs: dict[Path, Job] = {}
         self._queue: list[Job] = []
         self._wake = threading.Condition()
         self._closed = False
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._thread.start()
 
-    def of(self, name: str) -> Job | None:
-        return self._jobs.get(name)
+    def of(self, project: Project) -> Job | None:
+        return self._jobs.get(project.root)
 
     def ahead_of(self, job: Job) -> str | None:
         """The song that runs before a queued one."""
@@ -72,22 +74,22 @@ class Jobs:
             before = self._queue[at - 1] if at else running
         return before.project.info["title"] if before else None
 
-    def submit(self, project: Project, mode: str, auto: bool) -> Job:
+    def submit(self, project: Project) -> Job:
+        """Process a song as its settings say."""
         with self._wake:
-            current = self._jobs.get(project.name)
+            current = self._jobs.get(project.root)
             if current and current.active:
                 return current
-            job = Job(project, mode, auto)
-            self._jobs[project.name] = job
+            job = self._jobs[project.root] = Job(project)
             self._queue.append(job)
             self._wake.notify()
         self._changed(job)
         return job
 
-    def cancel(self, name: str) -> None:
+    def cancel(self, project: Project) -> None:
         """Stop a run. Returns when its process is gone."""
         with self._wake:
-            job = self._jobs.get(name)
+            job = self._jobs.get(project.root)
             if job is None or not job.active:
                 return
             job.state = "stopped"
@@ -98,17 +100,17 @@ class Jobs:
             end(process)
         self._changed(job)
 
-    def forget(self, name: str) -> None:
+    def forget(self, project: Project) -> None:
         """Drop what is remembered of a song that is gone. It must have no active run."""
         with self._wake:
-            self._jobs.pop(name, None)
+            self._jobs.pop(project.root, None)
 
     def close(self) -> None:
         with self._wake:
             self._closed = True
             self._wake.notify()
-        for name in list(self._jobs):
-            self.cancel(name)
+        for job in list(self._jobs.values()):
+            self.cancel(job.project)
 
     def _work(self) -> None:
         while True:
@@ -119,10 +121,9 @@ class Jobs:
                     return
                 job = self._queue.pop(0)
                 job.state, job.started = "running", time.monotonic()
-                arguments = [str(job.project.root), job.mode, "auto" if job.auto else "ask"]
                 log = (job.project.root / "run.log").open("w", encoding="utf-8")
                 job.process = subprocess.Popen(
-                    [*self._command, *arguments],
+                    [*self._command, str(job.project.root)],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=log,
@@ -160,7 +161,10 @@ class Jobs:
                 case "done":
                     job.download = None
                     job.seconds[event["stage"]] = round(now - stage_started, 1)
-                    remember(job.project, job.mode, job.device or "cuda", event["stage"], now - stage_started)
+                    chosen = load(job.project)
+                    if chosen.models != "fallback":  # its times would be taken for those of MuScriptor
+                        took = now - stage_started
+                        remember(job.project, chosen.mode, job.device or "cuda", event["stage"], took)
                     job.stage = None
                 case "waiting":
                     job.state, job.stage = "waiting", None

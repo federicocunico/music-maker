@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /** Transcribe the chosen bars of the shown part again, then compare the two versions by ear. */
 import { computed, reactive, ref, watch } from "vue";
-import { api, type Kinds, type Song } from "../api.ts";
+import { api, type Kinds, type Song, type StemId } from "../api.ts";
 import { count } from "../common.ts";
 import type { Session } from "../review/session.ts";
 
-const props = defineProps<{ song: Song; session: Session; range: { first: number; last: number }; kinds: Kinds }>();
+const props = defineProps<{ song: Song; session: Session; range: { first: number; last: number }; kinds: Kinds; heard: StemId | null }>();
 
 const here = computed(() => props.session.state.tracks[props.session.state.track]);
 const sources = computed(() => [{ id: "mix", name: "Whole recording" }, ...(props.song.stems ?? []).filter((s) => s.id !== "drums")]);
@@ -14,9 +14,8 @@ const form = reactive({ source: "mix", kinds: {} as Record<string, boolean> });
 watch(
     here,
     (part) => {
-        const kind = instruments.value.find((k) => k.id === part?.kind);
         form.kinds = Object.fromEntries(instruments.value.map((k) => [k.id, k.id === part?.kind]));
-        form.source = kind && sources.value.some((s) => s.id === kind.stem) ? kind.stem : "mix";
+        form.source = sources.value.find((s) => s.id === props.heard)?.id ?? "mix";
     },
     { immediate: true },
 );

@@ -80,9 +80,9 @@ follow([song, step], () => {
     }
 });
 
-/** Saving an answer continues the run from there. */
+/** Saving an answer continues the run from there, asking or not as the song was made. */
 async function answered() {
-    await api.run(props.id, song.value!.mode, false);
+    await api.run(props.id);
     go(songHref(props.id, "listen"));
     await refresh();
 }

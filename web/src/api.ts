@@ -1,4 +1,6 @@
-/** The studio server. Every function fails with a message that can be shown. */
+/** The studio server. Every function fails with a message that can be shown.
+ * The types say what it answers; contract.test.ts holds real answers against them. */
+import type { CHECKPOINTS, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
 
 export interface Stage {
     name: string;
@@ -7,14 +9,12 @@ export interface Stage {
 }
 
 export interface Job {
-    state: "queued" | "running" | "waiting" | "finished" | "failed" | "stopped";
+    state: (typeof JOB_STATES)[number];
     stage: string | null;
     fraction: number;
     message: string;
     error: string | null;
     seconds: Record<string, number>;
-    mode: string;
-    auto: boolean;
     device: "cuda" | "cpu" | null;
     /** A model being downloaded; checking: the download is over and its files are being checked. */
     download: Download | null;
@@ -30,17 +30,19 @@ export interface Download {
 /** The device runs will use, and how many times the length of a song they take. */
 export interface Computer {
     device: "cuda" | "cpu";
-    lengths: { quality: number; fast: number };
+    lengths: Record<Mode, number>;
 }
 
-export type Checkpoint = "lineup" | "rhythm" | "parts";
+export type Checkpoint = (typeof CHECKPOINTS)[number];
+export type Mode = (typeof MODES)[number];
+export type StemId = (typeof STEMS)[number];
 
 export interface Stem {
-    id: string;
+    id: StemId;
     kind: string;
     name: string;
     /** The stem this one was cut from: lead and rhythm are parts of the guitar. */
-    part_of: string | null;
+    part_of: StemId | null;
     seconds: number;
     active: boolean;
 }
@@ -53,7 +55,9 @@ export interface Song {
     duration: number;
     /** Bytes the song and everything made from it take on the disk. */
     size: number;
-    mode: string;
+    mode: Mode;
+    /** Whether it is processed without asking. */
+    auto: boolean;
     stages: Stage[];
     ready: boolean;
     waiting: Checkpoint | null;
@@ -88,7 +92,7 @@ export interface RhythmValue {
 }
 
 export interface Operation {
-    op: "reassign" | "swap" | "copy" | "merge" | "remove";
+    op: (typeof OPERATIONS)[number];
     part: string;
     to?: string;
     start?: number;
@@ -111,11 +115,15 @@ export interface Doubt {
     bars?: [number, number];
     notes?: number;
     /** Doubled: the two guitars that may both play these bars. */
-    parts?: [string, string];
+    parts?: string[];
+    /** Files to listen to, for the terminal. */
+    listen?: string[];
 }
 
 export interface AnswerView<V> {
     value: V;
+    /** Lineup and parts: the stem on which each part is heard. */
+    heard?: Record<string, StemId>;
     /** Rhythm: the beats of this answer. */
     beats?: number[];
     /** Parts: the owner of each note under this answer. */
@@ -123,7 +131,16 @@ export interface AnswerView<V> {
 }
 
 export interface Question<V> extends AnswerView<V> {
-    proposal: { value: V; uncertain: Doubt[]; counts?: Record<string, number> };
+    proposal: {
+        value: V;
+        uncertain: Doubt[];
+        /** Parts: the notes of each. */
+        counts?: Record<string, number>;
+        /** Lineup: recordings with next to nothing in them, also those of single drums. */
+        inactive?: string[];
+        /** Rhythm: other readings of the same beat. */
+        alternatives?: { label: string; value: V }[];
+    };
     confirmed: boolean;
     problem: string | null;
     barTimes: number[] | null;
@@ -138,7 +155,8 @@ export interface Consequences {
 }
 
 export interface Kinds {
-    kinds: { id: string; name: string; stem: string; program: number }[];
+    /** `stem` mostly holds this kind of instrument. */
+    kinds: { id: string; name: string; stem: StemId; program: number }[];
     tunings: { name: string; kind: string; strings: number[] }[];
 }
 
@@ -176,7 +194,7 @@ export interface Suggestion {
     elsewhere?: { track: string; tick: number } | null;
 }
 
-export type Technique = "bend" | "slide" | "hammer" | "pull" | "vibrato" | "palm_mute";
+export type Technique = (typeof TECHNIQUES)[number];
 
 /** A playing technique heard in the stem, on one note or joining two. */
 export interface TechniqueSuggestion {
@@ -196,11 +214,13 @@ export interface ScoreInfo {
     beatsPerBar: number;
     barTimes: number[];
     passes: number;
-    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null }[];
+    /** `stem` is the one on which the part is heard. */
+    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null; stem: StemId }[];
     marks: Mark[];
     candidates: Candidate[];
     suggestions: Suggestion[];
     techniques: TechniqueSuggestion[];
+    rejected: string[];
 }
 
 export interface Version {
@@ -224,9 +244,12 @@ export interface Review {
 
 export interface ReferenceInfo {
     id: string;
+    created: string;
     source: "marked" | "imported" | "dataset";
     label: string;
     bars: [number, number] | null;
+    start: number;
+    end: number;
     tracks: string[] | null;
     count: number;
 }
@@ -256,9 +279,13 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     return data as T;
 }
 
-export type Voicing = "jazz" | "standard";
+export type Voicing = (typeof VOICINGS)[number];
 
+/** What to choose for a song. What is left out stays as it is. */
 export interface RunOptions {
+    mode?: Mode;
+    /** Accept every proposal without asking. */
+    auto?: boolean;
     leadRhythm?: boolean;
     harmony?: boolean;
     voicing?: Voicing;
@@ -272,11 +299,10 @@ export const api = {
     kinds: () => call<Kinds>("/kinds"),
     computer: () => call<Computer>("/computer"),
     remove: (id: string) => call<unknown>(at(id), "DELETE"),
-    // An option left out keeps what the song has.
-    run: (id: string, mode: string, auto: boolean, options: RunOptions = {}) =>
+    run: (id: string, options: RunOptions = {}) =>
         call<Song>(`${at(id)}/run`, "POST", {
-            mode,
-            auto,
+            mode: options.mode,
+            auto: options.auto,
             lead_rhythm: options.leadRhythm,
             harmony: options.harmony,
             voicing: options.voicing,

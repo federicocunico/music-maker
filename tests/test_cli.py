@@ -253,12 +253,12 @@ def test_bad_part_commands(command):
 
 
 def test_run_goes_back_to_the_most_accurate_mode(project):
-    from music_maker.song import saved_settings
+    from music_maker.settings import load
 
     call("run", "tune", "--auto", "--mode", "fast")
-    assert saved_settings(project)["mode"] == "fast"
+    assert load(project).mode == "fast"
     call("run", "tune", "--auto")
-    assert saved_settings(project) == {"mode": "quality", "fallback": False}
+    assert load(project).mode == "quality"
 
 
 @pytest.mark.parametrize(
@@ -314,10 +314,10 @@ def published(project):
 
 
 def test_run_adds_the_harmony_track_only_when_asked(project, chords):
-    from music_maker.song import saved_settings
+    from music_maker.settings import load
 
     call("run", "tune", "--auto")
-    assert chords == [] and "harmony" not in saved_settings(project)
+    assert chords == [] and not load(project).harmony
     assert published(project) == ["result", "result"]
     call("run", "tune", "--auto", "--harmony")
     assert chords == ["jazz"] and published(project) == ["with chords", "with chords"]
@@ -325,7 +325,7 @@ def test_run_adds_the_harmony_track_only_when_asked(project, chords):
     assert chords == ["jazz", "standard"]
     output = call("run", "tune", "--auto")  # a later run without the options keeps them
     assert chords == ["jazz", "standard"] and "every step was reused" in output
-    assert saved_settings(project)["harmony"] is True and saved_settings(project)["voicing"] == "standard"
+    assert load(project).harmony and load(project).voicing == "standard"
     call("run", "tune", "--auto", "--no-harmony")
     assert published(project) == ["result", "result"]
 

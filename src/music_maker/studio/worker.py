@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 def main() -> None:
-    root, mode, auto = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == "auto"
+    root = Path(sys.argv[1])
     # Libraries print to stdout, so messages use a private copy of it.
     messages = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
@@ -32,7 +32,7 @@ def main() -> None:
         messages.write(json.dumps({"kind": kind, **data}) + "\n")
 
     try:
-        run(root, mode, auto, send)
+        run(root, send)
     except Exception as e:
         traceback.print_exc()
         send("error", message=explain(e))
@@ -45,11 +45,12 @@ def end_with_server(server: int) -> None:
     os._exit(3)
 
 
-def run(root: Path, mode: str, auto: bool, send) -> None:
-    from .. import doctor, downloads
+def run(root: Path, send) -> None:
+    """What to do was saved with the song when the run was asked for."""
+    from .. import doctor, downloads, settings
     from ..models.registry import device
     from ..project import Project
-    from ..song import make_pipeline
+    from ..song import to_run
     from ..stages.export import publish
 
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
@@ -59,13 +60,10 @@ def run(root: Path, mode: str, auto: bool, send) -> None:
     project = Project(root)
     downloads.follow(lambda download: send("download", download=download))
     send("device", device=device())
-    pipeline = make_pipeline(
-        project,
-        mode=mode,
-        fallback=False,
-        on_event=lambda e: send(e.kind, stage=e.stage, fraction=e.fraction, message=e.message),
+    pipeline = to_run(
+        project, on_event=lambda e: send(e.kind, stage=e.stage, fraction=e.fraction, message=e.message)
     )
-    outcome = pipeline.run(auto=auto)
+    outcome = pipeline.run(auto=settings.load(project).auto)
     if outcome.waiting_for:
         send("waiting", checkpoint=outcome.waiting_for)
     else:

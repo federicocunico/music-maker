@@ -159,14 +159,14 @@ def test_paths_cannot_leave_the_song(studio, tmp_path, path):
 # --- queue ---------------------------------------------------------------------
 
 
-def test_one_song_at_a_time_and_stopping_keeps_finished_steps(studio, tmp_path):
+def test_one_song_at_a_time_and_stopping_keeps_finished_steps(studio, tmp_path, workspace):
     slow, tune = add(studio, tmp_path, "Slow"), add(studio, tmp_path)
     studio.post(f"/api/songs/{slow}/run", json={"auto": True})
     until(studio, slow, "running", stage="notes_mix")
     waiting = studio.post(f"/api/songs/{tune}/run", json={"auto": True}).json()
     assert waiting["job"]["state"] == "queued" and waiting["after"] == "Slow"
 
-    process = studio.app.state.jobs.of(slow).process
+    process = studio.app.state.jobs.of(Project(workspace / slow)).process
     stopped = studio.post(f"/api/songs/{slow}/stop").json()
     assert process.poll() is not None and stopped["job"]["state"] == "stopped"
     done = [s["name"] for s in stopped["stages"] if s["done"]]
@@ -246,7 +246,7 @@ def test_the_worker_ends_with_the_server(workspace, tmp_path):
         slow = add(studio, tmp_path, "Slow")
         studio.post(f"/api/songs/{slow}/run", json={"auto": True})
         until(studio, slow, "running", stage="notes_mix")
-        process = studio.app.state.jobs.of(slow).process
+        process = studio.app.state.jobs.of(Project(workspace / slow)).process
     assert process.poll() is not None
 
 
@@ -537,7 +537,7 @@ def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
     told = []
     jobs = Jobs([sys.executable, str(worker)], lambda job: told.append(job.fraction))
     (tmp_path / "song").mkdir()
-    jobs.submit(Project(tmp_path / "song"), "quality", True)
+    jobs.submit(Project(tmp_path / "song"))
     deadline = time.monotonic() + 10
     while 0.3 not in told and time.monotonic() < deadline:
         time.sleep(0.02)
