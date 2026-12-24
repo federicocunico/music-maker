@@ -15,10 +15,10 @@ GPU runs, image builds and downloads need a computer that is not busy with anoth
 
 - [x] 2.1 Add `--host` and `MUSIC_MAKER_HOST` to the studio, with `127.0.0.1` as default, and an address setting for the development server; verify with tests that the default is unchanged and that foreign `Host` and `Origin` headers are still refused when listening on all interfaces
 - [x] 2.2 Write `compose.yaml` and `compose.gpu.yaml` with the volumes, the user id, `init` and the port on `127.0.0.1`; verify with `docker compose config`, and that the port refuses a connection to the computer's network address
-- [ ] 2.3 Process the sample song on the GPU in the container; verify that `doctor` names the GPU and the tab is exported, and record time, GPU memory and peak container memory next to a native run
+- [x] 2.3 Process the sample song on the GPU in the container; verify that `doctor` names the GPU and the tab is exported, and record time, GPU memory and peak container memory next to a native run (24 December 2026: the figures are in docs/evaluation.md)
 - [x] 2.4 Verify that models, sign-in and songs survive `docker compose down` and a rebuild, and that exported files can be deleted by the normal user on Windows and on Linux (Checked on 24 December 2026 with volumes of its own; for Linux, in a volume, as a user whose number is not the image's)
 - [x] 2.5 Show folders outside the container in the studio, the terminal and `run.log` messages, and container fixes in `doctor`; verify with tests for both settings
-- [ ] 2.6 Measure the same song with the workspace in a Windows folder and in a volume; record both times and apply the 5% rule from the design to the README
+- [x] 2.6 Measure the same song with the workspace in a Windows folder and in a volume; record both times and apply the 5% rule from the design to the README (24 December 2026: 3% longer in a Windows folder on the same SSD, so the README recommends nothing about the songs; a mechanical disk for the models costs much more, and it says so)
 - [x] 2.7 Add the `docker-*` targets with GPU detection and `GPU=0/1`; verify in cmd, PowerShell and sh with GNU Make 3.81, that `make help` works without Docker, and that every target has an equivalent in the README
 
 ## 3. CPU
@@ -26,7 +26,7 @@ GPU runs, image builds and downloads need a computer that is not busy with anoth
 - [x] 3.1 Measure each step on the CPU on one minute of music, in quality, fast and fallback, with peak memory; record the table with the processor's name in `docs/`, and replace "hours" in `doctor` with what was measured
 - [x] 3.2 Show the expected time and the quicker choices before a CPU run in the terminal and the studio, and keep remembered step times apart by device; verify with tests that mode and models do not change, and that automatic runs show the message without waiting for an answer
 - [x] 3.3 Make `doctor` report a GPU that PyTorch cannot use, and memory below the measured need with the `.wslconfig` setting; verify with simulated values
-- [ ] 3.4 Start the container on a computer without an NVIDIA GPU, or record in design.md that none was available and what is therefore unproven; verify that detection picks the CPU and the studio opens. On this computer verify the same with `GPU=0`
+- [x] 3.4 Start the container on a computer without an NVIDIA GPU, or record in design.md that none was available and what is therefore unproven; verify that detection picks the CPU and the studio opens. On this computer verify the same with `GPU=0` (No computer without an NVIDIA GPU was available: design.md says what stays unproven)
 
 ## 4. Same results, development and quickstart
 
@@ -34,15 +34,15 @@ GPU runs, image builds and downloads need a computer that is not busy with anoth
 - [x] 4.2 Compare a native and a container run of the sample song, each from an empty workspace; record the result per step in `docs/evaluation.md`
 - [x] 4.3 If notes differ, run the BabySlakh comparison in both and apply the rule in the design; record both tables. If they do not differ, note that this was not needed
 - [x] 4.4 Add `docker-dev` with `compose watch`; verify on Windows that a changed page appears without a rebuild and that changed pipeline code is used by the next run
-- [ ] 4.5 Write the container quickstart in the README: driver, Docker 28 or newer, disk, memory, sign-in, first song, and that the image must not be published; verify by following it literally from a fresh clone with an empty models volume, and record the number of steps and minutes
+- [x] 4.5 Write the container quickstart in the README: driver, Docker 28 or newer, disk, memory, sign-in, first song, and that the image must not be published; verify by following it literally from a fresh clone with an empty models volume, and record the number of steps and minutes (24 December 2026, from a fresh clone and an empty models folder: `make docker-setup`, `make docker-studio`, the song dropped on the page; the tab after 38 minutes, 7 GB of models included)
 - [x] 4.6 Verify the native installation on Windows from a fresh clone: `make setup`, `make doctor`, `make test`, and a finished song that is reused without recomputing (The suite and a song finished in the container: opened natively in 4 seconds, no step done again)
 
 ## 5. Client: program folder
 
 - [x] 5.1 Write `packaging/build.py`, which collects uv, `node.exe`, source, lock file, pages and exporter into one folder, with `components.json` and the licence notices; verify that an unlisted file stops the build, and that the folder contains no model, ffmpeg, PyTorch or package without a licence
-- [ ] 5.2 Write the launcher: GPU and driver check, locked packages, ffmpeg with checksum, all inside the program's folders; verify with an empty `PATH` that it reaches the studio, that it continues after being interrupted, and that a changed file is refused
+- [x] 5.2 Write the launcher: GPU and driver check, locked packages, ffmpeg with checksum, all inside the program's folders; verify with an empty `PATH` that it reaches the studio, that it continues after being interrupted, and that a changed file is refused (24 December 2026, also for a user name with a space, an accent and an apostrophe)
 - [ ] 5.3 Add the first start: terms of the main model, accepted or left out, models, then the studio, with a Start menu entry to accept later; verify both ways. (No sign-in: since its authors share the model openly too, accepting the terms is enough)
-- [ ] 5.4 Compare a song made by the client with a native one using `scripts/compare_workspaces.py`; verify identical notes, because both are the same Windows packages
+- [x] 5.4 Compare a song made by the client with a native one using `scripts/compare_workspaces.py`; verify identical notes, because both are the same Windows packages (Every step identical, on the RTX 3090)
 
 ## 6. Client: installer
 

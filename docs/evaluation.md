@@ -336,6 +336,22 @@ it the container heard about one note in eight differently. It is now switched o
 The two times are single runs on a computer that was also doing other work, and
 the second was made before that change, so they do not show what the folder costs.
 
+One minute of the song, in quality mode, on 24 December 2026, alone on the card and
+with the same 1,595 notes, does:
+
+| | Time | |
+| --- | --- | --- |
+| Container, models and songs in Docker volumes on an SSD | 276 s | |
+| Container, models as above, songs in a Windows folder on the SSD | 285 s | 3% longer |
+| Container, models and songs in Windows folders on a mechanical disk | 508 s | 84% longer |
+
+So the songs can stay in a folder, which the README keeps as it is, but the models want
+a fast disk: each pass reads the 5.5 GB of the main model again. While Windows was
+defragmenting the mechanical disk, reading them took minutes for each pass.
+
+The installed Windows program, from an empty folder, gave the same as `make auto` in
+every step for half a minute of the song, 788 notes in the tab.
+
 ### On the CPU
 
 Without a graphics card everything runs on the processor. One minute of

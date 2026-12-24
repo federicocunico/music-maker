@@ -98,7 +98,7 @@ The first command builds the container (about 4 GB of downloads). The second sig
 Good to know:
 
 - Songs and tabs are in `workspace/`, as without Docker. Do not work on one song in both at the same time.
-- Models are in the Docker volume `music-maker-models` and the sign-in in `music-maker-signin`; `docker compose down` keeps them. To put the models elsewhere, write a file named `.env` in this folder, for example with `MM_MODELS=D:/music-maker-models`. `MM_WORKSPACE` moves the songs and `MM_PORT` changes the port.
+- Models are in the Docker volume `music-maker-models` and the sign-in in `music-maker-signin`; `docker compose down` keeps them. To put the models elsewhere, write a file named `.env` in this folder, for example with `MM_MODELS=D:/music-maker-models`; choose an SSD, because on a mechanical disk a song can take almost twice as long. `MM_WORKSPACE` moves the songs and `MM_PORT` changes the port.
 - WSL2 takes half of the computer's memory unless `.wslconfig` says otherwise. If it is too little, `make docker-doctor` says what to write there.
 - Only this computer can open the studio. To let other people in, see [For other people](#for-other-people).
 - Do not publish the image: some packages in it may not be redistributed.
@@ -113,7 +113,7 @@ For someone who only wants to make tabs: one file to open, without a terminal, D
 
 **2. Start it for the first time.** Leave *Start Music Maker* ticked on the installer's last page, or choose *Music Maker* in the Start menu. A black window opens. If it finds no graphics card that it can use, it says why: type `C` and Enter to go on without one. It downloads about 4 GB of packages, which takes some minutes, then waits for your answer about the main model:
 
-- press Enter to accept [its terms](https://huggingface.co/MuScriptor/muscriptor-large): no commercial use, and only music you have the rights to. It is another 5 GB, needs no account, and knows every kind of instrument;
+- press Enter to accept [its terms](https://huggingface.co/MuScriptor/muscriptor-large): no commercial use, and only music you have the rights to. It is another 3 GB, 5 on the disk, needs no account, and knows every kind of instrument;
 - or type `S` and Enter to leave it out. Simpler models are used, which know only guitar, bass, piano and drums. *Choose the main model* in the Start menu asks again whenever you like.
 
 Then it downloads the models, 2 GB besides the main one, and opens the studio. All of it takes from ten minutes to an hour, depending on your connection. You can close the window at any moment: the next start goes on, and only the file it was downloading may start again.

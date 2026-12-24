@@ -177,6 +177,7 @@ Space is asked for once: what an earlier start downloaded counts, otherwise an i
 - [8 GB for WSL2 is too little: the run is killed] -> `doctor` compares the limit with the measured need and names `.wslconfig`. It never edits that file.
 - [C: fills up] -> The README states the space needed, `doctor` checks it, and `MM_MODELS` can use another drive.
 - [Wrong detection on a computer without a GPU] -> `GPU=0`, and a check on such a computer (task 3.4).
+- [No computer without an NVIDIA GPU was available] -> On this one `GPU=0` was tried: `make docker-doctor` names the CPU and the time it takes, the studio opens, a run starts on the processor, and complete songs were made so on 21 December. Not proven: that `make` finds no card where there is none (it asks Docker), and cards of AMD or Intel, which count as none.
 - [Windows warns about an unsigned installer] -> Explained in the README. Signing costs money and is left to the user.
 - [An author removes a file that the client needs] -> The same problem exists natively. Checksums prevent silent replacement; the song keeps every finished step.
 - [Two ways to install to maintain] -> Both use the same lock file, tests and README table.

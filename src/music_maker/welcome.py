@@ -12,7 +12,7 @@ TERMS = f"""
 [bold]The main model[/]
 MuScriptor recognises every kind of instrument. It is free, but its authors ask you to accept
 their terms: no commercial use, and you must have the rights to the music you transcribe.
-It is downloaded now, about 5 GB.
+It is downloaded now: about 3 GB, which take 5 on the disk.
 
 Without it, simpler models are used. They only know guitar, bass, piano and drums.
 The terms: {registry.MUSCRIPTOR_PAGE}
