@@ -8,8 +8,12 @@ export interface Stage {
     done: boolean;
 }
 
+/** Why a queued job does not start yet; the memory is in bytes. */
+export type Waits = { for: "place" | "paused" } | { for: "memory"; free: number; needed: number };
+
 export interface Job {
     state: (typeof JOB_STATES)[number];
+    waits: Waits | null;
     stage: string | null;
     fraction: number;
     message: string;
@@ -65,7 +69,14 @@ export interface Song {
     notes: number | null;
     doubtful: number | null;
     job: Job | null;
+    /** The song it waits for, when it is one of the same user, and how many runs are ahead of it. */
     after: string | null;
+    before: number;
+    /** When the run is expected to start, and to be ready or, with ``stopsAt``, to come to that
+     * question; seconds since 1970. */
+    startsAt: number | null;
+    endsAt: number | null;
+    stopsAt: Checkpoint | null;
     secondsLeft: number;
     /** How much of the current run is done, 0 to 1; null when nothing runs. */
     runProgress: number | null;
@@ -261,6 +272,8 @@ export interface SyncPoint {
     millisecondOffset: number;
 }
 
+const LOST = "The studio is not running. Start it again with make studio, then reload this page.";
+
 async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     let answer: Response;
     try {
@@ -270,7 +283,7 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
             body: body === undefined ? undefined : JSON.stringify(body),
         });
     } catch {
-        throw new Error("The studio is not running. Start it again with make studio, then reload this page.");
+        throw new Error(LOST);
     }
     const data = await answer.json().catch(() => null);
     if (!answer.ok) {
@@ -292,6 +305,58 @@ export interface RunOptions {
 }
 
 const at = (song: string) => `/songs/${encodeURIComponent(song)}`;
+
+/** A note heard in bars transcribed again; ticks as alphaTab counts them. */
+export interface NewNote {
+    bar: number;
+    tick: number;
+    length: number;
+    pitch: number;
+}
+
+/** Work the server reports on while it goes: one JSON object on each line, the last with the
+ * result or with ``detail``, why there is none. An empty line only keeps the connection open. */
+async function inLines<T extends object>(
+    path: string,
+    body: unknown,
+    failed: string,
+    told: (line: any) => void,
+    signal?: AbortSignal,
+): Promise<T> {
+    const answer = await fetch(`/api${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+    }).catch(() => null);
+    if (!answer) {
+        throw new Error(LOST);
+    }
+    if (!answer.ok || !answer.body) {
+        const data = await answer.json().catch(() => null);
+        throw new Error(typeof data?.detail === "string" ? data.detail : failed);
+    }
+    const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+        const part = await reader.read().catch(() => null);
+        if (!part || part.done) {
+            throw new Error(LOST);
+        }
+        const lines = (rest + part.value).split("\n");
+        rest = lines.pop()!; // a part that arrives may end inside a line
+        for (const line of lines.filter(Boolean)) {
+            const data = JSON.parse(line);
+            if (data.detail !== undefined) {
+                throw new Error(data.detail);
+            }
+            if (data.fraction === undefined) {
+                return data as T;
+            }
+            told(data);
+        }
+    }
+}
 
 export const api = {
     songs: () => call<Song[]>("/songs"),
@@ -327,8 +392,6 @@ export const api = {
         call<{ id: string }>(`${at(id)}/versions`, "POST", body),
     export: (id: string, version: string) =>
         call<{ folder: string; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
-    retry: (id: string, body: { first: number; last: number; source: string; kinds: string[] }) =>
-        call<{ bar: number; tick: number; length: number; pitch: number }[]>(`${at(id)}/retry`, "POST", body),
     references: (id: string) => call<ReferenceInfo[]>(`${at(id)}/references`),
     markReference: (id: string, body: { gp: string; barTimes: number[]; kinds: string[]; first: number; last: number; tracks: string[] }) =>
         call<ReferenceInfo>(`${at(id)}/references`, "POST", body),
@@ -355,88 +418,26 @@ export const api = {
     },
 
     /** A song from a YouTube link. ``progress`` goes from 0 to 1 while its audio is downloaded. */
-    async link(url: string, progress: (fraction: number) => void): Promise<Song> {
-        const lost = "The studio is not running. Start it again with make studio.";
-        const failed = "The link could not be added.";
-        const answer = await fetch("/api/links", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url }),
-        }).catch(() => null);
-        if (!answer) {
-            throw new Error(lost);
-        }
-        if (!answer.ok || !answer.body) {
-            const data = await answer.json().catch(() => null);
-            throw new Error(typeof data?.detail === "string" ? data.detail : failed);
-        }
-        // One JSON object on each line; a part that arrives may end inside a line.
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        let rest = "";
-        for (;;) {
-            const part = await reader.read().catch(() => null);
-            if (!part || part.done) {
-                throw new Error(lost);
-            }
-            const lines = (rest + part.value).split("\n");
-            rest = lines.pop()!;
-            for (const line of lines) {
-                const data = JSON.parse(line);
-                if (data.song) {
-                    return data.song as Song;
-                }
-                if (data.detail !== undefined) {
-                    throw new Error(data.detail);
-                }
-                progress(data.fraction);
-            }
-        }
-    },
+    link: (url: string, progress: (fraction: number) => void) =>
+        inLines<{ song: Song }>("/links", { url }, "The link could not be added.", (line) => progress(line.fraction)).then((last) => last.song),
 
     /** Has the file made and answers where to fetch it. Aborting ``signal`` stops the work. */
-    async prepareDownload(
+    prepareDownload: (id: string, kind: "mix" | "tracks", stems: string[], progress: (fraction: number) => void, signal: AbortSignal) =>
+        inLines<{ file: string }>(`${at(id)}/downloads`, { kind, stems }, "The file could not be made.", (line) => progress(line.fraction), signal).then(
+            (last) => last.file,
+        ),
+
+    /** The notes heard in a few bars. ``progress`` tells how the work goes, also while it waits for
+     * its turn. Aborting ``signal`` gives it up. */
+    retry: (
         id: string,
-        kind: "mix" | "tracks",
-        stems: string[],
-        progress: (fraction: number) => void,
+        body: { first: number; last: number; source: string; kinds: string[] },
+        progress: (job: Job) => void,
         signal: AbortSignal,
-    ): Promise<string> {
-        const lost = "The studio is not running. Start it again with make studio.";
-        const answer = await fetch(`/api${at(id)}/downloads`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ kind, stems }),
-            signal,
-        }).catch(() => null);
-        if (!answer) {
-            throw new Error(lost);
-        }
-        if (!answer.ok || !answer.body) {
-            const data = await answer.json().catch(() => null);
-            throw new Error(typeof data?.detail === "string" ? data.detail : "The file could not be made.");
-        }
-        // One JSON object on each line; a part that arrives may end inside a line.
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        let rest = "";
-        for (;;) {
-            const part = await reader.read().catch(() => null);
-            if (!part || part.done) {
-                throw new Error(lost);
-            }
-            const lines = (rest + part.value).split("\n");
-            rest = lines.pop()!;
-            for (const line of lines) {
-                const data = JSON.parse(line);
-                if (data.file) {
-                    return data.file as string;
-                }
-                if (data.detail !== undefined) {
-                    throw new Error(data.detail);
-                }
-                progress(data.fraction);
-            }
-        }
-    },
+    ) =>
+        inLines<{ notes: NewNote[] }>(`${at(id)}/retry`, body, "The bars could not be transcribed.", (line) => progress(line.job), signal).then(
+            (last) => last.notes,
+        ),
 
     /** ``progress`` goes from 0 to 1 while the file is sent. */
     upload(file: File, progress: (fraction: number) => void): Promise<Song> {
@@ -444,7 +445,7 @@ export const api = {
             const request = new XMLHttpRequest();
             request.open("POST", `/api/songs?filename=${encodeURIComponent(file.name)}`);
             request.upload.onprogress = (e) => progress(e.loaded / e.total);
-            request.onerror = () => reject(new Error("The studio is not running. Start it again with make studio."));
+            request.onerror = () => reject(new Error(LOST));
             request.onload = () => {
                 const data = JSON.parse(request.responseText || "null");
                 if (request.status === 200) {

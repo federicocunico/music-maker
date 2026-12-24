@@ -196,9 +196,10 @@ def announce_cpu(project: Project, pipeline) -> None:
         return
     _announced.add((project.name, "cpu"))
     mode, engine = pipeline.settings["mode"], pipeline.settings["engine"]
+    times, length = timing.Times(project.root.parent / timing.FILE), project.info["duration"]
 
     def time_for(mode: str, engine: str) -> str:
-        return timing.roughly(timing.seconds_left(project, mode, pending, "cpu", engine))
+        return timing.roughly(times.left(timing.Way(mode, engine, "cpu"), length, pending))
 
     console.print(
         f"[yellow]No usable graphics card: this song runs on the CPU and will take {time_for(mode, engine)}.[/]"

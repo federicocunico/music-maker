@@ -36,7 +36,7 @@ While a step runs, its remaining time SHALL combine the estimate with the time t
 - **THEN** more than 20 seconds are said to remain
 
 ### Requirement: Every waiting song says when it starts and is ready
-Every queued or running song SHALL show the clock time when it is expected to start, if queued, and when it is expected to be ready or, if it will stop at a question, when that question comes; both found by playing the queue forward with the limit, the turns and every run ahead. They SHALL be updated at each change of the queue.
+Every queued or running song SHALL show the clock time when it is expected to start, if queued, and when it is expected to be ready or, if it will stop at a question, when that question comes; both found by playing the queue forward with the limit, each user's share and every run ahead. They SHALL be updated at each change of the queue.
 
 #### Scenario: Second in the queue
 - **WHEN** the limit is 1, the running song needs 10 more minutes, and a queued song needs 20
@@ -58,7 +58,7 @@ Steps that ran while another run used the graphics card SHALL be learned apart f
 - **THEN** its estimate alone stays 100 seconds for the same song
 
 ### Requirement: The accuracy is measured
-For every run, the server SHALL keep the time expected when it started and the time it took, without time spent waiting, and the admin page SHALL show the share of runs that took within 15% of their estimate, for the latest 20 runs and overall.
+For every run that used the graphics card and ended or stopped at a question, the server SHALL keep the time expected when it started and the time it took, without time spent waiting, and the admin page SHALL show the share of runs that took within 15% of their estimate, for the latest 20 runs and overall.
 
 #### Scenario: Shown
 - **WHEN** 9 of the latest 10 runs took within 15% of their estimate

@@ -21,7 +21,7 @@ The admin page SHALL show the space free and in all on the workspace's disk, the
 - **THEN** the page shows 1.6 GB for Marta, of which 1.2 GB are intermediate results
 
 ### Requirement: Space allowed per user
-The admin SHALL be able to set the space each user's songs may take, 20 GB unless set. A user at or over it SHALL be refused new songs, with the reason; their songs SHALL keep working. New songs SHALL also be refused to everyone while the disk has less free space than a run needs.
+The admin SHALL be able to set the space each user's songs may take, 20 GB unless set. A user at or over it SHALL be refused new songs, with the reason; they SHALL still open, listen to, export and delete what they have. A run, a saved version and a download being prepared SHALL be refused in the same way. All of these SHALL be refused to everyone while the disk has less than 5 GB free.
 
 #### Scenario: Over
 - **WHEN** Luca's songs take 21 GB of 20 and Luca adds a song
@@ -35,7 +35,7 @@ The admin page SHALL show the graphics card's name, memory used and in all, and 
 - **THEN** the page says that there is no graphics card, and shows the rest
 
 ### Requirement: The queue
-The admin page SHALL list every queued and running run of every user, with its song, user, state, step, the times it is expected to start and be ready, and what it waits for. The admin SHALL be able to stop any of them, pause and resume the queue, and set the limit of runs at once.
+The admin page SHALL list every queued and running run of every user, with its song, user, state, step, the times it is expected to start and be ready, and what it waits for. The admin SHALL be able to stop any of them, pause and resume the queue, set the limit of runs at once, and start a run that waits for graphics memory without it.
 
 #### Scenario: Stop another user's run
 - **WHEN** the admin stops Luca's running song

@@ -1,6 +1,6 @@
 /** Small things every screen uses: colours, times, and the address of a screen. */
 import { ref } from "vue";
-import type { Checkpoint, Download, Song } from "./api.ts";
+import type { Checkpoint, Download, Song, Waits } from "./api.ts";
 
 const COLORS: Record<string, string> = {
     guitar: "#f08a5d",
@@ -43,6 +43,37 @@ export function roughly(seconds: number): string {
         return `about ${Math.round(minutes / 30) / 2} hours`;
     }
     return minutes === 1 ? "about 1 minute" : `about ${minutes} minutes`;
+}
+
+/** What a queued run waits for. */
+export function waitsFor(waits: Waits | null, before = 0, after: string | null = null): string {
+    if (waits?.for === "memory") {
+        const gb = (bytes: number) => Math.round(bytes / 2 ** 30);
+        return `Waiting for graphics memory: ${gb(waits.free)} GB free, ${gb(waits.needed)} GB needed`;
+    }
+    if (waits?.for === "paused") {
+        return "Waiting: the queue is paused";
+    }
+    if (after) {
+        return `Waiting for ${after} to finish`;
+    }
+    return before ? `Waiting for its turn, ${count(before, "run")} ahead` : "Waiting for its turn";
+}
+
+/** When a run starts and is ready, by the clock; empty when nothing is queued or running. */
+export function timesOf(song: Song): string {
+    if (song.endsAt === null || song.startsAt === null) {
+        return "";
+    }
+    const at = (seconds: number) => {
+        const when = new Date(1000 * seconds);
+        const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return when.toDateString() === new Date().toDateString() ? time : `${time} on ${when.toLocaleDateString([], { weekday: "long" })}`;
+    };
+    const end = `${song.stopsAt ? "asks you" : "is ready"} at about ${at(song.endsAt)}`;
+    const text = song.job?.state === "queued" ? `Starts at about ${at(song.startsAt)} and ${end}` : `The song ${end}`;
+    const unsure = { memory: ", if that memory is freed soon", paused: ", if the queue goes on soon", place: "" };
+    return text + (song.job?.waits ? unsure[song.job.waits.for] : "");
 }
 
 /** What the download bar says: its label, how far it is (null when unknown) and the sizes. */

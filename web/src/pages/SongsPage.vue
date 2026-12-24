@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { api, type Computer, type Mode, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
-import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
+import { clock, count, downloadState, go, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import WaveForm from "../components/WaveForm.vue";
@@ -134,7 +134,7 @@ const ASKS = { lineup: "which instruments play?", rhythm: "where are the bars?",
 function state(song: Song): { text: string; action: string; asks?: boolean } {
     const job = song.job;
     if (job?.state === "queued") {
-        return { text: `Waiting for ${song.after ?? "another song"} to finish`, action: "Follow" };
+        return { text: waitsFor(job.waits, song.before, song.after), action: "Follow" };
     }
     if (job?.state === "running") {
         if (job.download) {
@@ -266,6 +266,7 @@ function share(song: Song): number | null {
                         </div>
                         <div class="state small" :class="{ asks: state(song).asks }">
                             <span>{{ state(song).text }}</span>
+                            <span v-if="timesOf(song)" class="soft">{{ timesOf(song) }}</span>
                             <ProgressBar
                                 v-if="song.job?.state === 'running'"
                                 slim

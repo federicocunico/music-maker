@@ -32,19 +32,23 @@ The limit SHALL be 1 by default, and the admin SHALL be able to set it to 1 or 2
 - **WHEN** two runs are going and the admin sets the limit to 1
 - **THEN** both go on, and the next one starts only when both have ended
 
-### Requirement: Users take turns
-When a place frees, the next run SHALL be that of the user who has waited longest since their last run started, and among one user's runs the one queued first. The admin SHALL take turns like everyone else.
+### Requirement: The card is shared fairly
+When a place frees, the next run SHALL be that of the user whose work used the graphics card for the least time in the last 24 hours, and, among users with the same and among one user's runs, the one queued first. The admin SHALL count like everyone else. A run that waits for memory SHALL keep its place in front: those behind it need as much.
 
 #### Scenario: Three users
-- **WHEN** A queues three songs, then B one, then C two, and the limit is 1
+- **WHEN** A queues three songs, then B one, then C two, all as long, nobody has used the card before, and the limit is 1
 - **THEN** they run in the order A1, B1, C1, A2, C2, A3
 
 #### Scenario: Admin
-- **WHEN** the admin queues a song while two other users each have one waiting
+- **WHEN** the admin, whose last song ran today for half an hour, queues another while two users who have not used the card today each have one waiting
 - **THEN** the admin's song runs after theirs
 
+#### Scenario: Short work costs little
+- **WHEN** A has transcribed four bars again, for one minute, B's last song ran for half an hour, and both have a song waiting
+- **THEN** A's song runs first
+
 ### Requirement: A question frees the place
-A run that stopped at a question SHALL free its place at once. When the question is answered and the run continued, it SHALL join its user's turns as a newly queued run of that user.
+A run that stopped at a question SHALL free its place at once. When the question is answered and the run continued, it SHALL be queued again; its user will have used the card only for the time it really ran, so answering questions costs nobody their share.
 
 #### Scenario: Question
 - **WHEN** a run stops at the question about the lineup
@@ -58,14 +62,14 @@ A run whose remaining steps use only the processor SHALL start without waiting f
 - **THEN** the tab is written at once, without waiting for that transcription
 
 ### Requirement: Bars transcribed again use the queue
-On the server, transcribing a few bars again SHALL wait for a place like a run, take its user's turn, and use the same memory check. While it waits, the page SHALL say so, and leaving the page SHALL take it out of the queue.
+On the server, transcribing a few bars again SHALL wait for a place like a run, count as its user's time on the card, and use the same memory check. While it waits, the page SHALL say so, and leaving the page SHALL take it out of the queue.
 
 #### Scenario: During a run
 - **WHEN** the limit is 1, a song is being transcribed, and another user asks to transcribe bars again
 - **THEN** the bars are transcribed after that run ends or stops at a question
 
 ### Requirement: The queue survives a restart
-On the server, queued runs, and runs that were going, SHALL be queued again in the same order when the server starts again, and continue from the steps already finished. Turns SHALL be remembered too. Bars being transcribed again, which only matter to an open page, SHALL NOT.
+On the server, queued runs, and runs that were going, SHALL be queued again in the same order when the server starts again, and continue from the steps already finished. The time each user used the card SHALL be remembered too. Bars being transcribed again, which only matter to an open page, SHALL NOT.
 
 #### Scenario: Restart
 - **WHEN** the server is stopped with one song running and two queued, then started again

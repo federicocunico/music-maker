@@ -2,6 +2,7 @@
 
 import base64
 import json
+import subprocess
 import sys
 import time
 
@@ -18,7 +19,8 @@ from music_maker.project import ImportFailed, Project, import_song
 from music_maker.stages import export
 from music_maker.storage import read_json, write_json
 from music_maker.studio.app import create_app
-from music_maker.studio.jobs import Jobs
+from music_maker.studio.queue import Queue
+from music_maker.timing import Times
 from test_cli import call
 from test_export import needs_node
 
@@ -166,7 +168,7 @@ def test_one_song_at_a_time_and_stopping_keeps_finished_steps(studio, tmp_path, 
     waiting = studio.post(f"/api/songs/{tune}/run", json={"auto": True}).json()
     assert waiting["job"]["state"] == "queued" and waiting["after"] == "Slow"
 
-    process = studio.app.state.jobs.of(Project(workspace / slow)).process
+    process = studio.app.state.queue.of(Project(workspace / slow)).process
     stopped = studio.post(f"/api/songs/{slow}/stop").json()
     assert process.poll() is not None and stopped["job"]["state"] == "stopped"
     done = [s["name"] for s in stopped["stages"] if s["done"]]
@@ -246,7 +248,7 @@ def test_the_worker_ends_with_the_server(workspace, tmp_path):
         slow = add(studio, tmp_path, "Slow")
         studio.post(f"/api/songs/{slow}/run", json={"auto": True})
         until(studio, slow, "running", stage="notes_mix")
-        process = studio.app.state.jobs.of(Project(workspace / slow)).process
+        process = studio.app.state.queue.of(Project(workspace / slow)).process
     assert process.poll() is not None
 
 
@@ -422,17 +424,14 @@ def test_repeated_bars_suggest_the_note_that_one_bar_lacks(studio, tmp_path):
     ]
 
 
-def test_bars_are_transcribed_again_from_a_chosen_recording(studio, tmp_path, monkeypatch):
-    from fakes import FakeTranscriber
-    from music_maker.stages import transcribe
-
-    # The pipeline runs in a worker with fake models; this runs in the studio itself.
-    FakeTranscriber.song = doubtful_song()
-    monkeypatch.setattr(transcribe, "Transcriber", FakeTranscriber)
+def test_bars_are_transcribed_again_from_a_chosen_recording(studio, tmp_path):
     song = add(studio, tmp_path)
     run(studio, song)
     url = f"/api/songs/{song}/retry"
-    found = studio.post(url, json={"first": 2, "last": 3, "source": "bass", "kinds": ["bass"]}).json()
+    answer = studio.post(url, json={"first": 2, "last": 3, "source": "bass", "kinds": ["bass"]})
+    *before, last = [json.loads(line) for line in answer.text.splitlines()]
+    assert before[0]["job"]["state"] in ("queued", "running")
+    found = last["notes"]
     # The fake model hears the bass at every beat: four in each bar, and only in these bars.
     assert [(n["bar"], n["tick"]) for n in found] == [(b, t * 960) for b in (2, 3) for t in range(4)]
     assert {n["pitch"] for n in found} == {33, 34, 35, 36, 37}
@@ -446,6 +445,23 @@ def test_bars_are_transcribed_again_from_a_chosen_recording(studio, tmp_path, mo
     assert (
         studio.post(url, json={"first": 2, "last": 3, "source": "../x", "kinds": ["bass"]}).status_code == 404
     )
+
+
+def test_bars_transcribed_again_say_why_they_failed(studio, tmp_path, workspace):
+    song = add(studio, tmp_path, "Broken")
+    (workspace / song / "repaired").touch()
+    run(studio, song)
+    (workspace / song / "repaired").unlink()
+    body = {"first": 2, "last": 3, "source": "mix", "kinds": ["bass"]}
+    answer = studio.post(f"/api/songs/{song}/retry", json=body)
+    assert "damaged" in json.loads(answer.text.splitlines()[-1])["detail"]
+
+
+def test_the_server_never_loads_the_models():
+    """PyTorch would take hundreds of megabytes, and graphics memory, for as long as it runs."""
+    ask = "import sys, music_maker.studio.app; print('torch' in sys.modules)"
+    found = subprocess.run([sys.executable, "-c", ask], capture_output=True, text=True)
+    assert found.stdout.strip() == "False", found.stderr
 
 
 def test_a_song_is_ready_before_techniques_are_looked_for(studio, tmp_path, workspace):
@@ -524,7 +540,7 @@ def test_what_a_cut_short_removal_left_is_removed_at_start(workspace):
         assert other.exists()  # only removals are finished
 
 
-def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
+def test_progress_sent_at_once_still_reaches_the_page(tmp_path, monkeypatch):
     """A step may report right after it starts and then work for minutes."""
     worker = tmp_path / "worker.py"
     worker.write_text(
@@ -535,14 +551,18 @@ def test_progress_sent_at_once_still_reaches_the_page(tmp_path):
         "sys.stdin.read()\n"
     )
     told = []
-    jobs = Jobs([sys.executable, str(worker)], lambda job: told.append(job.fraction))
+    monkeypatch.setattr(Queue, "left", lambda self, job: 60.0)
+    monkeypatch.setattr("music_maker.studio.queue.uses_card", lambda project: True)
     (tmp_path / "song").mkdir()
-    jobs.submit(Project(tmp_path / "song"))
+    queue = Queue(
+        [sys.executable, str(worker)], Times(tmp_path / "times"), lambda job: told.append(job.fraction)
+    )
+    queue.run(Project(tmp_path / "song"))
     deadline = time.monotonic() + 10
     while 0.3 not in told and time.monotonic() < deadline:
         time.sleep(0.02)
     reached = 0.3 in told  # before closing, which tells the page once more
-    jobs.close()
+    queue.close()
     assert reached
 
 

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +24,26 @@ def write_json(path: Path, data: Any) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     _retry(lambda: os.replace(tmp, path))
+
+
+class Kept:
+    """A JSON file that one process owns: read once, then kept in memory, which is the truth.
+
+    Threads that read and write the file itself get in each other's way, above all on Windows. ::
+
+        with kept.changing() as data:
+            data["name"] = "value"
+    """
+
+    def __init__(self, path: Path, new: Any):
+        self.path, self.lock = path, threading.RLock()
+        self.data = read_json(path) if path.exists() else new
+
+    @contextlib.contextmanager
+    def changing(self) -> Iterator[Any]:
+        with self.lock:
+            yield self.data
+            write_json(self.path, self.data)
 
 
 def sha256_file(path: Path) -> str:

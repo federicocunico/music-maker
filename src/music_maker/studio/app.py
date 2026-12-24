@@ -7,7 +7,7 @@ import re
 import sys
 import threading
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -31,7 +31,7 @@ from ..stages.lineup import NAMES
 from ..storage import remove_tree
 from ..types import KINDS, TUNINGS
 from . import bundle, computer, review, songs
-from .jobs import Jobs
+from .queue import Job, Queue, Rules, way_of
 
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
 PAGES = REPO / "web" / "dist"
@@ -104,6 +104,30 @@ class Listener:
         return songs
 
 
+def answer_in_lines(
+    lines: asyncio.Queue[dict], result: str, gone: Callable[[], None] = lambda: None
+) -> StreamingResponse:
+    """One JSON object on each line, until one with the ``result`` or, in ``detail``, why there is
+    none. ``gone`` is called when the page stopped waiting before, or there was no result."""
+
+    async def stream() -> AsyncIterator[str]:
+        line: dict = {}
+        try:
+            while result not in line and "detail" not in line:
+                try:
+                    line = await asyncio.wait_for(lines.get(), 15)
+                    yield json.dumps(line) + "\n"
+                except TimeoutError:
+                    yield "\n"  # a connection that says nothing may be closed on the way
+        finally:
+            if result not in line:
+                gone()
+
+    return StreamingResponse(
+        stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
+    )
+
+
 def allowed(request: Request) -> bool:
     """Refuse other websites, which can reach this port through the user's browser."""
     if urlsplit(f"//{request.headers.get('host', '')}").hostname not in LOCAL:
@@ -114,7 +138,9 @@ def allowed(request: Request) -> bool:
     return request.headers.get("sec-fetch-site") != "cross-site"
 
 
-def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PAGES) -> FastAPI:
+def create_app(
+    workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PAGES, rules: Rules | None = None
+) -> FastAPI:
     listeners: set[Listener] = set()
     loop: asyncio.AbstractEventLoop | None = None
 
@@ -124,7 +150,16 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             for listener in list(listeners):
                 loop.call_soon_threadsafe(listener.tell, project.root)
 
-    jobs = Jobs(worker, lambda job: announce(job.project))
+    # Pages waiting for bars transcribed again: what to tell them.
+    hearing: dict[Job, Callable[[Job], None]] = {}
+
+    def moved(job: Job) -> None:
+        if job.bars is None:
+            announce(job.project)
+        elif tell := hearing.get(job):
+            tell(job)
+
+    queue = Queue(worker, timing.Times(workspace / timing.FILE), moved, rules or Rules())
     downloads: set[asyncio.Task] = set()  # asyncio itself does not keep a task alive
     made: dict[str, Path] = {}  # files to download that were not fetched yet
     closing = threading.Event()
@@ -140,10 +175,10 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             closing.set()  # Python does not exit before the download threads have ended
             for path in made.values():
                 remove_tree(path.parent)
-        await asyncio.to_thread(jobs.close)
+        await asyncio.to_thread(queue.close)
 
     app = FastAPI(title="Music Maker Studio", lifespan=lifespan, docs_url=None, redoc_url=None)
-    app.state.jobs = jobs
+    app.state.queue = queue
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -176,7 +211,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         return found
 
     def not_running(project: Project) -> None:
-        job = jobs.of(project)
+        job = queue.of(project)
         if job and job.active:
             raise HTTPException(409, "Stop the run before changing this song.")
 
@@ -184,7 +219,8 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     @app.get("/api/songs")
     def all_songs() -> list[dict]:
-        return [songs.summary(p, jobs) for p in list_projects(workspace)]
+        turns = queue.turns()
+        return [songs.summary(p, queue, turns) for p in list_projects(workspace)]
 
     @app.get("/api/computer")
     def this_computer() -> dict:
@@ -226,7 +262,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             for file in folder.iterdir():
                 file.unlink()
             folder.rmdir()
-        return songs.summary(project, jobs)
+        return songs.summary(project, queue)
 
     @app.post("/api/links")
     async def add_link(body: Link) -> StreamingResponse:
@@ -242,7 +278,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         async def fetch() -> None:
             try:
                 project = await asyncio.to_thread(youtube.import_link, body.url, workspace, progress=progress)
-                last = {"song": songs.summary(project, jobs)}
+                last = {"song": songs.summary(project, queue)}
                 announce(project)
             except ImportFailed as e:
                 last = {"detail": str(e)}
@@ -256,15 +292,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         downloads.add(task)
         task.add_done_callback(downloads.discard)
 
-        async def stream() -> AsyncIterator[str]:
-            line: dict = {}
-            while "song" not in line and "detail" not in line:
-                line = await lines.get()
-                yield json.dumps(line) + "\n"
-
-        return StreamingResponse(
-            stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
-        )
+        return answer_in_lines(lines, "song")
 
     @app.post("/api/songs/{name}/downloads")
     async def prepare_download(project: Song, body: Download) -> StreamingResponse:
@@ -303,19 +331,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         downloads.add(task)
         task.add_done_callback(downloads.discard)
 
-        async def stream() -> AsyncIterator[str]:
-            line: dict = {}
-            try:
-                while "file" not in line and "detail" not in line:
-                    line = await lines.get()
-                    yield json.dumps(line) + "\n"
-            finally:
-                if "file" not in line:  # the page stopped waiting
-                    stop.set()
-
-        return StreamingResponse(
-            stream(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"}
-        )
+        return answer_in_lines(lines, "file", stop.set)
 
     @app.get("/api/songs/{name}/downloads/{token}")
     def fetch_download(project: Song, token: str) -> FileResponse:
@@ -327,21 +343,21 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
 
     @app.get("/api/songs/{name}")
     def one_song(project: Song) -> dict:
-        return {**songs.summary(project, jobs), "stems": songs.stems(project)}
+        return {**songs.summary(project, queue), "stems": songs.stems(project)}
 
     @app.post("/api/songs/{name}/run")
     def run(project: Song, options: RunOptions) -> dict:
-        job = jobs.of(project)
+        job = queue.of(project)
         if not (job and job.active):
             songs.goes_on_alone(project)
             settings.configure(project, **options.model_dump())
-        jobs.submit(project)
-        return songs.summary(project, jobs)
+        queue.run(project)
+        return songs.summary(project, queue)
 
     @app.post("/api/songs/{name}/stop")
     def stop(project: Song) -> dict:
-        jobs.cancel(project)
-        return songs.summary(project, jobs)
+        queue.stop(queue.of(project))
+        return songs.summary(project, queue)
 
     @app.get("/api/events")
     async def events(request: Request) -> StreamingResponse:
@@ -374,26 +390,45 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             raise HTTPException(404, "This recording does not exist.")
         return FileResponse(file, media_type="audio/wav")
 
-    # One at a time: each loads the transcription model on the graphics card.
-    retrying = threading.Lock()
-
     @app.delete("/api/songs/{name}")
     def delete_song(project: Song) -> dict:
         not_running(project)
-        with retrying:  # bars being transcribed again read the song's files
-            project.delete()
-        jobs.forget(project)
+        queue.stop_all(project)  # bars being transcribed again read the song's files
+        project.delete()
+        queue.forget(project)
         announce(project)
         return {"deleted": project.name}
 
     @app.post("/api/songs/{name}/retry")
-    def transcribe_again(project: Song, body: Retry) -> list[dict]:
+    async def transcribe_again(project: Song, body: Retry) -> StreamingResponse:
+        """Lines of JSON with the progress, then the notes or why not. Gives up when the page does."""
         has_tab(project)
-        file = songs.audio_file(project, body.source)
-        if file is None:
+        if songs.audio_file(project, body.source) is None:
             raise HTTPException(404, "This recording does not exist.")
-        with retrying:
-            return retry.retry(project, file, body.first, body.last, body.kinds)
+        retry.check(project, body.first, body.last, body.kinds)
+        lines: asyncio.Queue[dict] = asyncio.Queue()
+        running = asyncio.get_running_loop()
+
+        def tell(job: Job) -> None:
+            if not job.active:
+                hearing.pop(job, None)
+            if job.state == "finished":
+                line = {"notes": job.notes}
+            elif job.active:
+                line = {"fraction": job.fraction, "job": job.as_json()}
+            else:
+                line = {"detail": job.error or "The bars were not transcribed: the run was stopped."}
+            running.call_soon_threadsafe(lines.put_nowait, line)
+
+        job = await asyncio.to_thread(queue.transcribe, project, body.model_dump())
+        hearing[job] = tell
+        tell(job)  # what happened before anyone listened
+
+        def gone() -> None:
+            hearing.pop(job, None)
+            threading.Thread(target=queue.stop, args=(job,), daemon=True).start()
+
+        return answer_in_lines(lines, "notes", gone)
 
     @app.get("/api/songs/{name}/peaks/{stem}")
     def peaks(project: Song, stem: str, start: float = 0, end: float | None = None, points: int = 800):
@@ -449,8 +484,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
             for now, then in both
         ]
         again = [s["name"] for s in stages if s["again"]]
-        device = computer.device(wait=False) or "cuda"
-        seconds = timing.seconds_left(project, chosen.mode, again, device, chosen.models)
+        seconds = queue.times.left(way_of(chosen, None), project.info["duration"], again)
         return {
             "stages": stages,
             "again": bool(again),
@@ -466,7 +500,7 @@ def create_app(workspace: Path, worker: Sequence[str] = WORKER, pages: Path = PA
         songs.goes_on_alone(project)
         Decisions(project).set(checkpoint, body.value)
         announce(project)
-        return songs.summary(project, jobs)
+        return songs.summary(project, queue)
 
     # --- tab ---
 

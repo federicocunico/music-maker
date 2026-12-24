@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Operation } from "../api.ts";
-import { downloadState, roughly } from "../common.ts";
+import type { Song } from "../api.ts";
+import { downloadState, roughly, timesOf, waitsFor } from "../common.ts";
 import { assign, ownerIn } from "./assignment.ts";
 import { snapTempo, TapTempo } from "./tempo.ts";
 
@@ -78,4 +79,22 @@ describe("expected times", () => {
             "about 2.5 hours",
         ]);
     });
+});
+
+test("a queued song says what it waits for", () => {
+    const memory = { for: "memory" as const, free: 6 * 2 ** 30, needed: 11 * 2 ** 30 };
+    expect(waitsFor(memory, 1)).toBe("Waiting for graphics memory: 6 GB free, 11 GB needed");
+    expect(waitsFor({ for: "paused" })).toBe("Waiting: the queue is paused");
+    expect(waitsFor({ for: "place" }, 1, "Tune")).toBe("Waiting for Tune to finish");
+    expect(waitsFor({ for: "place" }, 2)).toBe("Waiting for its turn, 2 runs ahead");
+});
+
+test("times are those of the clock", () => {
+    const noon = new Date().setHours(12, 0, 0, 0) / 1000;
+    const song = (more: object) => ({ startsAt: noon, endsAt: noon + 1800, stopsAt: null, job: { state: "queued", waits: { for: "place" } }, ...more }) as Song;
+    const clock = (seconds: number) => new Date(1000 * seconds).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    expect(timesOf(song({}))).toBe(`Starts at about ${clock(noon)} and is ready at about ${clock(noon + 1800)}`);
+    expect(timesOf(song({ job: { state: "running", waits: null }, stopsAt: "parts" }))).toBe(`The song asks you at about ${clock(noon + 1800)}`);
+    expect(timesOf(song({ job: { state: "queued", waits: { for: "memory" } } }))).toMatch(/if that memory is freed soon$/);
+    expect(timesOf(song({ endsAt: null }))).toBe("");
 });

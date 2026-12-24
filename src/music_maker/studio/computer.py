@@ -1,14 +1,17 @@
-"""Which device runs will use, asked once and in another process.
+"""This computer as the server sees it: the device runs will use, and what is free now.
 
 PyTorch takes hundreds of megabytes and several seconds to load. The server does
-not need it, so it only asks.
+not need it, so the device is asked once and in another process.
 """
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 import sys
 import threading
+from dataclasses import dataclass
+from pathlib import Path
 
 ASK = "from music_maker.models.registry import device; print(device())"
 _answer: list[str] = []
@@ -25,3 +28,63 @@ def device(wait: bool = True) -> str | None:
             # When PyTorch does not even load, the run itself will say why.
             _answer.append(found[-1] if found else "cuda")
     return _answer[0]
+
+
+@dataclass(frozen=True)
+class Card:
+    name: str
+    total: int  # bytes
+    used: int
+    busy: int  # percent
+
+
+def card() -> Card | None:
+    """The first graphics card as the driver sees it, all programs included; None without one."""
+    ask = ["--query-gpu=name,memory.total,memory.used,utilization.gpu", "--format=csv,noheader,nounits"]
+    try:
+        answer = subprocess.run(["nvidia-smi", *ask], capture_output=True, text=True, timeout=10).stdout
+        name, total, used, busy = (part.strip() for part in answer.splitlines()[0].rsplit(",", 3))
+        return Card(name, int(total) << 20, int(used) << 20, int(busy))
+    except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
+        return None
+
+
+def memory() -> tuple[int, int]:
+    """The computer's memory: bytes used, and in all."""
+    if sys.platform == "win32":
+
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ("total", "free", "a", "b", "c", "d", "e")
+            ]
+
+        status = Status(size=ctypes.sizeof(Status))
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+        return status.total - status.free, status.total
+    lines = (line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
+    known = {name: 1024 * int(value.split()[0]) for name, value in lines}
+    return known["MemTotal"] - known["MemAvailable"], known["MemTotal"]
+
+
+def _processor_times() -> tuple[int, int]:
+    """Time spent idle, and in all, since the computer started."""
+    if sys.platform == "win32":
+        idle, kernel, user = ctypes.c_ulonglong(), ctypes.c_ulonglong(), ctypes.c_ulonglong()
+        ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+        return idle.value, kernel.value + user.value  # the kernel's time includes the idle one
+    spent = [int(n) for n in Path("/proc/stat").read_text().splitlines()[0].split()[1:9]]
+    return spent[3] + spent[4], sum(spent)
+
+
+class Processor:
+    """How busy the processor was, in percent, since the last time it was asked."""
+
+    def __init__(self):
+        self._last, self._lock = _processor_times(), threading.Lock()
+
+    def busy(self) -> int:
+        with self._lock:
+            idle, total = _processor_times()
+            before, self._last = self._last, (idle, total)
+        passed = total - before[1]
+        return round(100 * (1 - (idle - before[0]) / passed)) if passed else 0

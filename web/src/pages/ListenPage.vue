@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type Song } from "../api.ts";
-import { clock, colorOf, downloadState, once, roughly, songHref, stepFor } from "../common.ts";
+import { clock, colorOf, downloadState, once, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
@@ -24,7 +24,7 @@ const stems = computed(() => once((props.song.stems ?? []).filter((s) => s.activ
 
 const title = computed(() => {
     if (job.value?.state === "queued") {
-        return `Waiting for ${props.song.after ?? "another song"} to finish`;
+        return waitsFor(job.value.waits, props.song.before, props.song.after);
     }
     if (active.value) {
         return stage.value?.title ?? "Starting";
@@ -105,6 +105,7 @@ const stop = () => act(() => api.stop(props.song.id));
                 :duration="song.duration"
                 :done="active && stage ? job!.fraction : undefined"
             />
+            <p v-if="active && timesOf(song)">{{ timesOf(song) }}.</p>
             <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
             <div v-else class="row">
                 <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">

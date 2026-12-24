@@ -49,15 +49,13 @@ def serve(workspace: Path, port: int) -> None:
     import uvicorn
 
     from music_maker.audio import write_audio
-    from music_maker.studio import jobs
     from music_maker.studio.app import create_app
+    from music_maker.timing import Times
 
     # The stand-ins take no time. Learned as this computer's speed, that would leave every
     # finished step counting for nothing beside the estimates for the others.
-    jobs.remember = lambda *measured: None
+    Times.learn = lambda *measured: None
 
-    # Bars transcribed again run in the studio itself, not in the worker.
-    install(setattr, doubtful_song())
     workspace.mkdir(parents=True, exist_ok=True)
     for name in ("Tune", "Slow", "Broken", "Download"):
         write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)

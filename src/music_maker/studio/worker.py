@@ -1,4 +1,5 @@
-"""One pipeline run in its own process, reporting as JSON lines on stdout.
+"""One run of a song, or a few bars transcribed again, in its own process, reporting as JSON
+lines on stdout.
 
 A separate process is what makes "Stop" reliable: when it ends, the graphics
 memory is free. It also ends by itself when the server goes away, because its
@@ -17,7 +18,7 @@ from pathlib import Path
 
 
 def main() -> None:
-    root = Path(sys.argv[1])
+    root, bars = Path(sys.argv[1]), json.loads(sys.argv[2]) if len(sys.argv) > 2 else None
     # Libraries print to stdout, so messages use a private copy of it.
     messages = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
@@ -29,10 +30,10 @@ def main() -> None:
     threading.Thread(target=end_with_server, args=(server,), daemon=True).start()
 
     def send(kind: str, **data) -> None:
-        messages.write(json.dumps({"kind": kind, **data}) + "\n")
+        messages.write(json.dumps({"kind": kind, **data, **card_memory()}) + "\n")
 
     try:
-        run(root, send)
+        run(root, send) if bars is None else transcribe(root, bars, send)
     except Exception as e:
         traceback.print_exc()
         send("error", message=explain(e))
@@ -71,8 +72,45 @@ def run(root: Path, send) -> None:
         send("finished")
 
 
+def transcribe(root: Path, bars: dict, send) -> None:
+    from .. import downloads
+    from ..models.registry import device
+    from ..project import Project
+    from ..refine.retry import retry
+    from ..timing import RETRY
+    from .songs import audio_file
+
+    project = Project(root)
+    downloads.follow(lambda download: send("download", download=download))
+    send("device", device=device())
+    send("start", stage=RETRY)
+    notes = retry(
+        project,
+        audio_file(project, bars["source"]),
+        bars["first"],
+        bars["last"],
+        bars["kinds"],
+        lambda fraction: send("progress", fraction=fraction, message=""),
+    )
+    send("done", stage=RETRY)
+    send("notes", notes=notes)
+    send("finished")
+
+
+def card_memory() -> dict:
+    """The graphics memory this process has, once it has used the card."""
+    torch = sys.modules.get("torch")
+    try:
+        if torch is None or not torch.cuda.is_initialized():
+            return {}
+        return {"held": torch.cuda.memory_reserved(), "peak": torch.cuda.max_memory_reserved()}
+    except AttributeError:
+        return {}  # still being imported
+
+
 def explain(error: Exception) -> str:
     """A reason the user can act on."""
+    from ..refine.retry import RetryProblem
     from ..stages.export import ExportFailed
 
     if type(error).__name__ == "OutOfMemoryError":
@@ -80,7 +118,7 @@ def explain(error: Exception) -> str:
             "The graphics card ran out of memory. Close games and other AI programs, then continue. "
             "Finished steps are kept."
         )
-    if isinstance(error, ExportFailed):
+    if isinstance(error, (ExportFailed, RetryProblem)):
         return str(error)
     if isinstance(error, OSError) and error.errno == 28:
         return "The disk is full. Free some space, then continue. Finished steps are kept."

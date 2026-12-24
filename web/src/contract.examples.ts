@@ -89,6 +89,10 @@ export const newSong = {
     "doubtful": null,
     "job": null,
     "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": "lineup",
     "secondsLeft": 1,
     "runProgress": null,
     "stems": []
@@ -181,6 +185,7 @@ export const askedSong = {
     "doubtful": null,
     "job": {
         "state": "waiting",
+        "waits": null,
         "stage": null,
         "fraction": 0.0,
         "message": "",
@@ -192,6 +197,10 @@ export const askedSong = {
         "download": null
     },
     "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": "lineup",
     "secondsLeft": 1,
     "runProgress": null,
     "stems": [
@@ -351,6 +360,7 @@ export const song = {
     "doubtful": 2,
     "job": {
         "state": "running",
+        "waits": null,
         "stage": "techniques",
         "fraction": 0.0,
         "message": "",
@@ -367,6 +377,10 @@ export const song = {
         }
     },
     "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": null,
     "secondsLeft": 1,
     "runProgress": 1.0,
     "stems": [
@@ -543,6 +557,10 @@ export const songs = [
         "doubtful": 2,
         "job": null,
         "after": null,
+        "before": 0,
+        "startsAt": null,
+        "endsAt": null,
+        "stopsAt": null,
         "secondsLeft": 1,
         "runProgress": null
     }
@@ -551,8 +569,8 @@ export const songs = [
 export const computer = {
     "device": "cuda",
     "lengths": {
-        "quality": 8.3,
-        "fast": 3.0
+        "quality": 8.5,
+        "fast": 2.9
     }
 } satisfies Computer;
 

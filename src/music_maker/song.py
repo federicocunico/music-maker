@@ -24,7 +24,7 @@ from .stages import (
 )
 
 STAGES = [
-    Stage("separate", separate.run, title="Separating instruments"),
+    Stage("separate", separate.run, title="Separating instruments", gpu=True),
     Stage(
         "lineup",
         lineup.run,
@@ -38,17 +38,21 @@ STAGES = [
         "rhythm",
         rhythm.run,
         title="Finding the beat",
+        gpu=True,
         version=2,
         needs=("separate",),
         checkpoint="rhythm",
         check=rhythm.check,
     ),
     Stage("grid", rhythm.run_grid, title="Drawing the bars", needs=("rhythm",), decisions=("rhythm",)),
-    Stage("notes_mix", transcribe.run_mix, title="Transcribing the mix", settings=("engine", "mode")),
+    Stage(
+        "notes_mix", transcribe.run_mix, title="Transcribing the mix", gpu=True, settings=("engine", "mode")
+    ),
     Stage(
         "notes_lineup",
         transcribe.run_lineup,
         title="Transcribing known instruments",
+        gpu=True,
         version=3,
         needs=("separate",),
         settings=("engine",),
@@ -58,6 +62,7 @@ STAGES = [
         "notes_shifted",
         transcribe.run_shifted,
         title="Listening a second time",
+        gpu=True,
         needs=("separate",),
         settings=("engine", "mode"),
         decisions=("lineup",),
@@ -66,6 +71,7 @@ STAGES = [
         "notes_stems",
         transcribe.run_stems,
         title="Transcribing the stems",
+        gpu=True,
         version=3,
         needs=("separate",),
         settings=("engine", "mode"),
@@ -75,6 +81,7 @@ STAGES = [
         "drum_hits",
         transcribe.run_drums,
         title="Transcribing the drums",
+        gpu=True,
         needs=("separate",),
         decisions=("lineup",),
     ),
@@ -120,7 +127,7 @@ CHECKPOINTS = tuple(s.checkpoint for s in STAGES if s.checkpoint)
 
 # Added for songs that ask for lead and rhythm guitar apart, and needed by the stages that use it.
 LEAD_RHYTHM = Stage(
-    "lead_rhythm", lead_rhythm.run, title="Separating lead and rhythm guitar", needs=("separate",)
+    "lead_rhythm", lead_rhythm.run, title="Separating lead and rhythm guitar", gpu=True, needs=("separate",)
 )
 
 

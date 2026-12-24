@@ -15,7 +15,7 @@ from music_maker.models import crnn, registry
 from music_maker.pipeline import Decisions
 from music_maker.project import Project, import_song
 from music_maker.studio.app import create_app
-from music_maker.studio.jobs import Job
+from music_maker.studio.queue import Job
 from test_cli import call
 from test_export import needs_node
 
@@ -42,7 +42,7 @@ class Studio:
         app = create_app(project.root.parent)
         self.client, self.url = TestClient(app, base_url="http://localhost"), f"/api/songs/{project.name}"
         self.ran: list[str] = []
-        app.state.jobs.submit = lambda p: self.ran.extend(process(p).ran) or Job(p)
+        app.state.queue.run = lambda p: self.ran.extend(process(p).ran) or Job(p)
 
     def get(self, path=""):
         answer = self.client.get(self.url + path)

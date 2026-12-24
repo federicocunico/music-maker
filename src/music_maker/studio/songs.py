@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,13 +14,11 @@ import soundfile as sf
 from .. import settings, song
 from ..pipeline import Step
 from ..project import Project
-from ..settings import Settings
 from ..stages.parts import apply_operations
 from ..stems import STEMS
 from ..storage import read_json
-from ..timing import seconds_left
-from .computer import device
-from .jobs import Jobs
+from ..timing import Times, Way
+from .queue import Job, Queue, Turn, now, way_of
 
 
 def disk_size(project: Project) -> int:
@@ -32,28 +31,29 @@ def disk_size(project: Project) -> int:
     return total
 
 
-def summary(project: Project, jobs: Jobs) -> dict:
+def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None) -> dict:
+    """``turns`` saves asking the queue again for each song of a list."""
     info = project.info
     pipeline, chosen = song.make_pipeline(project), settings.load(project)
     steps = pipeline.steps()
-    job = jobs.of(project)
+    job = queue.of(project)
+    turns = queue.turns() if turns is None else turns
+    turn = turns.get(job) if job else None
     ready = is_ready(steps)
     asks = pipeline.ahead(auto=False, steps=steps)[1]
     waiting = None
     if not ready and not chosen.auto and not (job and job.active):
         # A question can be answered once its step has run.
         waiting = asks if any(s.done and s.stage.checkpoint == asks for s in steps) else None
-    until, _ = pipeline.ahead(chosen.auto or (ready and not (job and job.active)), steps)
+    until, question = pipeline.ahead(chosen.auto or (ready and not (job and job.active)), steps)
     running = job.stage if job and job.state == "running" else None
     if running in until:
         until = until[until.index(running) :]
     report = project.stage_dir("arrange") / "report.json"
     counts = read_json(report) if ready else {}
-    where = (job.device if job else None) or device(wait=False) or "cuda"
-    fraction = job.fraction if job else 0.0
-    left = seconds_left(
-        project, chosen.mode, until, device=where, engine=chosen.models, running=running, fraction=fraction
-    )
+    way = way_of(chosen, job.device if job else None)
+    left = queue.times.left(way, info["duration"], until, now(job))
+    before = turn.before[-1].project if turn and turn.before else None
     return {
         "id": project.name,
         "title": info["title"],
@@ -69,9 +69,15 @@ def summary(project: Project, jobs: Jobs) -> dict:
         "notes": counts.get("notes"),
         "doubtful": counts.get("doubtful"),
         "job": job.as_json() if job else None,
-        "after": jobs.ahead_of(job) if job and job.state == "queued" else None,
+        # Only its owner may know the name of a song.
+        "after": before.info["title"] if before and before.root.parent == project.root.parent else None,
+        "before": len(turn.before) if turn else 0,
+        # When it is expected to start, and to be ready or to stop at a question: seconds since 1970.
+        "startsAt": round(time.time() + turn.starts) if turn else None,
+        "endsAt": round(time.time() + turn.ends) if turn else None,
+        "stopsAt": question,
         "secondsLeft": round(left),
-        "runProgress": run_progress(project, job, chosen, until, where, left),
+        "runProgress": run_progress(queue.times, way, info["duration"], job, until, left),
     }
 
 
@@ -88,13 +94,13 @@ def goes_on_alone(project: Project) -> None:
 
 
 def run_progress(
-    project: Project, job, chosen: Settings, until: list[str], where: str, left: float
+    times: Times, way: Way, length: float, job: Job | None, until: list[str], left: float
 ) -> float | None:
     """How much of the current run is done, each step counted by the time it is expected to take."""
     if not job or job.state != "running":
         return None
     finished = [name for name in job.seconds if name not in until]
-    total = seconds_left(project, chosen.mode, finished + until, device=where, engine=chosen.models)
+    total = times.left(way, length, finished + until)
     return round(min(max(1 - left / total, 0.0), 1.0), 4) if total > 0 else 0.0
 
 

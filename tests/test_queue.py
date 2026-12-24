@@ -1,0 +1,359 @@
+"""The queue: turns, places, room on the graphics card, restarts, and when each job is ready."""
+
+import sys
+import time
+
+import pytest
+
+from music_maker import song
+from music_maker.project import Project
+from music_maker.storage import read_json, write_json
+from music_maker.studio.queue import Job, Load, Queue, Rules, forecast, next_start
+from music_maker.timing import FILE, Times, Way
+
+# A worker that says it began, then does what the file "do" in the song's folder says.
+WORKER = """
+import json, os, sys, threading, time
+from pathlib import Path
+root = Path(sys.argv[1])
+# Leaves when asked to, as the real one does.
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(1)), daemon=True).start()
+def say(kind, **data): print(json.dumps({"kind": kind, **data}), flush=True)
+say("device", device="cuda")
+stage = "retry" if len(sys.argv) > 2 else "notes_mix"
+say("start", stage=stage)
+say("progress", fraction=0.5, message="", held=5, peak=7)
+while not (root / "do").exists():
+    time.sleep(0.01)
+order = (root / "do").read_text()
+(root / "do").unlink()
+say("done", stage=stage)
+if len(sys.argv) > 2:
+    say("notes", notes=[{"bar": json.loads(sys.argv[2])["first"]}])
+say(order)
+"""
+
+
+def until(done, seconds=10):
+    limit = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < limit, "waited too long"
+        time.sleep(0.01)
+
+
+class Bench:
+    def __init__(self, folder, rules=None):
+        self.folder, self.rules = folder, rules or Rules()
+        self.times = Times(folder / FILE)
+        (folder / "worker.py").write_text(WORKER)
+        self.open()
+
+    def open(self):
+        command = [sys.executable, str(self.folder / "worker.py")]
+        self.queue = Queue(
+            command, self.times, rules=self.rules, find=lambda owner, name: self.song(owner, name)
+        )
+
+    def song(self, owner, name):
+        root = self.folder / owner / name
+        if not root.exists():
+            write_json(root / "project.json", {"title": name, "sha256": name, "duration": 100.0})
+        return Project(root)
+
+    def run(self, owner, name):
+        return self.queue.run(self.song(owner, name), owner)
+
+    def going(self, *names, seconds=10):
+        """Wait until exactly these songs run."""
+        limit = time.monotonic() + seconds
+        while time.monotonic() < limit:
+            now = [j.project.name for j in self.queue.jobs() if j.state == "running" and j.stage]
+            if sorted(now) == sorted(names):
+                return
+            time.sleep(0.01)
+        raise AssertionError(f"running {now}, not {names}")
+
+    def finish(self, job, how="finished"):
+        (job.project.root / "do").write_text(how)
+
+
+@pytest.fixture
+def bench(tmp_path, monkeypatch):
+    # The songs here have no recording: only what the queue asks about them matters.
+    monkeypatch.setattr(
+        "music_maker.studio.queue.uses_card", lambda project: not project.name.startswith("cpu")
+    )
+    monkeypatch.setattr(Queue, "left", lambda self, job: 60.0)
+    made = []
+
+    def make(rules=None):
+        made.append(Bench(tmp_path, rules))
+        return made[-1]
+
+    yield make
+    for b in made:
+        b.queue.close()
+
+
+def test_the_card_is_shared_by_the_time_each_used_it(bench, monkeypatch):
+    # Each run here takes as long as the others: a real one never to the millisecond.
+    monkeypatch.setattr(
+        Queue, "_charge", lambda self, job: self._used.setdefault(job.owner, []).append([time.time(), 60])
+    )
+    b = bench()
+    jobs = {}
+    for name in ("A1", "A2", "A3", "B1", "C1", "C2"):
+        jobs[name] = b.run(name[0], name)
+    order = []
+    for _ in jobs:
+        now = next(iter(b.queue.turns()))
+        order.append(now.project.name)
+        b.going(order[-1])
+        b.finish(now)
+        until(lambda job=now: job not in b.queue.jobs())
+    assert order == ["A1", "B1", "C1", "A2", "C2", "A3"]
+
+
+def test_who_used_the_card_least_comes_first_and_the_admin_counts_like_everyone(tmp_path):
+    waiting = [Job(Project(tmp_path / o), o, number=n) for n, o in enumerate(("admin", "marta", "luca"), 1)]
+
+    def first(used):
+        return next_start(waiting, 0, 1, used, lambda job: True).owner
+
+    assert first({}) == "admin"  # nobody used it: the first in line
+    assert first({"admin": 1800}) == "marta"
+    assert first({"admin": 1800, "marta": 60, "luca": 1800}) == "marta"
+    assert next_start(waiting, 1, 1, {}, lambda job: True) is None
+
+
+def test_what_was_used_a_day_ago_does_not_count(bench):
+    b = bench()
+    b.queue._used = {"A": [[time.time() - 90_000, 5000]], "B": [[time.time() - 80_000, 10]]}
+    assert b.queue._shares() == {"A": 0, "B": 10}
+
+
+def test_two_places_run_two_jobs_and_one_more_only_when_there_is_one(bench):
+    rules = Rules()
+    rules.places = 2
+    b = bench(rules)
+    first, second, third = b.run("A", "A1"), b.run("B", "B1"), b.run("C", "C1")
+    b.going("A1", "B1")
+    assert third.state == "queued"
+    rules.places = 1  # lowered while two run: both go on
+    b.queue.look_again()
+    b.finish(first)
+    b.going("B1")
+    assert third.state == "queued" and third.waits == {"for": "place"}
+    b.finish(second)
+    b.going("C1")
+
+
+def test_a_question_frees_the_place_and_costs_only_the_time_it_ran(bench):
+    b = bench()
+    # Before today's songs A used the card for two minutes and B for half an hour.
+    b.queue._used = {"A": [[time.time(), 120]], "B": [[time.time(), 1800]]}
+    asked, other, more = b.run("A", "A1"), b.run("B", "B1"), b.run("B", "B2")
+    b.going("A1")
+    b.finish(asked, "waiting")
+    b.going("B1")
+    assert asked.state == "waiting"
+    b.run("A", "A1")
+    b.finish(other)
+    b.going("A1")
+    assert more.state == "queued"
+
+
+def test_work_for_the_processor_does_not_wait(bench):
+    b = bench()
+    b.run("A", "A1"), b.run("A", "A2")
+    b.going("A1")
+    b.run("B", "cpu-1")
+    b.going("A1", "cpu-1")
+
+
+def test_bars_go_at_once_in_the_studio_and_in_turn_where_the_rules_say(bench):
+    b = bench()
+    b.run("A", "A1")
+    b.going("A1")
+    bars = {"first": 3, "last": 4, "source": "mix", "kinds": ["bass"]}
+    song = b.song("A", "A9")
+    write_json(song.stage_dir("arrange") / "score.json", {"bar_times": [0, 2, 4, 6, 8, 10]})
+    job = b.queue.transcribe(song, bars, "A")
+    b.going("A1", "A9")
+    b.finish(job)
+    until(lambda: not job.active)
+    assert job.notes == [{"bar": 3}]
+    assert b.queue.of(job.project) is None  # it is not a run of the song
+
+
+class Card(Rules):
+    """A graphics card whose free memory the test decides."""
+
+    def __init__(self, free, file=None):
+        self.free, self.file, self.asked = free, file, []
+
+    def takes_place(self, job):
+        return job.place
+
+    def look(self):
+        return self.free
+
+    def room(self, job, running, card):
+        return None if card >= 11 or not (running or card) else {"free": card, "needed": 11}
+
+
+def test_a_job_waits_for_memory_and_says_so(bench, monkeypatch):
+    monkeypatch.setattr(Queue, "LOOK", 0.05)
+    rules = Card(6)
+    b = bench(rules)
+    job = b.run("A", "A1")
+    until(lambda: job.waits)
+    assert job.as_json()["waits"] == {"for": "memory", "free": 6, "needed": 11}
+    rules.free = 12
+    b.going("A1")
+    assert job.as_json()["waits"] is None
+
+
+def test_the_admin_can_start_a_job_that_waits_for_memory(bench):
+    b = bench(Card(6))
+    job = b.run("A", "A1")
+    until(lambda: job.waits)
+    b.queue.start_anyway(job)
+    b.going("A1")
+
+
+def test_a_job_that_cannot_start_fails_and_the_next_one_goes_on(bench, monkeypatch):
+    b = bench()
+    begin = Queue._begin
+    monkeypatch.setattr(
+        Queue, "_begin", lambda self, job: begin(self, job) if job.project.name != "A1" else 1 / 0
+    )
+    broken = b.run("A", "A1")
+    b.run("B", "B1")
+    b.going("B1")
+    assert broken.state == "failed" and "could not start" in broken.error
+
+
+def test_a_paused_queue_lets_runs_finish_and_starts_none(bench):
+    b = bench()
+    first = b.run("A", "A1")
+    b.going("A1")
+    b.rules.paused = True
+    second, light = b.run("B", "B1"), b.run("B", "cpu-1")
+    b.finish(first)
+    b.going()
+    assert second.state == light.state == "queued" and second.waits == {"for": "paused"}
+    b.rules.paused = False
+    b.queue.look_again()
+    b.going("B1", "cpu-1")
+
+
+def test_the_queue_is_taken_up_after_a_restart(bench, tmp_path):
+    rules = Card(20, tmp_path / "queue.json")
+    b = bench(rules)
+    b.run("A", "A1"), b.run("A", "A2"), b.run("B", "B1")
+    b.going("A1")
+    b.queue.close()
+    kept = read_json(rules.file)
+    assert [(j["song"], j["going"]) for j in kept["jobs"]] == [("A1", True), ("A2", False), ("B1", False)]
+    b.open()
+    # The song that was going goes on first, although its owner has used the card.
+    b.going("A1")
+    assert [j.project.name for j in b.queue.turns()] == ["A1", "B1", "A2"]
+
+
+def test_stopping_a_waiting_job_takes_it_out_and_a_running_one_frees_the_place(bench):
+    b = bench()
+    first, second, third = b.run("A", "A1"), b.run("B", "B1"), b.run("C", "C1")
+    b.going("A1")
+    b.queue.stop(second)
+    b.queue.stop(first)
+    assert first.process.poll() is not None
+    b.going("C1")
+    assert (first.state, second.state, third.state) == ("stopped", "stopped", "running")
+
+
+# --- what is learned ---
+
+
+def test_a_job_that_cannot_be_followed_fails_and_frees_the_place(bench, monkeypatch):
+    b = bench()
+    first = b.run("A", "A1")
+    b.run("B", "B1")
+    b.going("A1")
+    monkeypatch.setattr(Queue, "_learn", lambda *a: 1 / 0)
+    b.finish(first)
+    b.going("B1")
+    assert first.state == "failed" and "run.log" in first.error
+
+
+def test_a_finished_step_is_learned_and_one_with_a_download_is_not(bench, tmp_path):
+    b = bench()
+    job = b.run("A", "A1")
+    b.going("A1")
+    b.finish(job)
+    until(lambda: job not in b.queue.jobs())
+    assert (job.held, job.peak) == (5, 7) and job.expected == pytest.approx(60)
+    [(key, points)] = read_json(tmp_path / FILE).items()
+    assert key == "notes_mix cuda quality muscriptor" and points[0][0] == 100
+    job.downloaded, job.began = True, 0.0
+    b.queue._learn(job, "separate", 50.0)
+    assert len(read_json(tmp_path / FILE)) == 1
+
+
+@pytest.mark.parametrize(
+    "beside, learned", [(0.0, "separate cuda"), (95.0, "separate cuda shared"), (50.0, None)]
+)
+def test_steps_beside_another_run_are_learned_apart(bench, tmp_path, beside, learned):
+    b = bench()
+    job = Job(b.song("A", "A1"), "A", device="cuda", began=0.0, beside=beside)
+    b.queue._learn(job, "separate", 100.0)
+    file = tmp_path / FILE
+    assert (list(read_json(file)) if file.exists() else []) == ([learned] if learned else [])
+
+
+# --- playing the queue forward ---
+
+
+def loads(tmp_path, *work):
+    return [
+        Load(Job(Project(tmp_path / f"{owner}{n}"), owner, number=n), seconds, place)
+        for n, (owner, seconds, place) in enumerate(work, 1)
+    ]
+
+
+def named(found):
+    return {job.project.name: times for job, times in found.items()}
+
+
+def test_a_queued_song_starts_when_the_one_before_is_ready(tmp_path):
+    running, queued = loads(tmp_path, ("A", 600, True), ("B", 1200, True))
+    found = named(forecast([running], [queued], {"A": 600}, 1, 2.0))
+    assert found == {"A1": (0, 600), "B2": (600, 1800)}
+
+
+def test_the_forecast_shares_the_card_in_the_same_way(tmp_path):
+    first, *others = loads(tmp_path, ("A", 10, True), ("A", 10, True), ("A", 10, True), ("B", 10, True))
+    found = named(forecast([first], others, {"A": 10}, 1, 2.0))
+    assert [n for n, _ in sorted(found.items(), key=lambda f: f[1])] == ["A1", "B4", "A2", "A3"]
+
+
+def test_two_at_once_slow_each_other_only_while_both_run(tmp_path):
+    one, two = loads(tmp_path, ("A", 100, True), ("B", 300, True))
+    found = named(forecast([], [one, two], {}, 2, 1.5))
+    # A needs 100 at 1.5 times: 150. By then B has done 100 of 300, and the rest goes alone.
+    assert found["A1"] == (0, pytest.approx(150)) and found["B2"] == (0, pytest.approx(350))
+
+
+def test_work_for_the_processor_neither_waits_nor_slows(tmp_path):
+    busy, light, queued = loads(tmp_path, ("A", 100, True), ("B", 30, False), ("B", 50, True))
+    found = named(forecast([busy], [light, queued], {"A": 100}, 1, 2.0))
+    assert found == {"A1": (0, 100), "B2": (0, 30), "B3": (100, 150)}
+
+
+def test_only_steps_marked_so_use_the_card():
+    uses = {s.name for s in song.KNOWN_STAGES.values() if s.gpu}
+    assert uses == {
+        "separate", "lead_rhythm", "rhythm", "notes_mix", "notes_lineup", "notes_shifted", "notes_stems", "drum_hits",
+    }  # fmt: skip
+    assert Way().device == "cuda"

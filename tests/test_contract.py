@@ -27,7 +27,7 @@ from music_maker.stages.parts import OPERATIONS
 from music_maker.stems import STEMS
 from music_maker.studio import computer
 from music_maker.studio.app import create_app
-from music_maker.studio.jobs import STATES, Job
+from music_maker.studio.queue import STATES, Job
 from test_export import needs_node
 
 NAMES = REPO / "web" / "src" / "contract.ts"
@@ -65,7 +65,11 @@ def plain(value, key: str = ""):
     if isinstance(value, list):
         short = key in ("notes", "owners", "beats", "barTimes", "marks", "candidates", "bars", "points")
         return [plain(v) for v in (value[:LONG] if short else value)]
-    if key in ("size", "secondsLeft") or (key == "seconds" and value):
+    if (
+        key in ("size", "secondsLeft", "startsAt", "endsAt")
+        and value is not None
+        or (key == "seconds" and value)
+    ):
         return 1
     if key in ("created",) and value:
         return "2026-01-01T00:00:00+00:00"
@@ -93,7 +97,7 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
 
     found = {"newSong": ("Song", ask(here))}
     song.to_run(project).run()
-    app.state.jobs._jobs[project.root] = Job(
+    app.state.queue._runs[project.root] = Job(
         project, state="waiting", device="cuda", seconds={"separate": 1.5}
     )
     found["askedSong"] = ("Song", ask(here))
@@ -101,7 +105,7 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
     settings.configure(project, auto=True, lead_rhythm=True, harmony=True)
     song.to_run(project).run(auto=True)
     download = {"name": "Model", "done": 1, "total": None, "checking": False}
-    app.state.jobs._jobs[project.root] = Job(
+    app.state.queue._runs[project.root] = Job(
         project,
         state="running",
         stage="techniques",
@@ -110,7 +114,7 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
         download=download,
     )
     found["song"] = ("Song", ask(here))
-    app.state.jobs.forget(project)
+    app.state.queue.forget(project)
     found["songs"] = ("Song[]", ask("/api/songs"))
     found["computer"] = ("Computer", ask("/api/computer"))
     found["kinds"] = ("Kinds", ask("/api/kinds"))

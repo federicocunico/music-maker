@@ -20,6 +20,10 @@ The people: one admin, who owns the computer, and a few colleagues who are trust
 
 `make server` starts two uvicorn servers in one event loop, on ports 4310 and 4320, both on `127.0.0.1` (in the container on all of its own addresses, published by compose to `127.0.0.1` alone). Each wraps the same app in a small `Door` that writes `scope["music_maker.door"]`. The app reads that and nothing else: no header, host name or client address decides who is the admin. An app made for the server treats a request without a door as remote.
 
+The door alone is one typing mistake away from the internet (`tailscale funnel 4310`), so the local door also keeps the check `make studio` has, that `Host` is this computer, and refuses any request with `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded` or `Tailscale-Funnel-Request`. Both listen on `127.0.0.1`; another address is accepted only inside the container.
+
+Two uvicorn servers would each start and end the app, and the second would take Ctrl+C from the first: restoring the queue twice and stopping the workers while one door still answers. So both run with `lifespan="off"` and no signal handlers; `serve` enters the app's lifespan once, one handler stops both, and the queue closes after both have stopped. A port that is taken stops the start.
+
 Alternatives: one port and a rule on the client's address, which is wrong as soon as anything forwards requests, and Funnel makes every request come from `127.0.0.1`; two processes, which would need to share the queue and the updates.
 
 ### Who is asking is decided in one place
@@ -30,11 +34,13 @@ A dependency `viewer(request)` gives `Viewer(name, admin, remote, library)`: the
 
 ### Accounts: Python's own scrypt, sessions on the server
 
-- Passwords: `hashlib.scrypt` with n=2^15, r=8, p=1, a salt of 16 bytes, compared with `hmac.compare_digest`; at most two at a time, so that sign-ins cannot take the processor from the runs. A name that does not exist costs the same hash.
+- Passwords: `hashlib.scrypt` with n=2^15, r=8, p=1, a salt of 16 bytes, `maxmem` 64 MiB, compared with `hmac.compare_digest`; at most two at a time, so that sign-ins cannot take the processor from the runs, and nobody guesses faster than about 7 a second. A name that does not exist costs the same hash.
 - Sessions: 32 random bytes in a cookie `__Host-session` (HttpOnly, Secure, SameSite=Strict, Path=/); the server keeps only their SHA-256, with the user, when it was made and last used. Not a signed token: signing out, disabling and deleting must work at once.
 - Invitations: 32 random bytes in the fragment of the address (`#/invite/...`), which browsers do not send, so that it is in no log; kept as a SHA-256 with the user and the time.
-- Failures are counted by name and address. Funnel gives the address in `X-Forwarded-For`, which it writes itself; IPv6 counts by its first 64 bits. The table holds the latest 10,000 pairs. An account cannot be locked for its owner by a stranger, which a lock by name alone would allow.
-- Changing requests also need `Origin` equal to the `Host` they were sent to, and `Sec-Fetch-Site` not `cross-site`. Answers carry a content security policy (`default-src 'self'`, `frame-ancestors 'none'`, and what the player and alphaTab need), `nosniff`, no referrer, and `no-store` for `/api`.
+- Names are lowercased before any use, and match `[a-z0-9][a-z0-9-]{0,30}[a-z0-9]`: they are folders, and `Marta` and `marta` are one folder on Windows.
+- An invitation is used up under the lock before the password is hashed, which takes a quarter of a second.
+- Failures are counted by name and address, and by address alone. Funnel gives the address in `X-Forwarded-For`, which it writes itself; IPv6 counts by its first 64 bits. What is not locked is forgotten after a day, or when the table holds 10,000 entries; what is locked stays until its time. There is no limit on failures from everywhere together: a stranger could then lock everyone out with one attempt every two seconds.
+- Changing requests also need `Origin` equal to the `Host` they were sent to, and `Sec-Fetch-Site` only `same-origin` or `none`, since another computer of the tailnet may count as the same site. Answers carry `nosniff`, no referrer, `no-store` for `/api`, and this content security policy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` (alphaTab writes a `<style>` and plays from blob addresses). A browser test fails on any violation.
 
 Alternatives: Tailscale's own identity, which needs every colleague in the tailnet (6 at most, and an app to install); a library for accounts, which brings a database and e-mail for one page of code.
 
@@ -42,7 +48,9 @@ Alternatives: Tailscale's own identity, which needs every colleague in the tailn
 
 `accounts.json`, `sessions.json`, `queue.json`, `settings.json` (places, address, space), `log.jsonl`, and `users/<name>/` with each user's songs as in a workspace of their own. A name with a dot is not listed as a song by the code that exists, so `make studio` does not see it. On Linux the folder is readable by its owner only. The admin's library is the workspace itself, so the admin's songs are the ones already there.
 
-Files and `write_json`, as everywhere in the project: a few users, a few writes an hour, one process. A lock file stops a second server, or a studio, on the same workspace.
+Each file is a `Kept` (`storage.py`): read once, then kept in memory, which is the truth, and changed and written whole under one lock. Reading and writing the files from many threads, as the stages do from one, fails on Windows with `PermissionError` (seen in a test). When a session was last used is written at most every 5 minutes.
+
+One process at a time: the server holds an operating-system lock on `.server/lock`, which a crash releases, and which does not reach from the container to Windows, where the port that is taken says the same. The commands that change what the server keeps (`server-password`) refuse while it runs. `funnel on` runs on Windows, also when the server is in the container, so it gives the address to the running server through the local door.
 
 ### One queue, with rules given to it
 
@@ -51,23 +59,23 @@ Files and `write_json`, as everywhere in the project: a few users, a few writes 
 | | `make studio` | `make server` |
 |---|---|---|
 | places | 1 | 1 or 2, by the admin |
-| bars again | at once, as today | take a place |
+| bars again | at once, as today, but in a process of their own | take a place |
 | memory | not looked at, as today | must be enough |
 | kept on the disk | no | yes |
 
-Which job is next is one pure function, `next_job(waiting, last_started)`: the user whose last start is oldest (never started first, then who queued first), then that user's oldest job. The simulation for the expected times calls the same function, so what is promised and what happens cannot differ.
+Which job starts now, if any, is one pure function, `next_start(waiting, busy, places, used, takes_place)`: a job that needs no place, or, while there is a place, the oldest job of the user who used the card least in the last 24 hours. The queue and the simulation for the expected times both call it, so what is promised and what happens cannot drift apart; what cannot be foretold, a pause and memory taken by other programs, the queue adds and the page says. Counting time and not starts is what makes it fair: four bars again take a minute, a song half an hour, and a song that stops at three questions would cost four turns.
 
 Whether a job needs the card is read from the song's own plan: `Pipeline.ahead` gives the steps to do, and `Stage.gpu` says which use the card. A job with none starts at once and takes no place.
 
 ### Room on the card
 
-`room = total - others - own`, from `nvidia-smi` every 5 seconds while something waits. `own` is, for each running job, the larger of what it needs and what it says it holds; `others` is what the card says is used, minus what our jobs say they hold. A run asks for its needs before it has taken them, so two runs cannot both see the same free memory. The needs are the highest peak a worker reported for that mode and models, plus a tenth, and 11 GB before the first one. When nothing of ours runs and the need is more than the card has, the job starts anyway.
+`room = total - others - own`, from `nvidia-smi` every 5 seconds while something waits. `own` is, for each running job, the larger of what it needs and what it says it holds; `others` is what the card says is used, minus what our jobs say they hold. A run asks for its needs before it has taken them, so two runs cannot both see the same free memory. The needs are the highest peak a worker reported for that mode and models, plus a tenth, and 11 GB before the first one. When nothing of ours runs and the need is more than the card has, the job starts anyway, and the admin can start any job that waits for memory. The first job in line is not overtaken by those behind it, which need as much. `mem_limit` in the container, and the check itself, matter on Windows also because the driver silently moves what does not fit to the computer's memory, where a run is many times slower instead of failing.
 
 ### Expected times
 
-`timing.py` becomes an estimator over a list of finished steps in `.timings.json`: step, mode, models, device, length of the song, seconds, and whether another run shared the card. For each step the latest 30 are fitted with `a + b * length`, both at least 0; with fewer than three different lengths, or for steps never run, `a` is 0. Measured times of the old file are not carried over: they mixed models. In a run, the ratio between real and expected time of the finished transcription steps, weighted by their length and pulled towards 1 while little is known, multiplies those still to come, because their time follows the number of notes more than the length (in 24 excerpts r = 0.93 for the mix and the stems, 0.82 and 0.65 for the other two).
+`timing.py` becomes an estimator over a list of finished steps in `.times.json`, one file beside the admin's songs for everyone's: step, mode, models, device, length of the song, seconds, and whether another run shared the card. For each step the latest 30 are fitted with `a + b * length`, both at least 0; with fewer than three different lengths, or for steps never run, `a` is 0. Measured times of the old file are not carried over: they mixed models. In a run, the ratio between real and expected time of the finished transcription steps, weighted by their length and pulled towards 1 while little is known, multiplies those still to come, because their time follows the number of notes more than the length (in 24 excerpts r = 0.93 for the mix and the stems, 0.82 and 0.65 for the other two).
 
-The queue is then played forward: running jobs with what they have left, waiting jobs as `next_job` picks them, two at once as slow as measured. Each run's estimate at its start is kept with its real time, and the admin page shows how many were within 15%. In the two real songs measured, today's estimate was off by 13% and 16%: the target of 9 in 10 is watched, not promised.
+The queue is then played forward: running jobs with what they have left, waiting jobs as `next_start` picks them, two at once as slow as measured. Each run's estimate at its start is kept with its real time, and the admin page shows how many were within 15%. In the two real songs measured, today's estimate was off by 13% and 16%: the target of 9 in 10 is watched, not promised.
 
 ### Sound for remote listening
 
@@ -75,11 +83,15 @@ Opus at 128 kbit/s in WebM, made with ffmpeg the first time it is asked for and 
 
 ### Files from users are hostile
 
-`ffmpeg` recognises formats by content: a playlist named `song.mp3` could make it read files of this computer or call addresses. Both `ffprobe` and `ffmpeg` get a list of allowed formats and only the `file` protocol. Bodies are counted as they arrive. Guitar Pro files are read with limits on the unpacked size. Links are only those of YouTube, as today.
+`ffmpeg` recognises formats by content: a playlist named `song.mp3` could make it read files of this computer or call addresses. Both `ffprobe` and `ffmpeg` get a list of allowed formats and only the `file` protocol. Bodies are counted as they arrive. `ffprobe` says how long a recording is before it is decoded, and `ffmpeg` is told to stop there: ten hours of silence fit in 6 MB and unpack to 6 GB. Guitar Pro files are read with limits on the unpacked size. Links are only those of YouTube, as today. What is being received, and downloads that were prepared, are in `.server/tmp`, emptied at the start; a prepared download is gone after 15 minutes.
+
+### The server's own work is counted
+
+Runs are in the queue, but imports, prepared downloads, Guitar Pro files, compressed sound and waveforms are made by the server, in its 40 threads and its memory. One helper, `studio/turnstile.py`, lets at most 2 of them through at once for each user and 6 in all, without holding a thread while waiting; after 10 seconds the answer is 429. The local door has its own. `ffmpeg`, `ffprobe` and `node` get a time limit, and `node` a memory limit. An account has at most 6 pages listening for live updates; each checks its session at every heartbeat. The remote server answers at most 200 connections, and one that has not sent its request within 20 seconds is closed.
 
 ### Pages
 
-`/api/me` decides between the sign-in page and the studio. New pages: sign-in, invitation, account, admin; a menu with the name in the header. They follow the studio's existing design and start from the design skill. The admin page asks for its data every 3 seconds while it is open. A song's page tells the clock times and, if allowed, sends a browser notification when a question comes or the tab is ready.
+`/api/me` decides between the sign-in page and the studio. New pages: sign-in, invitation, account, admin; a menu with the name in the header. They follow the studio's existing design and start from the design skill. The admin page asks for the card, the memory and the queue every 3 seconds while it is open, and for the space, which means walking every folder, every minute. A song's page tells the clock times and, if allowed, sends a browser notification when a question comes or the tab is ready.
 
 ### Going online
 

@@ -55,6 +55,8 @@ class Stage:
     check: Callable[[Any, dict], str | None] | None = None
     # The tab is ready without it.
     optional: bool = False
+    # It runs a model on the graphics card, when there is one.
+    gpu: bool = False
 
     def answer(self, stored: dict[str, Any], proposal: dict) -> tuple[Any, str | None]:
         """The stored answer to this stage's question if it is in force, and why it is not."""
