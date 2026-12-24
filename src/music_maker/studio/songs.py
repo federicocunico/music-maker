@@ -13,25 +13,14 @@ import soundfile as sf
 from .. import checkpoints, song
 from ..pipeline import Decisions
 from ..project import Project
-from ..stages.lead_rhythm import LEAD, RHYTHM
 from ..stages.parts import apply_operations
+from ..stems import STEMS
 from ..storage import read_json
 from ..timing import seconds_left
 from .computer import device
 from .jobs import Jobs
 
 # Stems a listener cares about, and the kind of instrument each one mostly holds.
-STEMS = {
-    "guitar": "guitar",
-    LEAD: "guitar",
-    RHYTHM: "guitar",
-    "bass": "bass",
-    "drums": "drums",
-    "lead_vocals": "voice",
-    "backing_vocals": "backing_voice",
-    "other": "other",
-    "piano": "piano",
-}
 
 
 def stage_rows(project: Project) -> list[tuple[str, bool]]:
@@ -124,8 +113,15 @@ def stems(project: Project) -> list[dict]:
     if folder and (folder / "stems.json").exists():
         found |= read_json(folder / "stems.json")["stems"]
     return [
-        {"id": name, "kind": kind, "seconds": found[name]["seconds"], "active": found[name]["active"]}
-        for name, kind in STEMS.items()
+        {
+            "id": name,
+            "kind": stem.kind,
+            "name": stem.name,
+            "part_of": stem.part_of,
+            "seconds": found[name]["seconds"],
+            "active": found[name]["active"],
+        }
+        for name, stem in STEMS.items()
         if name in found
     ]
 
@@ -157,8 +153,10 @@ def audio_file(project: Project, name: str) -> Path | None:
     """The mix or one stem. Only known names are accepted, never a path."""
     if name == "mix":
         return project.mix
-    folder = split_folder(project) if name in (LEAD, RHYTHM) else project.stage_dir("separate")
-    if name not in STEMS or folder is None:
+    if name not in STEMS:
+        return None
+    folder = split_folder(project) if STEMS[name].part_of else project.stage_dir("separate")
+    if folder is None:
         return None
     file = folder / f"{name}.wav"
     return file if file.exists() else None

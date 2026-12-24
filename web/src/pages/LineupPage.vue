@@ -62,7 +62,7 @@ function ask(part: { id: string; kind: string }): Ask | null {
         };
     }
     const echo = part.id === "backing_voice";
-    const trace = part.id === "lead_guitar" ? "A solo seems to be apart from the rhythm guitar (experimental). Is it?" : "This may be only a trace of the other instruments.";
+    const trace = props.song.stems?.find((s) => s.id === part.id)?.part_of ? "A solo seems to be apart from the rhythm guitar (experimental). Is it?" : "This may be only a trace of the other instruments.";
     return {
         text: echo ? "This may be a second singer, or only the echo of the first." : trace,
         options: [

@@ -6,11 +6,19 @@ Lets the user take the separated instruments of a song out of the studio, to pra
 ## Requirements
 
 ### Requirement: Choose what to download
-Once a song is separated, the studio SHALL offer one download button that opens a dialog with a checkbox for each instrument shown for that song, and a choice between a mix and separate tracks, each explained.
+Once a song is separated, the studio SHALL offer one download button that opens a dialog with a checkbox for each instrument shown for that song, and a choice between a mix and separate tracks, each explained. The exception is a guitar split into lead and rhythm, which the dialog SHALL offer only once: as the two parts, or as the whole guitar.
 
 #### Scenario: Dialog opens
 - **WHEN** the user opens the dialog
 - **THEN** every listed instrument is ticked and neither choice is selected
+
+#### Scenario: Lead and rhythm both heard
+- **WHEN** the song has both a lead guitar and a rhythm guitar shown
+- **THEN** the dialog lists Lead guitar and Rhythm guitar, and not Guitar
+
+#### Scenario: Only one of the two heard
+- **WHEN** the song was split but only one of the lead and rhythm guitar is shown
+- **THEN** the dialog lists Guitar, and neither Lead guitar nor Rhythm guitar
 
 #### Scenario: All at once
 - **WHEN** the user presses "Select all" or "Deselect all"
@@ -60,3 +68,21 @@ After the user asks for a download, the dialog SHALL show a progress bar that ad
 #### Scenario: Failure
 - **WHEN** an instrument cannot be encoded
 - **THEN** the dialog says why and the user receives no incomplete file
+
+### Requirement: The page and the dialog list the same instruments
+The separated instruments listed on the song's page SHALL be the ones the download dialog offers.
+
+#### Scenario: Lead and rhythm both heard
+- **WHEN** the song has both a lead guitar and a rhythm guitar shown
+- **THEN** the page lists Lead guitar and Rhythm guitar, and not Guitar
+
+### Requirement: Nothing ticked is left out
+Every instrument the user ticks SHALL be in the downloaded file, the lead and rhythm guitar included.
+
+#### Scenario: The two guitar parts as tracks
+- **WHEN** Lead guitar and Rhythm guitar are ticked and separate tracks are chosen
+- **THEN** the zip holds one MP3 for each, named Lead guitar and Rhythm guitar
+
+#### Scenario: The two guitar parts as a mix
+- **WHEN** only Lead guitar and Rhythm guitar are ticked and the mix is chosen
+- **THEN** one MP3 holds both parts

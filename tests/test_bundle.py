@@ -41,6 +41,18 @@ def song(studio, tmp_path, workspace):  # noqa: F811
     return name
 
 
+def split(songs_folder, song):
+    """The same song with its guitar apart into lead and rhythm."""
+    project = Project(songs_folder / song)
+    write_json(project.root / "settings.json", {"lead_rhythm": True})
+    out = project.stage_dir("lead_rhythm")
+    stems = {}
+    for name, pitch in (("lead_guitar", 440), ("rhythm_guitar", 110)):
+        write_audio(out / f"{name}.wav", tone(pitch, 0.3), RATE)
+        stems[name] = {"active": True, "seconds": SECONDS, "ranges": []}
+    write_json(out / "stems.json", {"stems": stems})
+
+
 def prepare(studio, song, kind, stems):  # noqa: F811
     answer = studio.post(f"/api/songs/{song}/downloads", json={"kind": kind, "stems": stems})
     assert answer.status_code == 200, answer.text
@@ -86,6 +98,24 @@ def test_the_mix_holds_the_chosen_instruments_only(studio, song, workspace, tmp_
     audio = decoded(answer.content, tmp_path)
     assert pitches(audio) == {110, 440}
     assert abs(np.abs(audio).max() - 0.6) < 0.08  # added at their own volume
+    assert not left_over(workspace)
+
+
+def test_an_unknown_instrument_is_refused_not_skipped(studio, song, workspace):  # noqa: F811
+    with pytest.raises(bundle.Failed, match="kazoo"):
+        bundle.make(Project(workspace / song), "tracks", ["bass", "kazoo"], lambda f: None, threading.Event())
+    assert not left_over(workspace)
+
+
+def test_lead_and_rhythm_come_as_tracks_and_as_a_mix(studio, song, workspace, tmp_path):  # noqa: F811
+    split(workspace, song)
+    parts = ["lead_guitar", "rhythm_guitar"]
+    lines = prepare(studio, song, "tracks", parts)
+    with zipfile.ZipFile(io.BytesIO(studio.get(lines[-1]["file"]).content)) as z:
+        assert z.namelist() == ["Lead guitar.mp3", "Rhythm guitar.mp3"]
+        assert pitches(decoded(z.read("Lead guitar.mp3"), tmp_path)) == {440}
+    lines = prepare(studio, song, "mix", parts)
+    assert pitches(decoded(studio.get(lines[-1]["file"]).content, tmp_path)) == {110, 440}
     assert not left_over(workspace)
 
 

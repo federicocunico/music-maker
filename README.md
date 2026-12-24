@@ -111,7 +111,7 @@ The studio runs in your browser and only on your computer. It takes a song throu
 
 1. **Lineup.** Listen to each separated instrument and correct the list.
 2. **Rhythm.** Hear a click over the song. Move the bar lines, or halve or double the speed, until the click is right.
-3. **Listen.** The song is transcribed. You can close the page; the work goes on. The separated instruments can be heard from any place, and **Download** takes them out as MP3: the ones you tick, mixed into one file (for instance everything but the guitar, to play along) or one file each in a zip.
+3. **Listen.** The song is transcribed. You can close the page; the work goes on. The separated instruments can be heard from any place, and **Download** takes them out as MP3: the ones you tick, mixed into one file (for instance everything but the guitar, to play along) or one file each in a zip. For a song with lead and rhythm guitar apart, the page and the download list those two instead of the whole guitar.
 4. **Parts.** Hear the passages that could belong to two instruments, and choose who plays them.
 5. **Tab.** Compare the tab with the recording, settle the doubtful notes, edit, and export.
 

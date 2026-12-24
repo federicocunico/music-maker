@@ -14,8 +14,8 @@ const song = {
     confirmed: [],
     job: null,
     stems: [
-        { id: "bass", kind: "bass", active: true },
-        { id: "drums", kind: "drums", active: true },
+        { id: "bass", kind: "bass", name: "Bass", part_of: null, active: true },
+        { id: "drums", kind: "drums", name: "Drums", part_of: null, active: true },
     ],
 } as unknown as Song;
 
@@ -91,6 +91,32 @@ describe("downloading the instruments", () => {
         await open();
         expect(inputs("checkbox").map((c) => c.checked)).toEqual([true, true]);
         expect(inputs("radio").map((r) => r.checked)).toEqual([false, false]);
+    });
+
+    const split = (...parts: string[]) => {
+        page.unmount();
+        const stems = ["guitar", ...parts, "bass"].map((id) => {
+            const part_of = parts.includes(id) ? "guitar" : null;
+            return { id, kind: id === "bass" ? "bass" : "guitar", name: id, part_of, active: true };
+        });
+        page = createApp(ListenPage, { song: { ...song, stems } });
+        page.provide(playerKey, shallowRef(player as unknown as Player));
+        page.mount(box.lastElementChild!);
+    };
+    const listed = () => inputs("checkbox").map((c) => c.value);
+
+    test.each([
+        ["without the split", [], ["guitar", "bass"]],
+        ["with both parts", ["lead_guitar", "rhythm_guitar"], ["lead_guitar", "rhythm_guitar", "bass"]],
+        ["with only the rhythm heard", ["rhythm_guitar"], ["guitar", "bass"]],
+        ["with only the lead heard", ["lead_guitar"], ["guitar", "bass"]],
+    ])("the guitar is shown and offered once, %s", async (_name, parts, offered) => {
+        split(...parts);
+        const rows = [...box.querySelectorAll(".stems .name")].map((n) => n.textContent);
+        expect(rows).toEqual(offered);
+        await open();
+        expect(listed()).toEqual(offered);
+        expect(inputs("checkbox").every((c) => c.checked)).toBe(true);
     });
 
     test("the ticked ones are asked for as chosen, with a bar, then fetched", async () => {
