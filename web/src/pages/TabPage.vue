@@ -149,7 +149,7 @@ function leave() {
 // --- saving and exporting ---
 
 const busy = ref<"save" | "export" | null>(null);
-const exported = ref<{ folder: string; files: string[] } | null>(null);
+const exported = ref<{ folder: string | null; files: string[] } | null>(null);
 
 
 async function store(): Promise<void> {
@@ -543,7 +543,8 @@ onUnmounted(() => {
             </template>
         </ModalDialog>
         <ModalDialog v-if="exported" title="The tab is exported" @close="exported = null">
-            <p>The files are in <span class="mono folder">{{ exported.folder }}</span></p>
+            <p v-if="exported.folder">The files are in <span class="mono folder">{{ exported.folder }}</span></p>
+            <p v-else>Choose what to download:</p>
             <ul class="stack">
                 <li v-for="f in exported.files" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
             </ul>

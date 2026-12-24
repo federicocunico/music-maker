@@ -34,8 +34,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libgomp1 libsamplerate0 libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home app \
-    && install -d -o app -g app /models /app /app/workspace /app/data \
-    && chmod 777 /home/app /models
+    && install -d -o app -g app /models /signin /app /app/workspace /app/data \
+    && chmod 777 /home/app /models /signin
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # Linked, so that a change above does not write these several GB again.
 COPY --link --from=packages /opt/venv /opt/venv
@@ -50,16 +50,17 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv --mount=type=cache,targe
 COPY exporter exporter
 COPY --from=pages /app/exporter/node_modules exporter/node_modules
 COPY --from=pages /app/web/dist web/dist
-# /models, HOME and the Numba cache must be writable for whichever user runs the container.
+# /models, /signin, HOME and the Numba cache must be writable for whichever user runs the container.
 ENV PATH=/opt/venv/bin:$PATH \
     HOME=/home/app \
     NUMBA_CACHE_DIR=/tmp/numba \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/models/huggingface \
+    HF_TOKEN_PATH=/signin/token \
     MUSIC_MAKER_MODELS=/models/music-maker \
     MUSIC_MAKER_WORKSPACE=/app/workspace
 USER app
-EXPOSE 4310
+EXPOSE 4310 4320
 ENTRYPOINT ["music-maker"]
 CMD ["--help"]
 

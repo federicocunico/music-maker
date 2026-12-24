@@ -7,6 +7,7 @@ import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import SongStrip from "../components/SongStrip.vue";
 import StemWave from "../components/StemWave.vue";
+import { askToTell, notices } from "../notice.ts";
 import { usePlayer } from "../playback/key.ts";
 import { useSolo } from "../playback/solo.ts";
 
@@ -106,7 +107,14 @@ const stop = () => act(() => api.stop(props.song.id));
                 :done="active && stage ? job!.fraction : undefined"
             />
             <p v-if="active && timesOf(song)">{{ timesOf(song) }}.</p>
-            <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
+            <template v-if="active">
+                <p class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
+                <div v-if="notices === 'ask'" class="row small">
+                    <button type="button" class="button" @click="askToTell">Tell me when it needs me</button>
+                    <span class="soft">Your browser will notify you while the studio stays open in it.</span>
+                </div>
+                <p v-else-if="notices === 'on'" class="small soft">Your browser will notify you when it needs you or is ready, while this page stays open.</p>
+            </template>
             <div v-else class="row">
                 <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">
                     {{ song.waiting ? "Answer" : "Open the tab" }}

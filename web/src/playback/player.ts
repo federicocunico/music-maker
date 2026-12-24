@@ -4,7 +4,7 @@
  */
 import { reactive } from "vue";
 import type { Samples } from "./mixer.ts";
-import { RATE, readWav } from "./wav.ts";
+import { RATE, readCompressed, readWav } from "./wav.ts";
 import workletUrl from "./worklet.ts?worker&url";
 
 export interface PlayerState {
@@ -15,6 +15,14 @@ export interface PlayerState {
     loop: { start: number; end: number } | null;
     loading: string[];
     error: string | null;
+}
+
+async function get(url: string): Promise<ArrayBuffer> {
+    const answer = await fetch(url);
+    if (!answer.ok) {
+        throw new Error("This recording could not be read.");
+    }
+    return answer.arrayBuffer();
 }
 
 export class Player {
@@ -88,15 +96,12 @@ export class Player {
 
     // --- sources ---
 
-    /** A file that is fetched the first time it is heard. */
-    file(id: string, url: string): void {
+    /** A file that is fetched the first time it is heard: the `compressed` one if it is given and plays. */
+    file(id: string, url: string, compressed?: string): void {
         if (!this.makers.has(id)) {
             this.make(id, async () => {
-                const answer = await fetch(url);
-                if (!answer.ok) {
-                    throw new Error("This recording could not be read.");
-                }
-                return readWav(await answer.arrayBuffer());
+                const small = compressed && (await get(compressed).then(readCompressed).catch(() => null));
+                return small || readWav(await get(url));
             });
         }
     }

@@ -4,7 +4,10 @@ import { api, type Computer, type Mode, type RunOptions, type Song, type Voicing
 import { clock, count, downloadState, go, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
+import TopBar from "../components/TopBar.vue";
 import WaveForm from "../components/WaveForm.vue";
+import { tellAbout } from "../notice.ts";
+import { me } from "../who.ts";
 
 const songs = ref<Song[] | null>(null);
 const computer = ref<Computer | null>(null);
@@ -23,6 +26,7 @@ const error = ref("");
 async function refresh() {
     try {
         songs.value = await api.songs();
+        songs.value.forEach(tellAbout);
     } catch (e) {
         error.value = (e as Error).message;
     }
@@ -163,10 +167,7 @@ function share(song: Song): number | null {
 
 <template>
     <div class="page">
-        <header>
-            <h1>Music Maker</h1>
-            <span class="soft small">Running on this computer only</span>
-        </header>
+        <TopBar />
         <main>
             <section aria-label="New song" class="new">
                 <div class="sources">
@@ -240,7 +241,7 @@ function share(song: Song): number | null {
                     <p v-if="onCpu" role="status" class="notice">
                         No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
                         {{ roughly(180 * computer!.lengths.quality) }}, or {{ roughly(180 * computer!.lengths.fast) }} as a quick draft.
-                        <code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.
+                        <template v-if="!me.remote"><code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.</template>
                     </p>
                     <div class="row">
                         <!-- The tooltip is on the wrapper: a disabled button shows none of its own. -->
@@ -293,7 +294,7 @@ function share(song: Song): number | null {
         </main>
         <ModalDialog v-if="doomed" :title="`Delete “${doomed.title}”?`" @close="ask(null)">
             <p>
-                This removes from this computer its recording, the separated instruments, your answers, the saved versions
+                This removes its recording, the separated instruments, your answers, the saved versions
                 and the exported tabs. It cannot be undone.
             </p>
             <p v-if="refusal" role="alert" class="small">{{ refusal }}</p>
@@ -306,13 +307,6 @@ function share(song: Song): number | null {
 </template>
 
 <style scoped>
-header {
-    padding: 20px 28px;
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-    border-bottom: 1px solid var(--line);
-}
 main {
     width: 100%;
     max-width: 1320px;

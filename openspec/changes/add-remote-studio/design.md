@@ -18,7 +18,7 @@ The people: one admin, who owns the computer, and a few colleagues who are trust
 
 ### Two servers around one app, and the door is not something a request can claim
 
-`make server` starts two uvicorn servers in one event loop, on ports 4310 and 4320, both on `127.0.0.1` (in the container on all of its own addresses, published by compose to `127.0.0.1` alone). Each wraps the same app in a small `Door` that writes `scope["music_maker.door"]`. The app reads that and nothing else: no header, host name or client address decides who is the admin. An app made for the server treats a request without a door as remote.
+`make server` starts two uvicorn servers in one event loop, on ports 4310 and 4320, both on `127.0.0.1` (in the container on all of its own addresses, published by compose to `127.0.0.1` alone). Each wraps the same app in a small `Door` that writes `scope["music_maker.remote"]`. The app reads that and nothing else: no header, host name or client address decides who is the admin. An app made for the server treats a request without a door as remote.
 
 The door alone is one typing mistake away from the internet (`tailscale funnel 4310`), so the local door also keeps the check `make studio` has, that `Host` is this computer, and refuses any request with `X-Forwarded-For`, `X-Forwarded-Host`, `Forwarded` or `Tailscale-Funnel-Request`. Both listen on `127.0.0.1`; another address is accepted only inside the container.
 
@@ -79,19 +79,23 @@ The queue is then played forward: running jobs with what they have left, waiting
 
 ### Sound for remote listening
 
-Opus at 128 kbit/s in WebM, made with ffmpeg the first time it is asked for and kept in `stages/listening`, so it goes with the intermediate results. The page asks for `?compressed`, decodes with an `OfflineAudioContext` at 44.1 kHz and hands the player the same 16-bit samples as a WAV would; if that fails, it asks for the WAV. The mix needs 1 MB per minute instead of 10.
+Opus at 128 kbit/s in WebM, made with ffmpeg the first time it is asked for and kept in `stages/listening`, so it goes with the intermediate results. The page asks for `/listen/<stem>` in place of `/audio/<stem>`, decodes with an `OfflineAudioContext` at 44.1 kHz and hands the player the same 16-bit samples as a WAV would; if that fails, it asks for the WAV. The mix needs 1 MB per minute instead of 10.
 
 ### Files from users are hostile
 
-`ffmpeg` recognises formats by content: a playlist named `song.mp3` could make it read files of this computer or call addresses. Both `ffprobe` and `ffmpeg` get a list of allowed formats and only the `file` protocol. Bodies are counted as they arrive. `ffprobe` says how long a recording is before it is decoded, and `ffmpeg` is told to stop there: ten hours of silence fit in 6 MB and unpack to 6 GB. Guitar Pro files are read with limits on the unpacked size. Links are only those of YouTube, as today. What is being received, and downloads that were prepared, are in `.server/tmp`, emptied at the start; a prepared download is gone after 15 minutes.
+`ffmpeg` recognises formats by content: a playlist named `song.mp3` could make it read files of this computer or call addresses. Both `ffprobe` and `ffmpeg` get a list of allowed formats and only the `file` protocol. Bodies are counted as they arrive. `ffprobe` says how long a recording is before it is decoded, and `ffmpeg` is told to stop there: ten hours of silence fit in 6 MB and unpack to 6 GB. Guitar Pro files are read with limits on the unpacked size. Links are only those of YouTube, as today. What is being received, and downloads that were prepared, are in temporary folders of the user's library, on the same disk as the song they become, and emptied at the server's start; a prepared download is gone after 15 minutes.
 
 ### The server's own work is counted
 
-Runs are in the queue, but imports, prepared downloads, Guitar Pro files, compressed sound and waveforms are made by the server, in its 40 threads and its memory. One helper, `studio/turnstile.py`, lets at most 2 of them through at once for each user and 6 in all, without holding a thread while waiting; after 10 seconds the answer is 429. The local door has its own. `ffmpeg`, `ffprobe` and `node` get a time limit, and `node` a memory limit. An account has at most 6 pages listening for live updates; each checks its session at every heartbeat. The remote server answers at most 200 connections, and one that has not sent its request within 20 seconds is closed.
+Runs are in the queue, but imports, prepared downloads, Guitar Pro files, compressed sound and waveforms are made by the server, in its 40 threads and its memory. One helper, `studio/turnstile.py`, lets at most 2 of them through at once for each user and 6 in all, without holding a thread while waiting; after 10 seconds, or 90 for sound, which a page asks for all together, the answer is 429. The local door does not count. `ffmpeg`, `ffprobe` and `node` get a time limit, and `node` a memory limit. An account has at most 6 pages listening for live updates; each checks its session at every heartbeat. The remote server answers at most 200 connections, and one that has not sent its request within 20 seconds is closed.
 
 ### Pages
 
 `/api/me` decides between the sign-in page and the studio. New pages: sign-in, invitation, account, admin; a menu with the name in the header. They follow the studio's existing design and start from the design skill. The admin page asks for the card, the memory and the queue every 3 seconds while it is open, and for the space, which means walking every folder, every minute. A song's page tells the clock times and, if allowed, sends a browser notification when a question comes or the tab is ready.
+
+### The container
+
+A service of its own in `compose.yaml`, which a plain `docker compose up` does not start. It works on files that others send, so it has no added rights, a memory limit, and no sign-in to Hugging Face: that is in a volume of its own, which only the studio's container gets. A main model that is not there yet comes from its authors' other copy.
 
 ### Going online
 

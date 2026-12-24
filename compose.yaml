@@ -17,12 +17,43 @@ services:
       HF_TOKEN: # passed on only when it is set on this computer
     volumes:
       - "${MM_MODELS:-models}:/models"
+      - signin:/signin
       - "${MM_WORKSPACE:-./workspace}:/app/workspace"
       - ./data:/app/data:ro
     ports:
       - "127.0.0.1:${MM_PORT:-4310}:4310"
     command: [studio, --no-browser]
 
+  # The studio for other people too: make docker-server. Only a tunnel, such as
+  # Tailscale Funnel, brings them to the second port. It works on files that other
+  # people send, so it does not get the sign-in to Hugging Face.
+  server:
+    profiles: [server] # not started by a plain "docker compose up"
+    image: music-maker:local
+    init: true
+    user: "${MM_USER:-1000:1000}"
+    environment:
+      MUSIC_MAKER_HOST: 0.0.0.0 # inside the container; see ports
+      MUSIC_MAKER_SHOWN_WORKSPACE: "${MM_WORKSPACE:-${MM_HERE:-}workspace}"
+    volumes:
+      - "${MM_MODELS:-models}:/models"
+      - "${MM_WORKSPACE:-./workspace}:/app/workspace"
+    ports:
+      - "127.0.0.1:${MM_PORT:-4310}:4310" # the admin, on this computer
+      - "127.0.0.1:${MM_REMOTE_PORT:-4320}:4320" # everyone else, through the tunnel
+    command: [server, --no-browser]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: "${MM_MEMORY:-14g}"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:4310/api/me', timeout=5)"]
+      interval: 60s
+      start_period: 60s
+      start_interval: 1s
+
 volumes:
   models:
     name: music-maker-models
+  signin: # to Hugging Face
+    name: music-maker-signin

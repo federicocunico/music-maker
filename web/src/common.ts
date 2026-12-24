@@ -45,10 +45,13 @@ export function roughly(seconds: number): string {
     return minutes === 1 ? "about 1 minute" : `about ${minutes} minutes`;
 }
 
+/** Memory is counted in units of 2^30 bytes. */
+export const MEMORY = 2 ** 30;
+
 /** What a queued run waits for. */
 export function waitsFor(waits: Waits | null, before = 0, after: string | null = null): string {
     if (waits?.for === "memory") {
-        const gb = (bytes: number) => Math.round(bytes / 2 ** 30);
+        const gb = (bytes: number) => Math.round(bytes / MEMORY);
         return `Waiting for graphics memory: ${gb(waits.free)} GB free, ${gb(waits.needed)} GB needed`;
     }
     if (waits?.for === "paused") {
@@ -93,6 +96,19 @@ export function count(n: number, one: string, many = `${one}s`): string {
     return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Bytes, as disks are sold, or with ``one`` 2^30, as memory is; MB below one GB. */
+export function gigabytes(bytes: number, one = 1e9): string {
+    const gb = bytes / one;
+    return gb >= 1 ? `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB` : bytes ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : "0 MB";
+}
+
+/** Seconds since 1970, by the clock; with the day when it is not today. */
+export function moment(seconds: number): string {
+    const when = new Date(1000 * seconds);
+    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export const pitchName = (pitch: number): string => NAMES[pitch % 12];
 
@@ -100,13 +116,23 @@ export const pitchName = (pitch: number): string => NAMES[pitch % 12];
 
 export type Step = Checkpoint | "listen" | "tab";
 export interface Route {
+    page: "songs" | "song" | "account" | "admin" | "invite";
     song: string | null;
     step: Step | null;
+    /** Of an invitation. It comes after the #, which is never sent, so no log holds it. */
+    secret: string | null;
 }
 
 function read(): Route {
-    const [, kind, song, step] = location.hash.split("/");
-    return { song: kind === "song" && song ? decodeURIComponent(song) : null, step: (step as Step) || null };
+    const [, kind, name, step] = location.hash.split("/");
+    const nothing = { song: null, step: null, secret: null };
+    if (kind === "song" && name) {
+        return { ...nothing, page: "song", song: decodeURIComponent(name), step: (step as Step) || null };
+    }
+    if (kind === "invite" && name) {
+        return { ...nothing, page: "invite", secret: name };
+    }
+    return { ...nothing, page: kind === "account" || kind === "admin" ? kind : "songs" };
 }
 
 export const route = ref<Route>(read());
@@ -116,7 +142,8 @@ export const guard = { leave: null as (() => boolean) | null };
 let current = location.hash;
 window.addEventListener("hashchange", () => {
     const next = read();
-    if (guard.leave && (next.song !== route.value.song || next.step !== route.value.step) && !guard.leave()) {
+    const { page, song, step } = route.value;
+    if (guard.leave && (next.page !== page || next.song !== song || next.step !== step) && !guard.leave()) {
         history.replaceState(null, "", current || "#/");
         return;
     }

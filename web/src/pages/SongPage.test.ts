@@ -3,7 +3,7 @@ import { createApp, nextTick } from "vue";
 import { api, type Song } from "../api.ts";
 import SongPage from "./SongPage.vue";
 
-vi.mock("../api.ts", () => ({ api: { song: vi.fn(), audioUrl: () => "" }, watch: () => () => {} }));
+vi.mock("../api.ts", () => ({ api: { song: vi.fn(), audioUrl: () => "" }, watch: vi.fn(() => () => {}) }));
 vi.mock("../playback/player.ts", () => ({
     Player: class {
         file() {}
@@ -62,5 +62,27 @@ describe("the steps of a song", () => {
         await open(null, "lineup", true);
         expect(steps()).toEqual(before);
         expect(box.querySelector("[aria-current]")!.textContent!.trim()).toBe("Lineup");
+    });
+});
+
+describe("a run that stops while its page is open", () => {
+    test("shows the next question, also when it was never seen at work", async () => {
+        const at = (waiting: string) => ({ id: "tune", title: "Tune", url: null, duration: 10, stages: [{ name: "lineup", done: true }, { name: "rhythm", done: true }], ready: false, waiting, confirmed: [], job: { state: "waiting" } });
+        let told: (songs: "all") => void = () => {};
+        const { watch } = await import("../api.ts");
+        vi.mocked(watch).mockImplementation((changed) => {
+            told = changed as typeof told;
+            return () => {};
+        });
+        vi.mocked(api.song).mockResolvedValue(at("lineup") as unknown as Song);
+        location.hash = "#/song/tune/listen";
+        app = createApp(SongPage, { id: "tune", step: "listen" });
+        app.mount(box.appendChild(document.createElement("div")));
+        await new Promise((done) => setTimeout(done));
+        expect(location.hash).toBe("#/song/tune/listen"); // it was opened on purpose
+        vi.mocked(api.song).mockResolvedValue(at("rhythm") as unknown as Song);
+        told("all");
+        await new Promise((done) => setTimeout(done));
+        expect(location.hash).toBe("#/song/tune/rhythm");
     });
 });

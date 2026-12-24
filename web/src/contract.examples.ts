@@ -1,6 +1,6 @@
 // Written by `python tests/test_contract.py` from the server's code. Do not edit.
 
-import type { AnswerView, Computer, Consequences, Kinds, LineupValue, PartsValue, Question, ReferenceInfo, RhythmValue, ScoreInfo, Song, Version } from "./api.ts";
+import type { Accuracy, AdminState, AnswerView, Computer, Consequences, Invited, Kinds, LineupValue, LogEntry, Me, PartsValue, People, Question, ReferenceInfo, RhythmValue, RunLog, ScoreInfo, Song, Version } from "./api.ts";
 
 export const newSong = {
     "id": "tune",
@@ -1412,3 +1412,155 @@ export const references = [
         "count": 182
     }
 ] satisfies ReferenceInfo[];
+
+export const nobody = {
+    "server": true,
+    "remote": true,
+    "name": null,
+    "admin": false
+} satisfies Me;
+
+export const theAdmin = {
+    "server": true,
+    "remote": false,
+    "name": "admin",
+    "admin": true
+} satisfies Me;
+
+export const invited = {
+    "link": "https://studio.example.ts.net/#/invite/x",
+    "secret": "x"
+} satisfies Invited;
+
+export const adminState = {
+    "card": {
+        "name": "NVIDIA GeForce RTX 3090",
+        "total": 1,
+        "used": 9663676416,
+        "busy": 40
+    },
+    "memory": {
+        "used": 8589934592,
+        "total": 1
+    },
+    "processor": 10,
+    "places": 1,
+    "choices": [
+        1,
+        2
+    ],
+    "paused": true,
+    "queue": [
+        {
+            "number": 1,
+            "user": "marta",
+            "song": "tune",
+            "title": "Tune",
+            "bars": null,
+            "job": {
+                "state": "queued",
+                "waits": {
+                    "for": "paused"
+                },
+                "stage": null,
+                "fraction": 0.0,
+                "message": "",
+                "error": null,
+                "seconds": {},
+                "device": null,
+                "download": null
+            },
+            "step": null,
+            "startsAt": 1,
+            "endsAt": 1
+        }
+    ]
+} satisfies AdminState;
+
+export const accuracy = {
+    "latest": [
+        {
+            "user": "marta",
+            "song": "tune",
+            "ended": 1,
+            "expected": 100,
+            "took": 110,
+            "right": true
+        }
+    ],
+    "right": 1,
+    "all": 1
+} satisfies Accuracy;
+
+export const people = {
+    "disk": {
+        "free": 1,
+        "total": 1,
+        "floor": 5000000000
+    },
+    "models": 1,
+    "address": "https://studio.example.ts.net",
+    "adminFromElsewhere": true,
+    "people": [
+        {
+            "name": "admin",
+            "disabled": false,
+            "made": 1,
+            "seen": null,
+            "space": 20000000000,
+            "active": true,
+            "invited": null,
+            "songs": [],
+            "size": 1,
+            "results": 0
+        },
+        {
+            "name": "marta",
+            "disabled": false,
+            "made": 1,
+            "seen": 1,
+            "space": 20000000000,
+            "active": true,
+            "invited": null,
+            "songs": [
+                {
+                    "id": "tune",
+                    "title": "Tune",
+                    "size": 1,
+                    "results": 0,
+                    "changed": 1,
+                    "failed": false,
+                    "busy": false
+                }
+            ],
+            "size": 1,
+            "results": 0
+        }
+    ]
+} satisfies People;
+
+export const log = [
+    {
+        "time": 1,
+        "who": "marta",
+        "what": "accepted the invitation",
+        "about": "from testclient"
+    },
+    {
+        "time": 1,
+        "who": "admin",
+        "what": "added",
+        "about": "marta"
+    },
+    {
+        "time": 1,
+        "who": "admin",
+        "what": "set the address",
+        "about": "studio.example.ts.net"
+    }
+] satisfies LogEntry[];
+
+export const runLog = {
+    "error": null,
+    "lines": []
+} satisfies RunLog;

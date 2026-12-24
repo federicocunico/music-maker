@@ -12,6 +12,7 @@ and let the type check say what the pages have to follow.
 import json
 import re
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,9 @@ from music_maker.stages.parts import OPERATIONS
 from music_maker.stems import STEMS
 from music_maker.studio import computer
 from music_maker.studio.app import create_app
+from music_maker.studio.door import Door
 from music_maker.studio.queue import STATES, Job
+from music_maker.studio.server import Server
 from test_export import needs_node
 
 NAMES = REPO / "web" / "src" / "contract.ts"
@@ -44,6 +47,9 @@ LISTS = {
 }
 # Lists shortened in the examples: their items are alike.
 LONG = 2
+
+
+TIMES = ("secondsLeft", "startsAt", "endsAt", "made", "seen", "invited", "changed", "ended", "time")
 
 
 def literal(value) -> str:
@@ -66,7 +72,7 @@ def plain(value, key: str = ""):
         short = key in ("notes", "owners", "beats", "barTimes", "marks", "candidates", "bars", "points")
         return [plain(v) for v in (value[:LONG] if short else value)]
     if (
-        key in ("size", "secondsLeft", "startsAt", "endsAt")
+        key in ("size", "models", "free", "total", *TIMES)
         and value is not None
         or (key == "seconds" and value)
     ):
@@ -134,6 +140,47 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
     )
     assert marked.status_code == 200, marked.text
     found["references"] = ("ReferenceInfo[]", ask(f"{here}/references"))
+    return found | of_the_server(folder / "server", folder / "Tune.wav", patch)
+
+
+def of_the_server(workspace: Path, file: Path, patch) -> dict[str, tuple[str, object]]:
+    """What only a server with accounts answers."""
+    card, busy = computer.Card("NVIDIA GeForce RTX 3090", 24 << 30, 9 << 30, 40), computer.Processor
+    patch(computer, "card", lambda: card)
+    patch(computer, "memory", lambda: (8 << 30, 32 << 30))
+    patch(busy, "busy", lambda self: 10)
+    server = Server(workspace)
+    server.accounts.set_admin_password("a password for tests")
+    app = create_app(workspace, server=server)
+    home = TestClient(Door(app, remote=False), base_url="http://localhost")
+    away = TestClient(Door(app, remote=True), base_url="https://studio.example.ts.net")
+    away.headers["Origin"] = "https://studio.example.ts.net"
+
+    def ask(client: TestClient, path: str, method: str = "GET", **body):
+        answer = client.request(method, path, **({"json": body} if body else {}))
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    found = {"nobody": ("Me", ask(away, "/api/me")), "theAdmin": ("Me", ask(home, "/api/me"))}
+    ask(home, "/api/admin/address", "PUT", address="https://studio.example.ts.net")
+    invited = ask(home, "/api/admin/users", "POST", name="marta")
+    ask(away, "/api/invitation", "POST", secret=invited["secret"], password="a password for tests")
+    found["invited"] = ("Invited", {"link": "https://studio.example.ts.net/#/invite/x", "secret": "x"})
+    assert invited.keys() == found["invited"][1].keys()
+    project = import_song(file, server.library("marta"))
+    server.rules.set(paused=True)
+    queue = app.state.queue
+    queue.run(project, "marta")
+    while not queue.of(project).waits:
+        time.sleep(0.01)
+    found["adminState"] = ("AdminState", ask(home, "/api/admin/state"))
+    queue.stop(queue.of(project))
+    done = Job(project, "marta", state="finished", expected=100.0, took=110.0)
+    server.rules.over(done)
+    found["accuracy"] = ("Accuracy", ask(home, "/api/admin/accuracy"))
+    found["people"] = ("People", ask(home, "/api/admin/people"))
+    found["log"] = ("LogEntry[]", ask(home, "/api/admin/log"))
+    found["runLog"] = ("RunLog", ask(home, f"/api/admin/songs/marta/{project.name}/log"))
     return found
 
 

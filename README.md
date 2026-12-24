@@ -98,9 +98,9 @@ The first command builds the container (about 4 GB of downloads). The second sig
 Good to know:
 
 - Songs and tabs are in `workspace/`, as without Docker. Do not work on one song in both at the same time.
-- Models and the sign-in are in the Docker volume `music-maker-models`; `docker compose down` keeps them. To put them elsewhere, write a file named `.env` in this folder, for example with `MM_MODELS=D:/music-maker-models`. `MM_WORKSPACE` moves the songs and `MM_PORT` changes the port.
+- Models are in the Docker volume `music-maker-models` and the sign-in in `music-maker-signin`; `docker compose down` keeps them. To put the models elsewhere, write a file named `.env` in this folder, for example with `MM_MODELS=D:/music-maker-models`. `MM_WORKSPACE` moves the songs and `MM_PORT` changes the port.
 - WSL2 takes half of the computer's memory unless `.wslconfig` says otherwise. If it is too little, `make docker-doctor` says what to write there.
-- Only this computer can open the studio.
+- Only this computer can open the studio. To let other people in, see [For other people](#for-other-people).
 - Do not publish the image: some packages in it may not be redistributed.
 
 ## The studio
@@ -126,6 +126,55 @@ On the tab screen:
 **Delete**, beside a song in the list, removes its recording and everything made from it, after asking. A song being processed has to be stopped first.
 
 You can change the answer to any step later. The studio first tells you what has to be done again.
+
+## For other people
+
+The studio can also run as a server on this computer. Colleagues you invite open a web page, sign in, make tabs with your graphics card and download them. They install nothing, and see only their own songs. Everything else in this README stays as it is: `make studio` is still for you alone, on this computer.
+
+**1. Start it.** The container is the better choice, because it works on files that other people send. It starts again by itself when Docker starts:
+
+```
+make docker-setup
+make docker-models
+make docker-server
+```
+
+The first start asks for the admin's password, which is kept only as a hash. Without Docker, `make server` does the same in this terminal until Ctrl+C. Then http://127.0.0.1:4310 is the studio with an *Admin* page, open to whoever uses this computer.
+
+**2. Put it on the internet.** [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) gives this computer a public `https` address, for free and without a domain or changes to the router. Install [Tailscale](https://tailscale.com/download) on this computer only, sign in, then:
+
+```
+make funnel-on
+```
+
+The first time it shows a page of Tailscale where you allow Funnel; allow it and run the command again. It prints the address, such as `https://my-pc.tail1234.ts.net`, which may take ten minutes to answer. `make funnel-off` takes the server off the internet; the studio goes on here.
+
+**3. Invite people.** On the *Admin* page, write a name and send the link it gives you, privately: whoever opens it first chooses the password. It works once, for 48 hours. Someone who forgets the password gets a new link.
+
+What to expect:
+
+- **Queue.** One song at a time uses the graphics card. The next to start belongs to whoever used the card least in the last 24 hours, you included. A song also waits while other programs fill the card's memory. The queue is still there after a restart; a song that was running goes on from its last finished step.
+- **Times.** Each song says when it starts and when it is ready. The times are learned from the songs done on this computer, and *Admin* shows how many were right within 15%.
+- **Questions.** A song that stops to ask gives up its place, and is queued again when its owner answers. The browser can notify them while the page is open.
+- **Space.** Each person has 20 GB, which you can change. A song of four minutes takes 500 to 800 MB, most of it intermediate results that *Admin* can free. With less than 5 GB left on the disk nothing new is accepted.
+- **Admin from elsewhere.** The admin can sign in through the public address only with a password of at least 12 characters. A shorter one works on this computer alone.
+- **Sleep.** The computer must stay on: turn off its sleep in the power settings.
+
+What is free, and its limits: Tailscale's Personal plan is free for non-commercial use. Funnel is in beta, and its bandwidth limits are not published; recordings are heard compressed, so a song takes a few MB. The names of public addresses are listed openly, so strangers will find yours. They see a sign-in page and nothing else: there is no way to register, and wrong passwords are slowed down and then locked out for a while. Turn Funnel off when you do not need it.
+
+You decide who may use the models and what they put in: [the terms](#terms) and the rights to the music apply to everyone you invite.
+
+| With make | Without make | |
+| --- | --- | --- |
+| `make docker-server` | `docker compose run --rm server server-password --missing`, then `docker compose up --detach --wait server` | Start the server in a container |
+| `make docker-server-stop` | `docker compose stop server` | Stop it |
+| `make docker-server-password` | `docker compose run --rm server server-password` | Change the admin's password, with the server stopped |
+| `make server` | `uv run music-maker server` | Start the server without Docker |
+| `make server-password` | `uv run music-maker server-password` | Change the admin's password, with the server closed |
+| `make funnel-on` | `uv run music-maker funnel on` | Put the server on the internet |
+| `make funnel-off` | `uv run music-maker funnel off` | Take it off |
+
+If you have only Docker, and not uv, run `tailscale funnel --bg 4320` yourself and write the address under *Address* on the *Admin* page. Always 4320, never 4310: 4310 is the admin's door, and refuses visitors from elsewhere. In `.env`, `MM_REMOTE_PORT` changes the port of the server for others and `MM_MEMORY` the memory the container may use (14 GB).
 
 ## In the terminal
 

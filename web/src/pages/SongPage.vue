@@ -9,6 +9,8 @@ import LineupPage from "./LineupPage.vue";
 import ListenPage from "./ListenPage.vue";
 import PartsPage from "./PartsPage.vue";
 import RhythmPage from "./RhythmPage.vue";
+import { tellAbout } from "../notice.ts";
+import { me } from "../who.ts";
 
 const TabPage = defineAsyncComponent(() => import("./TabPage.vue"));
 const STEPS: { id: Step; name: string }[] = [
@@ -28,9 +30,10 @@ provide(playerKey, player);
 function take(next: Song) {
     const before = song.value;
     song.value = next;
+    tellAbout(next);
     player.value ??= new Player(next.duration);
     for (const stem of ["mix", ...(next.stems ?? []).map((s) => s.id)]) {
-        player.value.file(stem, api.audioUrl(next.id, stem));
+        player.value.file(stem, api.audioUrl(next.id, stem), me.value.remote ? api.listenUrl(next.id, stem) : undefined);
     }
     // The run just stopped for a question or finished: show it. A quick one may go from one question
     // to the next without being seen at work.

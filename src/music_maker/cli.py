@@ -500,12 +500,16 @@ def server(
 
 
 @app.command("server-password")
-def server_password() -> None:
+def server_password(
+    missing: Annotated[bool, typer.Option("--missing", help="Only if there is none yet.")] = False,
+) -> None:
     """Set the admin's password. The server must be closed."""
     from .studio.accounts import ADMIN, LONG, Accounts, Refused
     from .studio.serve import StudioError, alone
     from .studio.server import FOLDER, Log
 
+    if missing and Accounts(workspace_dir() / FOLDER).admin_is_set():
+        return
     if not interactive():
         raise fail("Run this in a terminal: the password is typed, never given on the command line.")
     try:

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ..config import models_dir
 from ..project import Project
+from ..song import KNOWN_STAGES
 from ..storage import folder_size, remove_tree
 from . import computer
 from .accounts import ADMIN
@@ -87,6 +88,7 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
                     "title": job.project.info["title"],
                     "bars": [job.bars["first"], job.bars["last"]] if job.bars else None,
                     "job": job.as_json(),
+                    "step": KNOWN_STAGES[job.stage].title if job.stage in KNOWN_STAGES else None,
                     "startsAt": round(now + turn.starts),
                     "endsAt": round(now + turn.ends),
                 }

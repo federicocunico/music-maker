@@ -32,6 +32,20 @@ export function readWav(file: ArrayBuffer): Samples {
     throw new Error("This recording has no sound.");
 }
 
+/** Read a compressed recording as the browser plays it, into the same samples as its WAV. */
+export async function readCompressed(file: ArrayBuffer): Promise<Samples> {
+    const sound = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(file);
+    const [left, right] = [0, sound.numberOfChannels - 1].map((channel) => {
+        const heard = sound.getChannelData(channel);
+        const samples = new Int16Array(heard.length);
+        for (let i = 0; i < heard.length; i++) {
+            samples[i] = Math.max(-32768, Math.min(32767, Math.round(heard[i] * 32768)));
+        }
+        return samples;
+    });
+    return { left, right };
+}
+
 /** A short tone on every beat, higher on the first beat of a bar. */
 export function clickTrack(beats: number[], first: (beat: number) => boolean, seconds: number): Samples {
     const left = new Int16Array(Math.ceil(seconds * RATE));

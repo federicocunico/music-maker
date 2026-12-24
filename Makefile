@@ -15,7 +15,7 @@ comma := ,
 GPU ?=
 DOCKER ?=
 DOCKER_TARGETS = docker-setup docker-login docker-doctor docker-models docker-studio docker-run docker-auto \
-	docker-dev docker-test
+	docker-dev docker-test docker-server docker-server-stop docker-server-password
 ifneq ($(filter 1,$(DOCKER))$(filter docker-%,$(MAKECMDGOALS)),)
 ifeq ($(GPU),)
 GPU := $(if $(findstring nvidia.com/gpu,$(shell docker info --format "{{json .DiscoveredDevices}}")),1,0)
@@ -29,10 +29,11 @@ endif
 endif
 COMPOSE = docker compose -f compose.yaml $(if $(filter 1,$(GPU)),-f compose.gpu.yaml)
 IN_CONTAINER = $(COMPOSE) run --rm app
+IN_SERVER = $(COMPOSE) run --rm server
 
 .DEFAULT_GOAL := help
 .PHONY: help setup doctor models studio run auto status evaluate test test-browser lint clean dev installer \
-	$(DOCKER_TARGETS)
+	server server-password funnel-on funnel-off $(DOCKER_TARGETS)
 
 # $(info) is part of make, so help works without any shell.
 help:
@@ -50,6 +51,13 @@ help:
 	$(info make installer             make the Windows installer$(comma) in installer/)
 	$(info make lint                  check the code style)
 	$(info make clean                 delete intermediate results$(comma) never songs or tabs)
+	$(info )
+	$(info For other people too$(comma) who sign in from their browser. See "For other people" in the README:)
+	$(info make docker-server        start the server in a container$(comma) which starts again with the computer)
+	$(info make docker-server-stop   stop it)
+	$(info make server               the same without Docker$(comma) until Ctrl+C)
+	$(info make funnel-on            put it on the internet with Tailscale; make funnel-off takes it off)
+	$(info make server-password      change the admin's password$(comma) with the server closed; also docker-server-password)
 	$(info )
 	$(info With Docker instead of uv$(comma) Node and ffmpeg. DOCKER=1 also works: make dev DOCKER=1. GPU=0 uses the CPU:)
 	$(info make docker-setup          build the container)
@@ -71,6 +79,8 @@ dev: docker-dev
 run: docker-run
 auto: docker-auto
 test: docker-test
+server: docker-server
+server-password: docker-server-password
 else
 setup:
 	uv sync
@@ -90,6 +100,13 @@ studio:
 dev:
 	$(MM) studio --dev
 
+server:
+	$(MM) server-password --missing
+	$(MM) server
+
+server-password:
+	$(MM) server-password
+
 run:
 	$(NEED_SONG)$(MM) run "$(SONG)" $(OPTIONS)
 
@@ -100,6 +117,12 @@ test:
 	uv run pytest -q
 	npm test --prefix web
 endif
+
+funnel-on:
+	$(MM) funnel on
+
+funnel-off:
+	$(MM) funnel off
 
 status:
 	$(MM) status
@@ -143,6 +166,17 @@ docker-run:
 
 docker-auto:
 	$(NEED_SONG)$(IN_CONTAINER) run "$(SONG)" $(OPTIONS) --auto
+
+docker-server:
+	$(IN_SERVER) server-password --missing
+	$(COMPOSE) up --detach --wait server
+	$(info The server is at http://127.0.0.1:$(or $(MM_PORT),4310), as the admin. make funnel-on puts it on the internet.)
+
+docker-server-stop:
+	$(COMPOSE) stop server
+
+docker-server-password:
+	$(IN_SERVER) server-password
 
 docker-dev:
 	$(COMPOSE) -f compose.dev.yaml up --build --watch

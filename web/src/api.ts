@@ -1,6 +1,9 @@
 /** The studio server. Every function fails with a message that can be shown.
  * The types say what it answers; contract.examples.ts holds real answers against them. */
 import type { CHECKPOINTS, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
+import { lost, type Me, me } from "./who.ts";
+
+export type { Me } from "./who.ts";
 
 export interface Stage {
     name: string;
@@ -273,8 +276,6 @@ export interface SyncPoint {
     millisecondOffset: number;
 }
 
-const LOST = "The studio is not running. Start it again with make studio, then reload this page.";
-
 async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     let answer: Response;
     try {
@@ -284,9 +285,12 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
             body: body === undefined ? undefined : JSON.stringify(body),
         });
     } catch {
-        throw new Error(LOST);
+        throw new Error(lost());
     }
     const data = await answer.json().catch(() => null);
+    if (answer.status === 401) {
+        me.value = { ...me.value, name: null, admin: false }; // the session is over: App.vue asks to sign in
+    }
     if (!answer.ok) {
         throw new Error(typeof data?.detail === "string" ? data.detail : "The studio could not do this.");
     }
@@ -331,7 +335,7 @@ async function inLines<T extends object>(
         signal,
     }).catch(() => null);
     if (!answer) {
-        throw new Error(LOST);
+        throw new Error(lost());
     }
     if (!answer.ok || !answer.body) {
         const data = await answer.json().catch(() => null);
@@ -342,7 +346,7 @@ async function inLines<T extends object>(
     for (;;) {
         const part = await reader.read().catch(() => null);
         if (!part || part.done) {
-            throw new Error(LOST);
+            throw new Error(lost());
         }
         const lines = (rest + part.value).split("\n");
         rest = lines.pop()!; // a part that arrives may end inside a line
@@ -359,7 +363,124 @@ async function inLines<T extends object>(
     }
 }
 
+// --- what the admin sees ---
+
+export interface AdminState {
+    card: { name: string; total: number; used: number; busy: number } | null;
+    memory: { used: number; total: number };
+    processor: number;
+    /** Runs at once, and the numbers that may be chosen. */
+    places: number;
+    choices: number[];
+    paused: boolean;
+    queue: QueuedRun[];
+}
+
+export interface QueuedRun {
+    number: number;
+    user: string;
+    song: string;
+    title: string;
+    bars: [number, number] | null;
+    job: Job;
+    /** What it does now, in words. */
+    step: string | null;
+    startsAt: number;
+    endsAt: number;
+}
+
+export interface People {
+    disk: { free: number; total: number; floor: number };
+    models: number;
+    address: string | null;
+    /** Whether the admin's password is long enough to be used from elsewhere. */
+    adminFromElsewhere: boolean;
+    people: Person[];
+}
+
+export interface Person {
+    name: string;
+    disabled: boolean;
+    /** Has a password. */
+    active: boolean;
+    /** Times are seconds since 1970. */
+    made: number;
+    seen: number | null;
+    /** Until when the invitation works. */
+    invited: number | null;
+    /** Bytes the songs may take. */
+    space: number;
+    size: number;
+    results: number;
+    songs: PersonSong[];
+}
+
+export interface PersonSong {
+    id: string;
+    title: string;
+    size: number;
+    /** Of which intermediate results. */
+    results: number;
+    changed: number;
+    failed: boolean;
+    busy: boolean;
+}
+
+export interface Invited {
+    /** Null while the server has no address. */
+    link: string | null;
+    secret: string;
+}
+
+export interface Accuracy {
+    latest: { user: string; song: string; ended: number; expected: number; took: number; right: boolean }[];
+    right: number;
+    all: number;
+}
+
+export interface LogEntry {
+    time: number;
+    who: string;
+    what: string;
+    about: string;
+}
+
+export interface RunLog {
+    error: string | null;
+    lines: string[];
+}
+
+const person = (name: string) => `/admin/users/${encodeURIComponent(name)}`;
+const theirs = (owner: string, song: string) => `/admin/songs/${encodeURIComponent(owner)}/${encodeURIComponent(song)}`;
+
+export const admin = {
+    state: () => call<AdminState>("/admin/state"),
+    people: () => call<People>("/admin/people"),
+    accuracy: () => call<Accuracy>("/admin/accuracy"),
+    log: () => call<LogEntry[]>("/admin/log"),
+    queue: (change: { places?: number; paused?: boolean }) => call<unknown>("/admin/queue", "POST", change),
+    stop: (run: number) => call<unknown>(`/admin/jobs/${run}/stop`, "POST"),
+    startAnyway: (run: number) => call<unknown>(`/admin/jobs/${run}/start`, "POST"),
+    setAddress: (address: string) => call<{ address: string }>("/admin/address", "PUT", { address }),
+    add: (name: string) => call<Invited>("/admin/users", "POST", { name }),
+    invite: (name: string) => call<Invited>(`${person(name)}/invitation`, "POST"),
+    change: (name: string, change: { disabled?: boolean; space?: number }) => call<unknown>(person(name), "PATCH", change),
+    remove: (name: string) => call<unknown>(person(name), "DELETE"),
+    removeSong: (owner: string, song: string) => call<unknown>(theirs(owner, song), "DELETE"),
+    freeSong: (owner: string, song: string) => call<unknown>(`${theirs(owner, song)}/results`, "DELETE"),
+    runLog: (owner: string, song: string) => call<RunLog>(`${theirs(owner, song)}/log`),
+};
+
 export const api = {
+    me: () => call<Me>("/me"),
+    signIn: (name: string, password: string) => call<{ name: string }>("/session", "POST", { name, password }),
+    signOut: () => call<unknown>("/session", "DELETE"),
+    signOutEverywhere: () => call<unknown>("/sessions", "DELETE"),
+    /** Whom an invitation is for. */
+    invited: (secret: string) => call<{ name: string }>("/invitation", "POST", { secret }),
+    accept: (secret: string, password: string) => call<{ name: string }>("/invitation", "POST", { secret, password }),
+    changePassword: (current: string, password: string) => call<unknown>("/password", "PUT", { current, new: password }),
+
     songs: () => call<Song[]>("/songs"),
     song: (id: string) => call<Song>(at(id)),
     kinds: () => call<Kinds>("/kinds"),
@@ -375,6 +496,8 @@ export const api = {
         }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,
+    /** The same recording compressed, to listen to from elsewhere. */
+    listenUrl: (id: string, stem: string) => `/api${at(id)}/listen/${stem}`,
     peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>
         call<number[]>(`${at(id)}/peaks/${stem}?points=${points}&start=${start}${end === undefined ? "" : `&end=${end}`}`),
 
@@ -392,7 +515,7 @@ export const api = {
     save: (id: string, body: { gp: string; score: string; sync: SyncPoint[]; review: Review }) =>
         call<{ id: string }>(`${at(id)}/versions`, "POST", body),
     export: (id: string, version: string) =>
-        call<{ folder: string; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
+        call<{ folder: string | null; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
     references: (id: string) => call<ReferenceInfo[]>(`${at(id)}/references`),
     markReference: (id: string, body: { gp: string; barTimes: number[]; kinds: string[]; first: number; last: number; tracks: string[] }) =>
         call<ReferenceInfo>(`${at(id)}/references`, "POST", body),
@@ -446,7 +569,7 @@ export const api = {
             const request = new XMLHttpRequest();
             request.open("POST", `/api/songs?filename=${encodeURIComponent(file.name)}`);
             request.upload.onprogress = (e) => progress(e.loaded / e.total);
-            request.onerror = () => reject(new Error(LOST));
+            request.onerror = () => reject(new Error(lost()));
             request.onload = () => {
                 const data = JSON.parse(request.responseText || "null");
                 if (request.status === 200) {
@@ -462,15 +585,31 @@ export const api = {
 
 /** Calls back with the songs that changed, and after a lost connection returns. */
 export function watch(changed: (songs: string[] | "all") => void): () => void {
-    const events = new EventSource("/api/events");
+    let events: EventSource;
     let lost = false;
-    events.onmessage = (e) => changed(JSON.parse(e.data));
-    events.onerror = () => (lost = true);
-    events.onopen = () => {
-        if (lost) {
-            lost = false;
-            changed("all");
-        }
+    let again = 0;
+    function open() {
+        events = new EventSource("/api/events");
+        events.onmessage = (e) => changed(JSON.parse(e.data));
+        events.onerror = () => {
+            lost = true;
+            // The browser tries again by itself, but not after a refusal: the session may be over.
+            if (events.readyState === EventSource.CLOSED) {
+                api.me().then((now) => (me.value = now), () => {});
+                clearTimeout(again);
+                again = window.setTimeout(open, 5000);
+            }
+        };
+        events.onopen = () => {
+            if (lost) {
+                lost = false;
+                changed("all");
+            }
+        };
+    }
+    open();
+    return () => {
+        clearTimeout(again);
+        events.close();
     };
-    return () => events.close();
 }
