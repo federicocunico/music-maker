@@ -23,9 +23,17 @@ from music_maker.studio.accounts import Accounts
 from music_maker.studio.serve import PAGES, StudioError, alone, serve_everyone
 from music_maker.studio.server import Server
 from test_cli import call
+from test_export import needs_node
 
 needs_pages = pytest.mark.skipif(not (PAGES / "index.html").exists(), reason="the pages are not built")
 HERE = Path(__file__).parent
+
+
+def until(condition, seconds):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.5)
 
 
 def free_port() -> int:
@@ -202,6 +210,91 @@ def test_one_user_cannot_take_the_server_from_the_others(running, tmp_path):
         assert time.monotonic() - began < 5
         said = {a.result() for a in asked}
     assert said == {200, 429}
+
+
+@needs_node
+@needs_pages
+def test_bars_asked_again_leave_the_queue_with_the_page(running, tmp_path):
+    marta = running.session("marta")
+    for name in ("Tune", "Slow"):
+        sound = (tmp_path / f"{name}.wav").read_bytes()
+        path = f"/api/songs?filename={name}.wav"
+        assert running.ask(path, "POST", None, running.away, marta, sound)[0] == 200
+    running.ask("/api/songs/tune/run", "POST", {"auto": True}, running.away, marta)
+    until(
+        lambda: json.loads(running.ask("/api/songs/tune", port=running.away, headers=marta)[1])["ready"], 60
+    )
+    running.ask("/api/songs/slow/run", "POST", {"auto": True}, running.away, marta)
+
+    def queue():
+        found = json.loads(running.ask("/api/admin/state")[1])["queue"]
+        return [(j["song"], j["bars"], j["job"]["state"]) for j in found]
+
+    until(lambda: queue() == [("slow", None, "running")], 20)
+    page = http.client.HTTPConnection("127.0.0.1", running.away, timeout=30)
+    body = json.dumps({"first": 0, "last": 1, "source": "mix", "kinds": ["bass"]})
+    origin = {"Origin": f"http://127.0.0.1:{running.away}", "Content-Type": "application/json"}
+    page.request("POST", "/api/songs/tune/retry", body, {**marta, **origin})
+    answer = page.getresponse()
+    assert answer.status == 200 and json.loads(answer.readline())["job"]["state"] == "queued"
+    until(lambda: ("tune", [0, 1], "queued") in queue(), 5)
+    answer.close()
+    page.close()
+    until(lambda: queue() == [("slow", None, "running")], 10)
+
+
+def held(port: int, request: bytes) -> socket.socket:
+    """A connection that asks this much, and reads nothing."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+    s.connect(("127.0.0.1", port))
+    s.sendall(request)
+    return s
+
+
+def ended(s: socket.socket) -> bool:
+    s.settimeout(10)
+    try:
+        while s.recv(1 << 16):
+            pass
+    except TimeoutError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+@needs_pages
+def test_connections_on_which_nothing_moves_are_ended(running):
+    page = max(PAGES.rglob("*.js"), key=lambda f: f.stat().st_size).relative_to(PAGES).as_posix()
+    host = f"Host: 127.0.0.1:{running.away}\r\n".encode()
+    whole = b"GET /" + page.encode() + b" HTTP/1.1\r\n" + host
+    begun = [held(running.away, b"GET / HTTP/1.1\r\nHost") for _ in range(100)]
+    unread = [held(running.away, whole + b"\r\n") for _ in range(100)]
+    try:
+        until(lambda: running.ask("/", port=running.away)[0] == 200, 60)
+        assert ended(begun[0])
+    finally:
+        for s in begun + unread:
+            s.close()
+
+
+@needs_pages
+def test_sign_ins_that_are_never_sent_do_not_keep_others_waiting(running):
+    head = f"POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:{running.away}\r\n"
+    head += f"Origin: http://127.0.0.1:{running.away}\r\nContent-Length: 60\r\n"
+    waiting = [
+        held(running.away, f"{head}X-Forwarded-For: 203.0.113.{n}\r\n\r\n".encode()) for n in range(16)
+    ]
+    try:
+        time.sleep(0.5)
+        began = time.monotonic()
+        assert running.ask("/api/me", port=running.away)[0] == 200
+        assert time.monotonic() - began < 2
+        assert all(ended(s) for s in waiting[:3])
+    finally:
+        for s in waiting:
+            s.close()
 
 
 @needs_pages

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import uuid
@@ -15,7 +16,7 @@ KIND = "audio/webm"
 
 
 class NotCompressed(Exception):
-    """The page asks for the original instead."""
+    """The computer cannot do it, for any recording."""
 
 
 def compressed(project: Project, name: str) -> Path | None:
@@ -36,8 +37,14 @@ def compressed(project: Project, name: str) -> Path | None:
         if made.returncode:
             raise NotCompressed("This recording could not be compressed.")
         for old in folder.glob(f"{name}-*.webm"):
-            old.unlink(missing_ok=True)
-        os.replace(tmp, target)
+            if old != target:
+                with contextlib.suppress(PermissionError):  # it is still being sent
+                    old.unlink(missing_ok=True)
+        try:
+            os.replace(tmp, target)
+        except PermissionError:
+            if not target.exists():  # else someone asked for the same meanwhile, and is getting it
+                raise
     except (OSError, subprocess.TimeoutExpired):
         raise NotCompressed("This recording could not be compressed.") from None
     finally:

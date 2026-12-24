@@ -6,6 +6,7 @@ import { clock, count, downloadState, gigabytes, MEMORY, moment, waitsFor } from
 import MeterBar from "../components/MeterBar.vue";
 import ModalDialog from "../components/ModalDialog.vue";
 import TopBar from "../components/TopBar.vue";
+import { ADMIN, CLOSE_PERCENT, INVITATION_HOURS, LONG_PASSWORD } from "../contract.ts";
 
 const now = ref<AdminState | null>(null);
 const people = ref<People | null>(null);
@@ -88,7 +89,7 @@ function state(p: Person): string {
         return "Disabled";
     }
     if (p.active) {
-        return p.seen ? `Last here ${moment(p.seen)}` : "Never signed in";
+        return p.seen ? `Last signed in ${moment(p.seen)}` : "Never signed in";
     }
     return p.invited ? `Invited, until ${moment(p.invited)}` : "The invitation has expired";
 }
@@ -140,7 +141,7 @@ const askDeleteSong = (p: Person, s: PersonSong) =>
 const askFree = (p: Person, s: PersonSong) =>
     ask({
         title: `Free ${gigabytes(s.results)} of “${s.title}”?`,
-        text: "The recording, the answers, the saved versions and the exported tabs stay. To open the song in the studio again it must be processed again.",
+        text: "The recording, the answers, the saved versions and the exported tabs stay, and the exported tabs can still be downloaded. To open the song in the studio again it must be processed again.",
         button: "Free the space",
         act: () => admin.freeSong(p.name, s.id),
     });
@@ -158,7 +159,6 @@ async function setSpace() {
 const read = (p: Person, s: PersonSong) => act(async () => (reading.value = { ...(await admin.runLog(p.name, s.id)), title: s.title }));
 
 const songsSize = computed(() => people.value?.people.reduce((all, p) => all + p.size, 0) ?? 0);
-const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.value.right) / accuracy.value.all) : 0));
 </script>
 
 <template>
@@ -221,7 +221,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                     <li v-for="run in now.queue" :key="run.number">
                         <div class="wide">
                             <strong>{{ run.title }}</strong>
-                            <span class="soft small">{{ run.user }}<template v-if="run.bars">, bars {{ run.bars[0] }} to {{ run.bars[1] }} again</template></span>
+                            <span class="soft small">{{ run.user }}<template v-if="run.bars">, bars {{ run.bars[0] + 1 }} to {{ run.bars[1] + 1 }} again</template></span>
                         </div>
                         <span class="wide small" :class="{ asks: run.job.waits && run.job.waits.for !== 'place' }">{{ doing(run) }}</span>
                         <span class="times mono">{{ run.job.state === "queued" ? `${moment(run.startsAt)} – ` : "until " }}{{ moment(run.endsAt) }}</span>
@@ -245,7 +245,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                     </form>
                 </div>
                 <p v-if="!people.adminFromElsewhere" class="notice small">
-                    The admin's password has fewer than 12 characters, so the admin can come in on this computer only. For a longer one, close the
+                    The admin's password has fewer than {{ LONG_PASSWORD }} characters, so the admin can come in on this computer only. For a longer one, close the
                     server and run <code>make server-password</code>.
                 </p>
                 <ul class="list">
@@ -256,10 +256,10 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                         </button>
                         <span class="wide small" :class="{ asks: p.disabled || (!p.active && !p.invited) }">{{ state(p) }}</span>
                         <span class="wide small">
-                            <span :class="{ over: p.name !== 'admin' && p.size >= p.space }">{{ gigabytes(p.size) }}<template v-if="p.name !== 'admin'"> of {{ gigabytes(p.space) }}</template></span>
+                            <span :class="{ over: p.over }">{{ gigabytes(p.size) }}<template v-if="p.name !== ADMIN"> of {{ gigabytes(p.space) }}</template></span>
                             <span class="soft">, {{ gigabytes(p.results) }} intermediate</span>
                         </span>
-                        <div v-if="p.name !== 'admin'" class="row">
+                        <div v-if="p.name !== ADMIN" class="row">
                             <button type="button" class="button" :disabled="busy" :aria-label="`New link for ${p.name}`" @click="askInvite(p)">New link</button>
                             <button type="button" class="button" :disabled="busy" :aria-label="`Space of ${p.name}`" @click="askSpace(p)">Space</button>
                             <button type="button" class="button" :disabled="busy" :aria-label="`${p.disabled ? 'Enable' : 'Disable'} ${p.name}`" @click="act(() => admin.change(p.name, { disabled: !p.disabled }))">
@@ -275,6 +275,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                                 <span class="wide small soft">Changed {{ moment(s.changed) }}</span>
                                 <div class="row">
                                     <button v-if="s.failed" type="button" class="button asks" :aria-label="`Why ${s.title} failed`" @click="read(p, s)">Why it failed</button>
+                                    <button v-else-if="s.log" type="button" class="button" :aria-label="`Log of the last run of ${s.title}`" @click="read(p, s)">Last log</button>
                                     <button type="button" class="button" :disabled="busy || s.busy || !s.results" :aria-label="`Free the space of ${s.title}`" @click="askFree(p, s)">Free space</button>
                                     <button type="button" class="button quiet" :disabled="busy" :aria-label="`Delete ${s.title}`" @click="askDeleteSong(p, s)">Delete</button>
                                 </div>
@@ -300,13 +301,17 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                     <h2>Estimates</h2>
                     <p v-if="!accuracy.all" class="soft">Nothing measured yet: the first finished run will show how close its estimate was.</p>
                     <template v-else>
-                        <p><strong class="figure">{{ right }}%</strong> of {{ count(accuracy.all, "run") }} took what was expected, give or take 15%. The aim is 90%.</p>
+                        <p>
+                            <strong class="figure">{{ accuracy.lately }} of {{ accuracy.latest.length }}</strong> took what was expected, give or take
+                            {{ CLOSE_PERCENT }}%. The aim is 9 of 10.
+                            <template v-if="accuracy.all > accuracy.latest.length">Of all the runs so far, {{ accuracy.right }} of {{ accuracy.all }}.</template>
+                        </p>
                         <table class="small">
                             <thead>
                                 <tr><th>Song</th><th>Expected</th><th>Took</th></tr>
                             </thead>
                             <tbody>
-                                <tr v-for="r in accuracy.latest.slice(0, 10)" :key="r.ended + r.song">
+                                <tr v-for="r in accuracy.latest" :key="r.ended + r.song">
                                     <td>{{ r.song }}<span class="soft">, {{ r.user }}</span></td>
                                     <td class="mono">{{ clock(r.expected) }}</td>
                                     <td class="mono" :class="{ asks: !r.right }">{{ clock(r.took) }}</td>
@@ -317,7 +322,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                 </section>
                 <section class="stack">
                     <h2>What happened</h2>
-                    <ol class="log small" tabindex="0" aria-label="The latest 200 entries">
+                    <ol class="log small" tabindex="0" aria-label="The latest entries">
                         <li v-for="(e, n) in log" :key="n">
                             <span class="mono soft">{{ moment(e.time) }}</span>
                             <span><strong>{{ e.who }}</strong> {{ e.what }}<template v-if="e.about">: {{ e.about }}</template></span>
@@ -330,7 +335,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
         <ModalDialog v-if="invited" :title="`Send this link to ${invited.name}`" @close="invited = null">
             <template v-if="invited.link">
                 <input class="field mono" :value="invited.link" readonly aria-label="Invitation link" @focus="($event.target as HTMLInputElement).select()" />
-                <p class="small">It works once, for 48 hours, and is not shown again. Whoever opens it first chooses the password, so send it privately.</p>
+                <p class="small">It works once, for {{ INVITATION_HOURS }} hours, and is not shown again. Whoever opens it first chooses the password, so send it privately.</p>
             </template>
             <p v-else>
                 The account is ready, but the server has no address to make the link with. Set it under Address, then use “New link” beside {{ invited.name }}.
@@ -361,7 +366,7 @@ const right = computed(() => (accuracy.value?.all ? Math.round((100 * accuracy.v
                 <button form="space" class="button primary" :disabled="busy">Save</button>
             </template>
         </ModalDialog>
-        <ModalDialog v-if="reading" :title="`Why “${reading.title}” failed`" @close="reading = null">
+        <ModalDialog v-if="reading" :title="`${reading.error ? 'Why it failed' : 'The last run'}: “${reading.title}”`" @close="reading = null">
             <p v-if="reading.error">{{ reading.error }}</p>
             <pre v-if="reading.lines.length" class="mono" tabindex="0">{{ reading.lines.join("\n") }}</pre>
             <template #actions><button type="button" class="button primary" @click="reading = null">Close</button></template>

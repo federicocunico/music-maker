@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -26,7 +26,16 @@ from ..config import REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
 from ..pipeline import Decisions
-from ..project import AUDIO_SUFFIXES, ImportFailed, Project, import_song, list_projects, remove_deleted
+from ..project import (
+    AUDIO_SUFFIXES,
+    ImportFailed,
+    InUse,
+    Project,
+    file_name,
+    import_song,
+    list_projects,
+    remove_deleted,
+)
 from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
@@ -43,6 +52,8 @@ from .server import Server
 WORKER = (sys.executable, "-m", "music_maker.studio.worker")
 PAGES = REPO / "web" / "dist"
 PAGES_OPEN = 6  # pages of one user that may listen for changes
+BARS_AGAIN = 2  # requests to transcribe bars again that one user may have open
+Seconds = Annotated[float, Query(allow_inf_nan=False)]
 FETCH_WITHIN = 15 * 60  # seconds a prepared download is kept
 UNEXPECTED = "Something went wrong. The admin can read the details."
 log = logging.getLogger(__name__)
@@ -202,6 +213,7 @@ def create_app(
 
     for kind in (
         ImportFailed,
+        InUse,
         EditError,
         review.VersionError,
         ExportFailed,
@@ -318,7 +330,7 @@ def create_app(
     @app.post("/api/songs", dependencies=[Space])
     async def add_song(request: Request, who: Who, filename: str) -> dict:
         """The body is the file itself. Its name only gives the title."""
-        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", Path(filename.replace("\\", "/")).name)
+        name = file_name(filename)
         if Path(name).suffix.lower() not in AUDIO_SUFFIXES:
             raise ImportFailed(
                 f"{name} is not a supported recording. Use {', '.join(sorted(AUDIO_SUFFIXES))}."
@@ -432,7 +444,8 @@ def create_app(
 
     @app.get("/api/songs/{name}")
     def one_song(project: Song, who: Who) -> dict:
-        return {**show(project, who), "stems": songs.stems(project)}
+        exports = sorted(f.name for f in project.exports.glob("*") if f.is_file() and f.name[0] != ".")
+        return {**show(project, who), "stems": songs.stems(project), "exports": exports}
 
     @app.post("/api/songs/{name}/run", dependencies=[Space])
     def run(project: Song, who: Who, options: RunOptions) -> dict:
@@ -496,7 +509,7 @@ def create_app(
         try:
             return recording(request, who, listening.compressed(project, stem), listening.KIND)
         except listening.NotCompressed as e:
-            raise HTTPException(500, str(e)) from None
+            raise HTTPException(501, str(e)) from None  # the page asks for the original instead
 
     def recording(request: Request, who: Viewer, file: Path | None, kind: str) -> Response:
         if file is None:
@@ -549,7 +562,10 @@ def create_app(
                     line["detail"] = UNEXPECTED if job.unexpected else without_folders(line["detail"])
             running.call_soon_threadsafe(lines.put_nowait, line)
 
-        job = await asyncio.to_thread(queue.transcribe, project, body.model_dump(), who.name)
+        most = BARS_AGAIN if who.remote else None
+        job = await asyncio.to_thread(queue.transcribe, project, body.model_dump(), who.name, most)
+        if job is None:
+            raise HTTPException(429, "Other bars of yours are still being transcribed. Wait for them.")
         hearing[job] = tell
         tell(job)  # what happened before anyone listened
 
@@ -560,7 +576,7 @@ def create_app(
         return answer_in_lines(lines, "notes", gone)
 
     @app.get("/api/songs/{name}/peaks/{stem}", dependencies=[Short])
-    def peaks(project: Song, stem: str, start: float = 0, end: float | None = None, points: int = 800):
+    def peaks(project: Song, stem: str, start: Seconds = 0, end: Seconds | None = None, points: int = 800):
         file = songs.audio_file(project, stem)
         if file is None:
             raise HTTPException(404, "This recording does not exist.")
@@ -658,7 +674,7 @@ def create_app(
 
     @app.post("/api/songs/{name}/versions", dependencies=[Space])
     def save(project: Song, body: Version) -> dict:
-        has_tab(project)
+        """Also when the tab it was made from is gone: the page may have been open since before."""
         return {"id": review.save_version(project, body.gp, body.score, body.sync, body.review)}
 
     @app.get("/api/songs/{name}/versions/{version}")
@@ -697,7 +713,7 @@ def create_app(
         """The body is a Guitar Pro file of the song."""
         folder = who.library / f".upload-{uuid.uuid4().hex}"
         folder.mkdir(parents=True)
-        file = folder / re.sub(r"[^A-Za-z0-9 ._()-]", "_", Path(filename.replace("\\", "/")).name)
+        file = folder / file_name(filename)
         try:
             with file.open("wb") as f:
                 async for chunk in request.stream():
@@ -725,7 +741,7 @@ def create_app(
 
     if server:
         app.include_router(account_routes(server))
-        app.include_router(admin_routes(server, queue, remove_song))
+        app.include_router(admin_routes(server, queue, remove_song, announce))
     if pages.is_dir():
         app.mount("/", StaticFiles(directory=pages, html=True))
     return app

@@ -95,7 +95,8 @@ export const newSong = {
     "stopsAt": "lineup",
     "secondsLeft": 1,
     "runProgress": null,
-    "stems": []
+    "stems": [],
+    "exports": []
 } satisfies Song;
 
 export const askedSong = {
@@ -185,6 +186,7 @@ export const askedSong = {
     "doubtful": null,
     "job": {
         "state": "waiting",
+        "active": false,
         "waits": null,
         "stage": null,
         "fraction": 0.0,
@@ -260,7 +262,8 @@ export const askedSong = {
             "seconds": 0,
             "active": false
         }
-    ]
+    ],
+    "exports": []
 } satisfies Song;
 
 export const song = {
@@ -360,6 +363,7 @@ export const song = {
     "doubtful": 2,
     "job": {
         "state": "running",
+        "active": true,
         "waits": null,
         "stage": "techniques",
         "fraction": 0.0,
@@ -456,7 +460,8 @@ export const song = {
             "seconds": 0,
             "active": false
         }
-    ]
+    ],
+    "exports": []
 } satisfies Song;
 
 export const songs = [
@@ -1459,6 +1464,7 @@ export const adminState = {
             "bars": null,
             "job": {
                 "state": "queued",
+                "active": true,
                 "waits": {
                     "for": "paused"
                 },
@@ -1489,7 +1495,8 @@ export const accuracy = {
         }
     ],
     "right": 1,
-    "all": 1
+    "all": 1,
+    "lately": 1
 } satisfies Accuracy;
 
 export const people = {
@@ -1512,6 +1519,7 @@ export const people = {
             "invited": null,
             "songs": [],
             "size": 1,
+            "over": false,
             "results": 0
         },
         {
@@ -1530,10 +1538,12 @@ export const people = {
                     "results": 0,
                     "changed": 1,
                     "failed": false,
+                    "log": false,
                     "busy": false
                 }
             ],
             "size": 1,
+            "over": false,
             "results": 0
         }
     ]
@@ -1564,3 +1574,5 @@ export const runLog = {
     "error": null,
     "lines": []
 } satisfies RunLog;
+
+export const spans = [[0, "less than a minute"], [49, "less than a minute"], [50, "about 1 minute"], [89, "about 1 minute"], [91, "about 2 minutes"], [150, "about 3 minutes"], [5369, "about 89 minutes"], [5370, "about 1.5 hours"], [9100, "about 2.5 hours"], [36000, "about 10 hours"]] satisfies [number, string][];

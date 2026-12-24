@@ -126,7 +126,7 @@ async function remove() {
     removing.value = false;
 }
 
-const busy = (song: Song) => song.job?.state === "queued" || song.job?.state === "running";
+const busy = (song: Song) => song.job?.active ?? false;
 
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
@@ -321,6 +321,7 @@ main {
 }
 .sources {
     flex: 1 1 420px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;

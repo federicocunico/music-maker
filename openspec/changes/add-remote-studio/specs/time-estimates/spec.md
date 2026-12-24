@@ -58,7 +58,7 @@ Steps that ran while another run used the graphics card SHALL be learned apart f
 - **THEN** its estimate alone stays 100 seconds for the same song
 
 ### Requirement: The accuracy is measured
-For every run that used the graphics card and ended or stopped at a question, the server SHALL keep the time expected when it started and the time it took, without time spent waiting, and the admin page SHALL show the share of runs that took within 15% of their estimate, for the latest 20 runs and overall.
+For every run that used the graphics card and ended or stopped at a question, the server SHALL keep the time expected when it started and the time it took, without time spent waiting and leaving out runs that downloaded a model, and the admin page SHALL show the share of runs that took within 15% of their estimate, for the latest 20 runs and overall.
 
 #### Scenario: Shown
 - **WHEN** 9 of the latest 10 runs took within 15% of their estimate

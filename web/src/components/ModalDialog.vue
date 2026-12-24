@@ -1,15 +1,24 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from "vue";
+import { nextTick, onMounted, ref, useId } from "vue";
 
 defineProps<{ title: string }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement>();
 const label = useId();
 onMounted(() => dialog.value?.showModal());
+
+/** Browsers close a dialog at the second Escape, whatever the page wants: one that must stay is opened again. */
+async function closed() {
+    emit("close");
+    await nextTick();
+    if (dialog.value && !dialog.value.open) {
+        dialog.value.showModal();
+    }
+}
 </script>
 
 <template>
-    <dialog ref="dialog" :aria-labelledby="label" @close="emit('close')" @cancel.prevent="emit('close')">
+    <dialog ref="dialog" :aria-labelledby="label" @close="closed" @cancel.prevent="emit('close')">
         <h2 :id="label">{{ title }}</h2>
         <slot />
         <div class="row actions"><slot name="actions" /></div>

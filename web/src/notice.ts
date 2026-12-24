@@ -18,6 +18,13 @@ export async function askToTell(): Promise<void> {
 /** The songs seen at work, on whichever page. */
 const working = new Set<string>();
 
+/** The tabs of one browser tell each other which songs someone has just seen stop, and when. */
+const tabs = "BroadcastChannel" in window ? new BroadcastChannel("music-maker-seen") : null;
+const seen = new Map<string, number>();
+tabs?.addEventListener("message", (e) => seen.set(e.data, Date.now()));
+/** Milliseconds within which every tab has heard of it. */
+const TOGETHER = 1000;
+
 const WORDS: Record<string, (song: Song) => string> = {
     waiting: (song) => `A question waits for you: the ${song.waiting}.`,
     finished: () => "The tab is ready.",
@@ -26,14 +33,29 @@ const WORDS: Record<string, (song: Song) => string> = {
 
 export function tellAbout(song: Song): void {
     const now = song.job?.state;
-    if (now === "queued" || now === "running") {
+    if (song.job?.active) {
         working.add(song.id);
         return;
     }
-    if (!working.delete(song.id) || !now || !(now in WORDS) || notices.value !== "on" || !document.hidden) {
+    if (!working.delete(song.id) || !now || !(now in WORDS)) {
         return;
     }
-    const notice = new Notification(song.title, { body: WORDS[now](song), tag: song.id });
+    if (!document.hidden) {
+        tabs?.postMessage(song.id);
+    } else if (notices.value === "on") {
+        const since = Date.now() - TOGETHER;
+        setTimeout(() => (seen.get(song.id) ?? 0) < since && show(song, WORDS[now](song)), TOGETHER);
+    }
+}
+
+function show(song: Song, body: string): void {
+    let notice: Notification;
+    try {
+        notice = new Notification(song.title, { body, tag: song.id });
+    } catch {
+        notices.value = "off"; // Chrome on Android asks for the permission, then makes none for a page
+        return;
+    }
     notice.onclick = () => {
         window.focus();
         go(songHref(song.id, stepFor(song)));

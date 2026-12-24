@@ -11,11 +11,13 @@ export interface Stage {
     done: boolean;
 }
 
-/** Why a queued job does not start yet; the memory is in bytes. */
-export type Waits = { for: "place" | "paused" } | { for: "memory"; free: number; needed: number };
+/** Why a queued job does not start yet; the memory is in bytes, and `ours` when a run of the server has it. */
+export type Waits = { for: "place" | "paused" } | { for: "memory"; free: number; needed: number; ours: boolean };
 
 export interface Job {
     state: (typeof JOB_STATES)[number];
+    /** Queued or running. */
+    active: boolean;
     waits: Waits | null;
     stage: string | null;
     fraction: number;
@@ -84,6 +86,8 @@ export interface Song {
     /** How much of the current run is done, 0 to 1; null when nothing runs. */
     runProgress: number | null;
     stems?: Stem[];
+    /** Files of the tabs exported so far. */
+    exports?: string[];
 }
 
 export interface Part {
@@ -411,6 +415,8 @@ export interface Person {
     /** Bytes the songs may take. */
     space: number;
     size: number;
+    /** Whether the songs take all they may. */
+    over: boolean;
     results: number;
     songs: PersonSong[];
 }
@@ -423,6 +429,8 @@ export interface PersonSong {
     results: number;
     changed: number;
     failed: boolean;
+    /** Whether the last run wrote anything to read. */
+    log: boolean;
     busy: boolean;
 }
 
@@ -434,6 +442,8 @@ export interface Invited {
 
 export interface Accuracy {
     latest: { user: string; song: string; ended: number; expected: number; took: number; right: boolean }[];
+    /** How many of the latest took what was expected, then how many of all. */
+    lately: number;
     right: number;
     all: number;
 }

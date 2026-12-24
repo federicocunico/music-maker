@@ -19,13 +19,13 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from .accounts import ADMIN
+from .accounts import ADMIN, place_of
 
 if TYPE_CHECKING:
     from .server import Server
 
 REMOTE, VIEWER = "music_maker.remote", "music_maker.viewer"  # in the scope of a request
-LOCAL = {"127.0.0.1", "localhost"}
+LOCAL = re.compile(r"(127\.0\.0\.1|localhost)(:\d{1,5})?", re.IGNORECASE)
 # What a tunnel or a proxy adds. Nothing on this computer sends them.
 FORWARDED = ("x-forwarded-for", "x-forwarded-host", "forwarded", "tailscale-funnel-request")
 
@@ -34,8 +34,9 @@ COOKIE = "__Host-session"
 OPEN = {("GET", "/api/me"), ("POST", "/api/session"), ("POST", "/api/invitation")}
 SAFE = ("GET", "HEAD")
 
-RECORDING, OTHER, SMALL = 500 * 10**6, 50 * 10**6, 8 * 10**3  # bytes a request may have
-QUIET, IN_ALL = 30, 20  # seconds: without anything arriving, and for a small request in all
+# Bytes a request may have: a recording, a Guitar Pro file, whatever the pages write, and a sign-in.
+RECORDING, TAB, WRITTEN, SMALL = 500 * 10**6, 50 * 10**6, 8 * 10**6, 8 * 10**3
+QUIET, PROMPT = 30, 5  # seconds: without anything arriving, and for a sign-in in all
 
 HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -102,14 +103,21 @@ def without_folders(text: str) -> str:
 def from_here(request: Request) -> bool:
     """Whether a request at the local door comes from this computer, and from no other website,
     which can reach this port through the user's browser."""
-    if urlsplit(f"//{request.headers.get('host', '')}").hostname not in LOCAL:
+    hosts, origins = request.headers.getlist("host"), request.headers.getlist("origin")
+    if len(hosts) != 1 or not LOCAL.fullmatch(hosts[0]):
         return False
     if any(name in request.headers for name in FORWARDED):
         return False
-    origin = request.headers.get("origin")
-    if origin is not None and urlsplit(origin).hostname not in LOCAL:
+    if any(not LOCAL.fullmatch(origin.removeprefix("http://")) for origin in origins):
         return False
     return request.headers.get("sec-fetch-site") != "cross-site"
+
+
+def most(method: str, path: str) -> int:
+    """How many bytes a signed-in person may send to an address."""
+    if (method, path) == ("POST", "/api/songs"):
+        return RECORDING
+    return TAB if method == "POST" and path.endswith("/references/import") else WRITTEN
 
 
 def from_our_pages(request: Request) -> bool:
@@ -161,23 +169,34 @@ class Guard:
             return await refuse(401, "Sign in first.")
         if name:
             scope[VIEWER] = Viewer(name, self._server.library(name), name == ADMIN, remote=True)
-        adding = (scope["method"], scope["path"]) == ("POST", "/api/songs")
-        limit = SMALL if opened or not api else RECORDING if adding else OTHER
+        limit = SMALL if not name else most(scope["method"], scope["path"])
         if int(request.headers.get("content-length", "0") or 0) > limit:
             return await refuse(413, TOO_LARGE)
-        turns, who = (self._server.requests, name) if name else (self._server.strangers, address(request))
+        come_in = leave = nothing
         try:
-            leave = await turns.enter(who) if api else nothing
+            if name:
+                receive = counted(receive, limit)
+                leave = await self._server.requests.enter(name)
+            else:
+                # From the first byte they send to the last one they read, few of one address.
+                place = place_of(address(request))
+                come_in = await self._server.visitors.enter(place)
+                if opened:
+                    # Before its turn: who does not finish asking would keep the others waiting.
+                    receive = await whole(counted(receive, limit, PROMPT))
+                    leave = await self._server.strangers.enter(place)
         except HTTPException as e:
+            come_in()
             return await refuse(e.status_code, e.detail)
         try:
-            took = IN_ALL if limit == SMALL else None
-            await self._app(scope, counted(receive, limit, took), with_headers(send, api, leave))
+            await self._app(scope, receive, with_headers(send, api, leave))
         finally:
             leave()
+            come_in()
 
 
 TOO_LARGE = "This is more than the server accepts at once."
+STOPPED = "The request stopped arriving."
 
 
 def nothing() -> None:
@@ -197,12 +216,31 @@ def with_headers(send, api: bool, begun: Callable[[], None] = nothing):
                 headers[name] = value
             if api:
                 headers.setdefault("Cache-Control", "no-store")
+            if message["status"] == 408:
+                headers["Connection"] = "close"  # what they still send would be taken for another request
         await send(message)
 
     return sending
 
 
-def counted(receive, limit: int, in_all: float | None):
+async def whole(receive):
+    """Wait for all that is sent, which is then given to the app at once."""
+    parts, more = [], True
+    while more:
+        message = await receive()
+        if message["type"] != "http.request":
+            raise HTTPException(408, STOPPED)  # they left
+        parts.append(message.get("body", b""))
+        more = message.get("more_body", False)
+    ready = [{"type": "http.request", "body": b"".join(parts), "more_body": False}]
+
+    async def receiving():
+        return ready.pop() if ready else await receive()
+
+    return receiving
+
+
+def counted(receive, limit: int, in_all: float | None = None):
     """What is sent, given up when it is too much or stops coming."""
     clock = asyncio.get_running_loop().time
     got, more, end = 0, True, clock() + in_all if in_all else None
@@ -215,7 +253,7 @@ def counted(receive, limit: int, in_all: float | None):
             wait = QUIET if end is None else max(min(QUIET, end - clock()), 0)
             message = await asyncio.wait_for(receive(), wait)
         except TimeoutError:
-            raise HTTPException(408, "The request stopped arriving.") from None
+            raise HTTPException(408, STOPPED) from None
         if message["type"] == "http.request":
             got += len(message.get("body", b""))
             more = message.get("more_body", False)

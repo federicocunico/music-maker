@@ -60,7 +60,7 @@ The admin page SHALL list every user's songs with their size, of which intermedi
 - **THEN** the exported tabs stay downloadable, and the song needs to be processed again before it is opened in the studio
 
 ### Requirement: Run details
-For a song whose run failed, the admin page SHALL show the end of its run log.
+For a song whose run failed, the admin page SHALL show the end of its run log. After a restart, which forgets that a run failed, the log of the last run SHALL still be there to read.
 
 #### Scenario: Failed
 - **WHEN** Luca's run fails

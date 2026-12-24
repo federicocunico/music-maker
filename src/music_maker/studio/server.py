@@ -24,7 +24,7 @@ from .turnstile import Turnstile
 
 FOLDER = ".server"
 FLOOR = 5 * 10**9  # bytes of the disk that stay free
-LEFT_OVER = (".upload-*", ".stems-*", ".*.tmp")  # what a server that was killed had begun
+LEFT_OVER = (".upload-*", ".download-*", ".stems-*", ".*.tmp")  # what a server that was killed had begun
 
 
 class Log:
@@ -68,8 +68,10 @@ class Server:
         self.sound = Turnstile(2, 4, patience=90)
         # Any request until its answer begins: the server has 40 threads, and some stay for this computer.
         self.requests = Turnstile(8, 24)
-        # The same for people not signed in, by address.
+        # The same for people not signed in, by address, and whatever else they ask for, such as the
+        # pages. Fewer than the connections of the door, so that some are left for the others.
         self.strangers = Turnstile(2, 4, line=4, crowd=40)
+        self.visitors = Turnstile(20, 100, line=20, crowd=50)
 
     def library(self, name: str) -> Path:
         return self.workspace if name == ADMIN else self.folder / "users" / name
@@ -86,6 +88,7 @@ class Server:
             remove_deleted(library)
             for left in (found for pattern in LEFT_OVER for found in library.glob(pattern)):
                 remove_tree(left) if left.is_dir() else left.unlink()
+        remove_deleted(self.folder / "users")  # users deleted with their songs
 
     # --- space ---
 
@@ -93,14 +96,19 @@ class Server:
         """Before anything that makes a user's songs larger."""
         if shutil.disk_usage(self.workspace).free < FLOOR:
             raise HTTPException(507, "The server's disk is almost full. The admin can free some space.")
-        if viewer.name != ADMIN:
-            allowed = self.accounts.allowed(viewer.name)
-            if folder_size(viewer.library) >= allowed:
-                raise HTTPException(
-                    507,
-                    f"Your songs take the {allowed / 1e9:.0f} GB you may use. "
-                    "Delete some, or ask the admin for more.",
-                )
+        if self.is_full(viewer.name):
+            raise HTTPException(
+                507,
+                f"Your songs take the {self.accounts.allowed(viewer.name) / 1e9:.0f} GB you may use. "
+                "Delete some, or ask the admin for more.",
+            )
+
+    def is_full(self, name: str, size: int | None = None) -> bool:
+        """Whether a user's songs take all they may. ``size`` saves walking the folder again."""
+        if name == ADMIN:
+            return False
+        size = folder_size(self.library(name)) if size is None else size
+        return size >= self.accounts.allowed(name)
 
     def songs(self, name: str) -> list[Project]:
         return list_projects(self.library(name))

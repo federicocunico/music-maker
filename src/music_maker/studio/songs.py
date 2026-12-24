@@ -15,8 +15,7 @@ from ..project import Project
 from ..stages.parts import apply_operations
 from ..stems import STEMS
 from ..storage import folder_size, read_json
-from ..timing import Times, Way
-from .queue import Job, Queue, Turn, now, way_of
+from .queue import Job, Queue, Turn, way_of
 
 
 def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None) -> dict:
@@ -40,8 +39,9 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         until = until[until.index(running) :]
     report = project.stage_dir("arrange") / "report.json"
     counts = read_json(report) if ready else {}
+    # The same time as ``endsAt``; for a song that is not in the queue, what a run would take.
     way = way_of(chosen, job.device if job else None)
-    left = queue.times.left(way, info["duration"], until, now(job))
+    left = turn.ends - turn.starts if turn else queue.times.left(way, info["duration"], until)
     before = turn.before[-1].project if turn and turn.before else None
     return {
         "id": project.name,
@@ -66,19 +66,16 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "endsAt": round(time.time() + turn.ends) if turn else None,
         "stopsAt": question,
         "secondsLeft": round(left),
-        "runProgress": run_progress(queue.times, way, info["duration"], job, until, left),
+        "runProgress": run_progress(job, left),
     }
 
 
-def run_progress(
-    times: Times, way: Way, length: float, job: Job | None, until: list[str], left: float
-) -> float | None:
-    """How much of the current run is done, each step counted by the time it is expected to take."""
+def run_progress(job: Job | None, left: float) -> float | None:
+    """How much of the time of the current run has passed."""
     if not job or job.state != "running":
         return None
-    finished = [name for name in job.seconds if name not in until]
-    total = times.left(way, length, finished + until)
-    return round(min(max(1 - left / total, 0.0), 1.0), 4) if total > 0 else 0.0
+    spent = job.spent()
+    return round(spent / (spent + left), 4) if spent + left > 0 else 0.0
 
 
 def stems(project: Project) -> list[dict]:

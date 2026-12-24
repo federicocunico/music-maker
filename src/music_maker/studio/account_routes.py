@@ -62,8 +62,9 @@ def account_routes(server: Server) -> APIRouter:
         name, place = body.name.strip().lower(), address(request)
         try:
             open_session(response, server.accounts.sign_in(name, body.password, place))
-        except Refused:
-            server.log.add(name[:32], "failed to sign in", f"from {place}")
+        except Refused as e:
+            if e.status != 429:  # refused without a look: many of those would push the rest out of the log
+                server.log.add(name[:32], "failed to sign in", f"from {place}")
             raise
         server.log.add(name, "signed in", f"from {place}")
         return {"name": name}

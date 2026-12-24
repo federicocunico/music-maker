@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { api } from "./api.ts";
 import { route } from "./common.ts";
 import ModalDialog from "./components/ModalDialog.vue";
@@ -36,13 +36,24 @@ function entered() {
     location.reload();
 }
 
-async function returned(name: string) {
-    if (name !== person.value) {
-        entered(); // someone else: nothing of the first person may stay
-        return;
+async function look() {
+    if (person.value && me.value.remote && !document.hidden) {
+        me.value = await api.me().catch(() => me.value);
     }
-    me.value = await api.me();
 }
+// Someone else signed in, here or in another tab: nothing of the first person may stay.
+watch(
+    () => me.value.name,
+    (name) => person.value && name && name !== person.value && entered(),
+);
+onMounted(() => {
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+});
+onUnmounted(() => {
+    window.removeEventListener("focus", look);
+    document.removeEventListener("visibilitychange", look);
+});
 
 watch(
     () => route.value.page,
@@ -61,7 +72,7 @@ watch(
             <SongsPage v-else />
             <ModalDialog v-if="me.remote && !me.name" title="Sign in again to go on" @close="() => {}">
                 <p>Your session has ended. What you were doing is still here.</p>
-                <SignIn :name="person" @done="returned" />
+                <SignIn :name="person" @done="look" />
             </ModalDialog>
         </template>
     </template>

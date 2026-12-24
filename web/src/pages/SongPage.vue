@@ -2,7 +2,7 @@
 /** One open song: its name, the five steps, and the screen of the current one. */
 import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, shallowRef, watch as follow } from "vue";
 import { api, type Song, watch } from "../api.ts";
-import { go, reached, songHref, type Step, stepFor } from "../common.ts";
+import { go, guard, reached, songHref, type Step, stepFor } from "../common.ts";
 import { playerKey } from "../playback/key.ts";
 import { Player } from "../playback/player.ts";
 import LineupPage from "./LineupPage.vue";
@@ -24,13 +24,19 @@ const STEPS: { id: Step; name: string }[] = [
 const props = defineProps<{ id: string; step: Step | null }>();
 const song = ref<Song | null>(null);
 const error = ref("");
+/** Why a run did not go on after an answer. */
+const refusal = ref("");
 const player = shallowRef<Player | null>(null);
 provide(playerKey, player);
 
 function take(next: Song) {
     const before = song.value;
-    song.value = next;
+    // The tab it was made from may be gone, but what is being edited stays open until it is saved.
+    song.value = step.value === "tab" && guard.unsaved() ? { ...next, ready: true } : next;
     tellAbout(next);
+    if (next.job?.active) {
+        refusal.value = "";
+    }
     player.value ??= new Player(next.duration);
     for (const stem of ["mix", ...(next.stems ?? []).map((s) => s.id)]) {
         player.value.file(stem, api.audioUrl(next.id, stem), me.value.remote ? api.listenUrl(next.id, stem) : undefined);
@@ -87,7 +93,12 @@ follow([song, step], () => {
 
 /** Saving an answer continues the run from there, asking or not as the song was made. */
 async function answered() {
-    await api.run(props.id);
+    refusal.value = "";
+    try {
+        await api.run(props.id);
+    } catch (e) {
+        refusal.value = `Your answer is saved, but the run did not go on. ${(e as Error).message}`;
+    }
     go(songHref(props.id, "listen"));
     await refresh();
 }
@@ -123,7 +134,7 @@ async function answered() {
         </header>
         <main v-if="error && !song"><p role="alert" class="alert">{{ error }}</p></main>
         <template v-else-if="song && player">
-            <ListenPage v-if="step === 'listen'" :song="song" @refresh="refresh" />
+            <ListenPage v-if="step === 'listen'" :song="song" :refusal="refusal" @refresh="refresh" />
             <LineupPage v-else-if="step === 'lineup'" :song="song" @answered="answered" />
             <RhythmPage v-else-if="step === 'rhythm'" :song="song" @answered="answered" />
             <PartsPage v-else-if="step === 'parts'" :song="song" @answered="answered" />

@@ -3,10 +3,10 @@
 import { onMounted, ref } from "vue";
 import { api } from "../api.ts";
 import SignIn from "../components/SignIn.vue";
+import { LONG_PASSWORD } from "../contract.ts";
 
 const props = defineProps<{ secret: string | null }>();
 const emit = defineEmits<{ done: [name: string] }>();
-const LONG = 12;
 const invited = ref("");
 const password = ref("");
 const again = ref("");
@@ -66,7 +66,7 @@ const PHRASE = [
             </template>
             <template v-else-if="invited">
                 <p>
-                    Welcome. Your name here is <strong>{{ invited }}</strong>. Choose a password of {{ LONG }} characters or more; a few
+                    Welcome. Your name here is <strong>{{ invited }}</strong>. Choose a password of {{ LONG_PASSWORD }} characters or more; a few
                     words you remember are better than one odd word.
                 </p>
                 <form class="entry" @submit.prevent="accept">
@@ -74,7 +74,7 @@ const PHRASE = [
                     <input class="hidden" name="username" autocomplete="username" :value="invited" readonly tabindex="-1" aria-hidden="true" />
                     <label class="stack">
                         <span>Password</span>
-                        <input v-model="password" class="field" type="password" autocomplete="new-password" :minlength="LONG" required />
+                        <input v-model="password" class="field" type="password" autocomplete="new-password" :minlength="LONG_PASSWORD" required />
                     </label>
                     <label class="stack">
                         <span>The same again</span>

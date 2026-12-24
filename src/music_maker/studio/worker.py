@@ -109,15 +109,26 @@ def card_memory() -> dict:
         return {}  # still being imported
 
 
+def _out_of_memory(error: Exception) -> bool:
+    """On Windows what goes to the card needs room in the computer's memory too, and says so in several ways."""
+    return (
+        isinstance(error, MemoryError)
+        or type(error).__name__ == "OutOfMemoryError"
+        or getattr(error, "winerror", None) == 1455  # "the paging file is too small"
+        # Seen when a model of 5 GB was read with 5 GB of memory free.
+        or (isinstance(error, RuntimeError) and "invalid python storage" in str(error))
+    )
+
+
 def explain(error: Exception) -> str | None:
     """A reason the user can act on; None for what nobody foresaw."""
     from ..refine.retry import RetryProblem
     from ..stages.export import ExportFailed
 
-    if type(error).__name__ == "OutOfMemoryError":
+    if _out_of_memory(error):
         return (
-            "The graphics card ran out of memory. Close games and other AI programs, then continue. "
-            "Finished steps are kept."
+            "The graphics card, or the computer, ran out of memory. Close games and other AI programs, "
+            "then continue. Finished steps are kept."
         )
     if isinstance(error, (ExportFailed, RetryProblem)):
         return str(error)

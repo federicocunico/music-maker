@@ -553,7 +553,7 @@ def test_progress_sent_at_once_still_reaches_the_page(tmp_path, monkeypatch):
     told = []
     monkeypatch.setattr(Queue, "left", lambda self, job: 60.0)
     monkeypatch.setattr("music_maker.studio.queue.uses_card", lambda project: True)
-    (tmp_path / "song").mkdir()
+    write_json(tmp_path / "song" / "project.json", {"title": "Song", "duration": 100.0})
     queue = Queue(
         [sys.executable, str(worker)], Times(tmp_path / "times"), lambda job: told.append(job.fraction)
     )

@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { api } from "../api.ts";
 import TopBar from "../components/TopBar.vue";
+import { LONG_PASSWORD } from "../contract.ts";
 import { me } from "../who.ts";
 
 const current = ref("");
@@ -53,8 +54,8 @@ async function everywhere() {
                         <input v-model="current" class="field" type="password" autocomplete="current-password" required />
                     </label>
                     <label class="stack">
-                        <span>The new one, 12 characters or more</span>
-                        <input v-model="password" class="field" type="password" autocomplete="new-password" minlength="12" required />
+                        <span>The new one, {{ LONG_PASSWORD }} characters or more</span>
+                        <input v-model="password" class="field" type="password" autocomplete="new-password" :minlength="LONG_PASSWORD" required />
                     </label>
                     <label class="stack">
                         <span>The new one again</span>

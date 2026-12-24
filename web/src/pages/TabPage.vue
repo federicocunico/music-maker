@@ -39,7 +39,7 @@ const shown = computed(() => state.value?.tracks[state.value.track] ?? null);
 // --- playing techniques, looked for after the tab is written ---
 
 const techniquesDone = computed(() => props.song.stages.find((s) => s.name === "techniques")?.done ?? true);
-const looking = computed(() => props.song.job?.state === "running" || props.song.job?.state === "queued");
+const looking = computed(() => props.song.job?.active ?? false);
 
 async function lookForTechniques() {
     try {
@@ -138,6 +138,7 @@ guard.leave = () => {
     };
     return false;
 };
+guard.unsaved = () => state.value?.dirty ?? false;
 const warn = (e: BeforeUnloadEvent) => state.value?.dirty && e.preventDefault();
 window.addEventListener("beforeunload", warn);
 function leave() {
@@ -162,7 +163,8 @@ async function store(): Promise<void> {
         it.state.dirty = false;
     }
     open.value = id;
-    versions.value = await api.versions(props.song.id);
+    // It is saved also when the tab it was made from is gone, and with it the list.
+    versions.value = await api.versions(props.song.id).catch(() => versions.value);
 }
 
 async function act(what: "save" | "export") {
@@ -420,6 +422,7 @@ window.addEventListener("keyup", released);
 onUnmounted(() => {
     clearTimeout(waiting);
     guard.leave = null;
+    guard.unsaved = () => false;
     window.removeEventListener("beforeunload", warn);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", released);

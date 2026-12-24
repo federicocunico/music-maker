@@ -13,6 +13,10 @@ On the server, a queued run SHALL start only when the number of runs using the g
 - **WHEN** a run is queued, nothing of the server runs, and another program leaves 6 GB of 24 free while a run needs 11
 - **THEN** the run waits, and its song says "Waiting for graphics memory: 6 GB free, 11 GB needed"
 
+#### Scenario: Memory held by a run of the server
+- **WHEN** the limit is 2, one run is going, and what it and other programs hold leaves too little for a second
+- **THEN** the second waits until the first ends, says so, and its expected times count on that
+
 #### Scenario: Memory freed
 - **WHEN** the other program closes
 - **THEN** the run starts within 15 seconds

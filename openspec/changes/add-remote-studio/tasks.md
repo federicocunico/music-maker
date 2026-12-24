@@ -12,7 +12,7 @@
 - [ ] 2.1 The estimator, with the values measured for the project; the terminal and the studio use it. Tests for each scenario of `time-estimates`
 - [ ] 2.2 The queue played forward with the function that decides what starts; start and ready times in the song's state and on its page. Tests: limit 1 and 2, question ahead, memory taken
 - [ ] 2.3 Estimate and real time of every run kept
-- [ ] 2.4 One run and two runs at once measured on the graphics card, time and highest memory; the numbers in `docs/evaluation.md` and the starting values in the code
+- [ ] 2.4 One run and two runs at once measured on the graphics card, time and highest memory; the numbers in `docs/evaluation.md` and the starting values in the code. (One run is measured. Two did not fit beside the 4 GB of other programs: to be done with the card free)
 
 ## 3. Accounts and doors
 

@@ -69,6 +69,16 @@ def _mark(secret: str) -> str:
 # --- failed attempts ---
 
 
+def place_of(address: str) -> str:
+    """An IPv6 customer has 2^64 addresses, so those count as one."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "unknown"
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
+
+
 class Attempts:
     """Slows down guessing: by name and address together, and by address alone.
 
@@ -84,19 +94,9 @@ class Attempts:
         # Failures, when attempts are allowed again, when the last one was.
         self._known: dict[tuple[str, ...], list[float]] = {}
 
-    @staticmethod
-    def _place(address: str) -> str:
-        """An IPv6 customer has 2^64 addresses, so those count as one."""
-        try:
-            ip = ipaddress.ip_address(address)
-        except ValueError:
-            return "unknown"
-        ip = getattr(ip, "ipv4_mapped", None) or ip
-        return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else str(ip)
-
     def begin(self, name: str, address: str) -> None:
         """Count an attempt as failed until ``worked``: many sent at once would else all be allowed."""
-        now, place = self._clock(), self._place(address)
+        now, place = self._clock(), place_of(address)
         limits = {(name, place): self.FOR_NAME, (place,): self.FROM_ADDRESS}
         with self._lock:
             until = max((self._known[k][1] for k in limits if k in self._known), default=0)
@@ -113,7 +113,7 @@ class Attempts:
                 self._forget(now)
 
     def worked(self, name: str, address: str) -> None:
-        place = self._place(address)
+        place = place_of(address)
         with self._lock:
             self._known.pop((name, place), None)
             entry = self._known.get((place,))

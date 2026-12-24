@@ -11,7 +11,7 @@ import { askToTell, notices } from "../notice.ts";
 import { usePlayer } from "../playback/key.ts";
 import { useSolo } from "../playback/solo.ts";
 
-const props = defineProps<{ song: Song }>();
+const props = defineProps<{ song: Song; refusal?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);
@@ -19,7 +19,7 @@ const error = ref("");
 const downloading = ref(false);
 
 const job = computed(() => props.song.job);
-const active = computed(() => job.value?.state === "queued" || job.value?.state === "running");
+const active = computed(() => job.value?.active ?? false);
 const stage = computed(() => props.song.stages.find((s) => s.name === job.value?.stage));
 const stems = computed(() => once((props.song.stems ?? []).filter((s) => s.active)));
 
@@ -88,7 +88,7 @@ const stop = () => act(() => api.stop(props.song.id));
         <Teleport to="#actions">
             <button v-if="active" type="button" class="button" @click="stop">Stop</button>
         </Teleport>
-        <p v-if="error" role="alert" class="alert">{{ error }}</p>
+        <p v-if="error || refusal" role="alert" class="alert">{{ error || refusal }}</p>
         <section v-if="job?.state === 'failed'" role="alert" class="alert">
             <h2>The run stopped</h2>
             <p>{{ job.error }}</p>
@@ -121,6 +121,12 @@ const stop = () => act(() => api.stop(props.song.id));
                 </a>
                 <button v-else type="button" class="button primary" @click="start">Continue</button>
             </div>
+        </section>
+        <section v-if="!song.ready && song.exports?.length" class="stack">
+            <h3>Tabs exported before</h3>
+            <ul class="files">
+                <li v-for="f in song.exports" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
+            </ul>
         </section>
         <div class="columns">
             <section class="steps">
@@ -190,6 +196,12 @@ h3 {
 }
 .title h3 {
     margin-bottom: 0;
+}
+.files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    overflow-wrap: anywhere;
 }
 .steps {
     flex: 1 1 340px;

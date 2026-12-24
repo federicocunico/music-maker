@@ -12,9 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..config import models_dir
-from ..project import Project
+from ..project import InUse, Project
 from ..song import KNOWN_STAGES
-from ..storage import folder_size, remove_tree
+from ..storage import folder_size
 from . import computer
 from .accounts import ADMIN
 from .door import admin
@@ -43,8 +43,10 @@ class Address(BaseModel):
     address: str
 
 
-def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None]) -> APIRouter:
-    """``deleted`` removes a song as its owner would."""
+def admin_routes(
+    server: Server, queue: Queue, remove: Callable[[Project], None], announce: Callable[[Project], None]
+) -> APIRouter:
+    """``remove`` deletes a song as its owner would, and ``announce`` tells the owner's pages of a change."""
     routes = APIRouter(prefix="/api/admin", dependencies=[Depends(admin)])
     accounts, log = server.accounts, server.log
     processor = computer.Processor()
@@ -98,9 +100,10 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
 
     @routes.post("/queue")
     def change_queue(body: QueueChange) -> dict:
-        if body.places is not None and body.places not in PLACES:
-            raise HTTPException(422, f"The runs at once are {PLACES[0]} or {PLACES[-1]}.")
-        server.rules.set(body.places, body.paused)
+        try:
+            server.rules.set(body.places, body.paused)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
         if body.places is not None:
             log.add(ADMIN, "set the runs at once", str(body.places))
         if body.paused is not None:
@@ -152,14 +155,15 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
         found = []
         for name, user in accounts.users().items():
             songs = [describe(project) for project in server.songs(name)]
+            # The admin's folder holds everyone's.
+            size = sum(s["size"] for s in songs) if name == ADMIN else folder_size(server.library(name))
             found.append(
                 {
                     "name": name,
                     **user,
                     "songs": songs,
-                    "size": sum(s["size"] for s in songs)
-                    if name == ADMIN  # whose folder holds everyone's
-                    else folder_size(server.library(name)),
+                    "size": size,
+                    "over": server.is_full(name, size),
                     "results": sum(s["results"] for s in songs),
                 }
             )
@@ -172,7 +176,7 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
         }
 
     def describe(project: Project) -> dict:
-        job = queue.of(project)
+        job, said = queue.of(project), project.root / "run.log"
         choices = [project.root / name for name in ("settings.json", "decisions.json", "edits", "exports")]
         return {
             "id": project.name,
@@ -181,6 +185,7 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
             "results": folder_size(project.root / "stages"),
             "changed": round(max(f.stat().st_mtime for f in (project.root, *choices) if f.exists())),
             "failed": bool(job and job.state == "failed"),
+            "log": said.exists() and said.stat().st_size > 0,
             "busy": queue.busy(project),
         }
 
@@ -210,13 +215,18 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
 
     @routes.delete("/users/{name}")
     def delete(name: str) -> dict:
+        before = accounts.users().get(name, {}).get("disabled", False)
         accounts.disable(name, True)  # so nothing new begins
         stop_all(name)
-        for project in server.songs(name):
-            queue.forget(project)
-        library = server.library(name)
+        songs, library = server.songs(name), server.library(name)
         if library.exists():
-            Project(library).delete()
+            try:
+                Project(library).delete()
+            except InUse:
+                accounts.disable(name, before)
+                raise
+        for project in songs:
+            queue.forget(project)
         accounts.delete(name)
         log.add(ADMIN, "deleted, with every song", name)
         return {}
@@ -230,7 +240,7 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
     def delete_song(owner: str, name: str) -> dict:
         project = open_song(owner, name)
         title = project.info["title"]
-        deleted(project)
+        remove(project)
         log.add(ADMIN, "deleted the song", f"{title}, of {owner}")
         return {}
 
@@ -240,7 +250,8 @@ def admin_routes(server: Server, queue: Queue, deleted: Callable[[Project], None
         project = open_song(owner, name)
         if queue.busy(project):
             raise HTTPException(409, "Stop the run before changing this song.")
-        remove_tree(project.root / "stages")
+        project.free()
+        announce(project)
         log.add(ADMIN, "freed the intermediate results", f"{project.info['title']}, of {owner}")
         return {}
 

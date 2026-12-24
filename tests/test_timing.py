@@ -93,6 +93,14 @@ def test_a_song_full_of_notes_corrects_the_next_transcriptions(times):
     assert times.left(Way(), 100, ["export"], Now(done={"notes_mix": 600})) == pytest.approx(5)
 
 
+@pytest.mark.parametrize("way", [Way("fast"), Way(models="fallback")])
+def test_steps_that_do_nothing_say_nothing_of_the_next_ones(times, way):
+    times.learn("notes_shifted", way, 100, 0.1)
+    before = times.left(way, 100, ["notes_stems", "notes_lineup"])
+    done = Now(done={"notes_shifted": 3.0})  # thirty times what it was, and still nothing
+    assert times.left(way, 100, ["notes_stems", "notes_lineup"], done) == pytest.approx(before)
+
+
 @pytest.mark.parametrize(
     "seconds, words",
     [

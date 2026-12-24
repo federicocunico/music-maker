@@ -212,7 +212,7 @@ describe("deleting a song", () => {
     });
 
     test("is not offered while the song is processed", async () => {
-        await reopen({ state: "running", stage: null, fraction: 0, download: null });
+        await reopen({ state: "running", active: true, stage: null, fraction: 0, download: null });
         expect(button("Delete").disabled).toBe(true);
         page.unmount();
     });

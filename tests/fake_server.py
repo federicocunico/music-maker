@@ -14,10 +14,13 @@ PASSWORD = "only for the tests"
 
 
 def main() -> None:
+    from fakes import CARD
+    from music_maker.studio import computer
     from music_maker.studio.accounts import Accounts
     from music_maker.studio.serve import StudioError, serve_everyone
     from music_maker.studio.server import FOLDER
 
+    computer.card = lambda: CARD
     workspace = Path(sys.argv[1])
     songs_to_add(workspace)
     accounts = Accounts(workspace / FOLDER)

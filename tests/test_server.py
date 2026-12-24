@@ -1,10 +1,14 @@
 """The two doors of the server: who gets in, what each person sees, and what is refused."""
 
+import base64
+import os
 import re
 import shutil
 import subprocess
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
@@ -12,12 +16,13 @@ from fastapi.testclient import TestClient
 
 from fake_studio import WORKER
 from fakes import RATE, doubtful_song
-from music_maker import settings
+from music_maker import settings, storage
 from music_maker.audio import write_audio
-from music_maker.project import ImportFailed, Project, import_song
+from music_maker.project import ImportFailed, Project, file_name, import_song
 from music_maker.stages import export
+from music_maker.storage import write_json
 from music_maker.studio import accounts as accounts_module
-from music_maker.studio import door, songs
+from music_maker.studio import door, listening, songs
 from music_maker.studio.app import UNEXPECTED, create_app
 from music_maker.studio.door import OPEN, Door, without_folders
 from music_maker.studio.server import Server
@@ -308,19 +313,62 @@ def test_too_much_is_refused_while_it_arrives(place, monkeypatch):
     marta, stranger = place.away("marta"), place.away()
     assert stranger.post("/api/session", json={"name": "a", "password": "x" * 9000}).status_code == 413
     monkeypatch.setattr(door, "RECORDING", 5 * 10**5)
-    sent = []
 
     def endless():  # says no length
-        for _ in range(10_000):
-            sent.append(1)
+        for _ in range(20):
             yield bytes(10**5)
 
     said = marta.post("/api/songs", params={"filename": "B.wav"}, content=endless())
     assert said.status_code == 413
-    monkeypatch.setattr(door, "OTHER", 1000)
+    monkeypatch.setattr(door, "WRITTEN", 1000)
     assert marta.post("/api/links", json={"url": "x" * 2000}).status_code == 413
     library = place.server.library("marta")
     assert not library.exists() or not list(library.iterdir())
+
+
+def test_only_files_may_be_large(place):
+    assert door.most("POST", "/api/songs") > door.most("POST", "/api/songs/tune/references/import")
+    for path in ("/api/songs/tune/versions", "/api/songs/tune/references", "/api/links"):
+        assert door.most("POST", path) == door.WRITTEN < 10**7
+
+
+def test_attempts_refused_without_a_look_do_not_fill_the_log(place):
+    stranger = place.away()
+    for _ in range(12):
+        stranger.post("/api/session", json={"name": "marta", "password": "guess"})
+    failed = [e for e in place.server.log.latest() if e["what"] == "failed to sign in"]
+    assert len(failed) == 5
+
+
+def test_few_bars_of_one_user_are_transcribed_again_at_once(place, sound):
+    marta = place.away("marta")
+    add(marta, sound)
+    project = place.server.find("marta", "tune")
+    write_json(project.stage_dir("arrange") / "score.json", {"bar_times": [0, 2, 4, 6, 8]})
+    jobs = [place.queue.transcribe(project, {"first": 0, "last": n}, "marta", 2) for n in (1, 2, 3)]
+    assert jobs[2] is None and all(jobs[:2])
+    assert place.queue.transcribe(project, {"first": 0, "last": 1}, "luca", 2)
+
+
+@pytest.mark.parametrize(
+    "sent, name",
+    [
+        ("C:\\songs\\Tune.mp3", "Tune.mp3"),
+        ("../../a<b>.gp", "a_b_.gp"),
+        ("NUL.gp", "_NUL.gp"),
+        ("con", "_con"),
+        ("x" * 300 + ".wav", "x" * 150 + ".wav"),
+        ("...Baby.mp3", "...Baby.mp3"),
+    ],
+)
+def test_the_name_of_a_file_someone_sends_can_be_written_here(sent, name):
+    assert file_name(sent) == name
+
+
+def test_a_place_in_the_sound_must_be_a_number(place, sound):
+    marta = place.away("marta")
+    add(marta, sound)
+    assert marta.get("/api/songs/tune/peaks/mix", params={"start": "nan"}).status_code == 422
 
 
 @pytest.fixture(scope="module")
@@ -435,6 +483,50 @@ def test_the_admin_sees_the_space_and_frees_results(place, sound):
     assert marta.get(f"/api/songs/{song}/exports/Tune.gp").content == b"PK"
     [person] = [p for p in place.home.get("/api/admin/people").json()["people"] if p["name"] == "marta"]
     assert person["results"] == 0
+    # The song's page offers them, and what was open in the editor can still be kept.
+    assert marta.get(f"/api/songs/{song}").json()["exports"] == ["Tune.gp"]
+    edited = {"gp": base64.b64encode(b"PK and more").decode(), "score": "x", "sync": [], "review": {}}
+    assert marta.post(f"/api/songs/{song}/versions", json=edited).json() == {"id": "1"}
+
+
+def test_the_space_that_refuses_is_the_one_the_admin_sees(place, sound):
+    marta = place.away("marta")
+    add(marta, sound)
+
+    def over():
+        found = place.home.get("/api/admin/people").json()["people"]
+        return [p["over"] for p in found]
+
+    assert over() == [False, False]
+    place.home.patch("/api/admin/users/marta", json={"space": 1000})
+    assert over() == [False, True]
+    assert marta.post("/api/songs/tune/run", json={"auto": True}).status_code == 507
+
+
+@pytest.mark.skipif(os.name != "nt", reason="elsewhere a file can be removed while it is read")
+def test_what_is_being_listened_to_is_removed_whole_or_not_at_all(place, sound, monkeypatch):
+    monkeypatch.setattr(storage.time, "sleep", lambda _: None)
+    marta = place.away("marta")
+    song = add(marta, sound)
+    root = place.server.library("marta") / song
+    write_json(root / "stages" / "separate" / "a.json", {})
+    assert marta.get(f"/api/songs/{song}/listen/mix").status_code == 200
+    [heard] = (root / "stages" / "listening").glob("*.webm")
+    with heard.open("rb"):
+        for refused in (
+            place.home.delete(f"/api/admin/songs/marta/{song}/results"),
+            place.home.delete(f"/api/admin/songs/marta/{song}"),
+            place.home.delete("/api/admin/users/marta"),
+            marta.delete(f"/api/songs/{song}"),
+        ):
+            assert (refused.status_code, "Try again" in refused.json()["detail"]) == (409, True) or (
+                refused.status_code == 401  # their sessions end before the songs go
+            )
+        assert (root / "stages" / "separate" / "a.json").exists() and (root / "project.json").exists()
+        [person] = [p for p in place.home.get("/api/admin/people").json()["people"] if p["name"] == "marta"]
+        assert not person["disabled"]
+    assert place.home.delete("/api/admin/users/marta").status_code == 200
+    assert not root.exists()
 
 
 def test_deleting_a_user_ends_the_runs_and_removes_the_songs(place, sound):
@@ -484,6 +576,41 @@ def test_sound_is_sent_compressed_and_only_once(place, sound):
     assert again.status_code == 304 and not again.content
     assert place.away().get(f"/api/songs/{song}/listen/mix").status_code == 401
     assert marta.get(f"/api/songs/{song}/listen/nothing").status_code == 404
+
+
+def test_the_same_sound_asked_twice_at_once_is_sent_twice(place, sound):
+    project = Project(place.workspace / add(place.home, sound))
+    begun = Barrier(4)
+
+    def listen(_):
+        begun.wait(10)
+        with listening.compressed(project, "mix").open("rb") as f:
+            time.sleep(0.3)
+            return len(f.read())
+
+    with ThreadPoolExecutor(4) as pool:
+        [size] = set(pool.map(listen, range(4)))
+    [kept] = (project.root / "stages" / "listening").iterdir()
+    assert kept.suffix == ".webm" and kept.stat().st_size == size
+
+
+def test_a_computer_that_cannot_compress_says_so(place, sound, monkeypatch):
+    marta = place.away("marta")
+    song = add(marta, sound)
+    monkeypatch.setattr(listening.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1))
+    assert marta.get(f"/api/songs/{song}/listen/mix").status_code == 501
+
+
+def test_what_a_killed_server_left_is_removed(place):
+    left = [
+        place.workspace / ".tune-1.deleted",
+        place.server.folder / "users" / ".luca-1.deleted",
+        place.workspace / "tune" / ".stages-1.deleted",
+    ]
+    for folder in left:
+        folder.mkdir(parents=True)
+    place.server.clean()
+    assert not any(folder.exists() for folder in left)
 
 
 @needs_node

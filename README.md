@@ -153,8 +153,8 @@ The first time it shows a page of Tailscale where you allow Funnel; allow it and
 
 What to expect:
 
-- **Queue.** One song at a time uses the graphics card. The next to start belongs to whoever used the card least in the last 24 hours, you included. A song also waits while other programs fill the card's memory. The queue is still there after a restart; a song that was running goes on from its last finished step.
-- **Times.** Each song says when it starts and when it is ready. The times are learned from the songs done on this computer, and *Admin* shows how many were right within 15%.
+- **Queue.** One song at a time uses the graphics card. The next to start belongs to whoever used the card least in the last 24 hours, you included. A song also waits while other programs fill the card's memory. *Admin* can allow two songs at once; each takes up to 11 GB of graphics memory, so on a card of 24 GB that happens only while no other program uses it. The queue is still there after a restart; a song that was running goes on from its last finished step.
+- **Times.** Each song says when it starts and when it is ready. The times are learned from the songs done on this computer: expect the first ones to be off by 20%, the next by less than 10%. *Admin* shows how many were right within 15%.
 - **Questions.** A song that stops to ask gives up its place, and is queued again when its owner answers. The browser can notify them while the page is open.
 - **Space.** Each person has 20 GB, which you can change. A song of four minutes takes 500 to 800 MB, most of it intermediate results that *Admin* can free. With less than 5 GB left on the disk nothing new is accepted.
 - **Admin from elsewhere.** The admin can sign in through the public address only with a password of at least 12 characters. A shorter one works on this computer alone.

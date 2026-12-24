@@ -4,6 +4,7 @@ enough, and what past runs say about how much that is and how long they take."""
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..settings import load
@@ -16,7 +17,16 @@ NEEDS = 11 << 30
 SPARE = 1.1  # on top of the most it was seen to take
 PLACES = (1, 2)
 CLOSE = 0.15  # an estimate this near to the real time was right
-LATEST = 200  # runs remembered with both times
+LATEST = 20  # runs listed with both times
+GB = 1 << 30
+
+
+@dataclass(frozen=True)
+class Space:
+    """The memory of the graphics card, in bytes, and what other programs had of it at the last look."""
+
+    total: int
+    others: int
 
 
 class ServerRules(Rules):
@@ -45,8 +55,9 @@ class ServerRules(Rules):
 
     # --- memory ---
 
-    def look(self) -> computer.Card | None:
-        return computer.card()
+    def look(self, running: list[Job]) -> Space | None:
+        card = computer.card()
+        return card and Space(card.total, max(card.used - sum(j.held for j in running), 0))
 
     @staticmethod
     def _way(job: Job) -> str:
@@ -57,17 +68,26 @@ class ServerRules(Rules):
         peak = self._kept.data["peaks"].get(self._way(job))
         return round(SPARE * peak) if peak else NEEDS
 
-    def room(self, job: Job, running: list[Job], card: computer.Card | None) -> dict | None:
-        if card is None:
+    def _free(self, running: list[Job], space: Space) -> int:
+        """A run that has just started will still take what it needs."""
+        return space.total - space.others - sum(max(self.needs(j), j.held) for j in running)
+
+    def room(self, job: Job, running: list[Job], space: Space | None) -> dict | None:
+        if space is None:
             return None
-        needed = self.needs(job)
-        others = max(card.used - sum(j.held for j in running), 0)
-        # A run that has just started will still take what it needs.
-        ours = sum(max(self.needs(j), j.held) for j in running)
-        free = max(card.total - others - ours, 0)
-        if free >= needed or (not running and needed > card.total):
+        needed, free = self.needs(job), max(self._free(running, space), 0)
+        if free >= needed or (not running and needed > space.total):
             return None
-        return {"free": free, "needed": needed}
+        # In whole GB, as it is shown: told again only when that changes. ``ours``: it is enough as
+        # soon as a run of the server ends, so nothing is uncertain.
+        ours = bool(running) and self._free([], space) >= needed
+        return {"free": free // GB * GB, "needed": -(-needed // GB) * GB, "ours": ours}
+
+    def together(self, jobs: list[Job], space: Space | None) -> int:
+        if space is None:
+            return self.places
+        fit = sum(self._free(jobs[:n], space) >= 0 for n in range(1, len(jobs) + 1))
+        return min(self.places, max(fit, 1))
 
     # --- what a run told ---
 
@@ -93,5 +113,6 @@ class ServerRules(Rules):
                 runs["all"] += 1
 
     def accuracy(self) -> dict:
+        """How many runs took what was expected: of the latest, and of all."""
         runs = self._runs.data
-        return {**runs, "latest": runs["latest"][::-1]}
+        return {**runs, "latest": runs["latest"][::-1], "lately": sum(r["right"] for r in runs["latest"])}

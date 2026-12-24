@@ -27,10 +27,14 @@ from music_maker.refine.techniques import TECHNIQUES
 from music_maker.stages.parts import OPERATIONS
 from music_maker.stems import STEMS
 from music_maker.studio import computer
+from music_maker.studio.accounts import ADMIN, HOUR, INVITATION
+from music_maker.studio.accounts import LONG as LONG_PASSWORD
 from music_maker.studio.app import create_app
 from music_maker.studio.door import Door
 from music_maker.studio.queue import STATES, Job
+from music_maker.studio.rules import CLOSE
 from music_maker.studio.server import Server
+from music_maker.timing import roughly
 from test_export import needs_node
 
 NAMES = REPO / "web" / "src" / "contract.ts"
@@ -46,8 +50,9 @@ LISTS = {
     "VOICINGS": settings.VOICINGS,
 }
 # Lists shortened in the examples: their items are alike.
-LONG = 2
-
+FEW = 2
+# Seconds that both the terminal and the pages put in words.
+SPANS = (0, 49, 50, 89, 91, 150, 5369, 5370, 9100, 36000)
 
 TIMES = ("secondsLeft", "startsAt", "endsAt", "made", "seen", "invited", "changed", "ended", "time")
 
@@ -56,11 +61,21 @@ def literal(value) -> str:
     return json.dumps(value, indent=4, ensure_ascii=False)
 
 
+# Rules the pages tell people about.
+RULES = {
+    "ADMIN": ADMIN,
+    "LONG_PASSWORD": LONG_PASSWORD,
+    "INVITATION_HOURS": INVITATION // HOUR,
+    "CLOSE_PERCENT": round(100 * CLOSE),
+}
+
+
 def names() -> str:
     lists = [
         f"export const {name} = {json.dumps([str(v) for v in values])} as const;"
         for name, values in LISTS.items()
     ]
+    lists += [f"export const {name} = {json.dumps(value)};" for name, value in RULES.items()]
     return HEAD + "\n" + "\n".join(lists) + "\n"
 
 
@@ -70,7 +85,7 @@ def plain(value, key: str = ""):
         return {k: plain(v, k) for k, v in value.items()}
     if isinstance(value, list):
         short = key in ("notes", "owners", "beats", "barTimes", "marks", "candidates", "bars", "points")
-        return [plain(v) for v in (value[:LONG] if short else value)]
+        return [plain(v) for v in (value[:FEW] if short else value)]
     if (
         key in ("size", "models", "free", "total", *TIMES)
         and value is not None
@@ -115,6 +130,7 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
         project,
         state="running",
         stage="techniques",
+        began=time.monotonic(),
         device="cpu",
         seconds={"separate": 1.5},
         download=download,
@@ -191,6 +207,8 @@ def examples(folder: Path, patch) -> str:
     for name, (kind, value) in found.items():
         # Fresh literals, so that a field the type does not have is an error too.
         lines.append(f"export const {name} = {literal(plain(value))} satisfies {kind};\n")
+    words = json.dumps([[seconds, roughly(seconds)] for seconds in SPANS])
+    lines.append(f"export const spans = {words} satisfies [number, string][];\n")
     return "\n".join(lines)
 
 

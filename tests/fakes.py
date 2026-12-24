@@ -9,7 +9,9 @@ import numpy as np
 
 from music_maker.models import lead_rhythm, registry
 from music_maker.stages import rhythm, separate, transcribe
+from music_maker.studio.computer import Card
 
+CARD = Card("Stand-in", 24 << 30, 2 << 30, 5)
 RATE, BEAT = 44100, 0.5
 BASS = [(i * BEAT, 33 + i % 5) for i in range(32)]
 GUITAR = [(i * BEAT + BEAT / 2, 52 + p) for i in range(32) for p in (0, 4, 7)]

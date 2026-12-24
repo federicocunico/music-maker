@@ -82,8 +82,9 @@ describe("expected times", () => {
 });
 
 test("a queued song says what it waits for", () => {
-    const memory = { for: "memory" as const, free: 6 * 2 ** 30, needed: 11 * 2 ** 30 };
+    const memory = { for: "memory" as const, free: 6 * 2 ** 30, needed: 11 * 2 ** 30, ours: false };
     expect(waitsFor(memory, 1)).toBe("Waiting for graphics memory: 6 GB free, 11 GB needed");
+    expect(waitsFor({ ...memory, ours: true }, 1)).toBe("Waiting for graphics memory until a run ends: 6 GB free, 11 GB needed");
     expect(waitsFor({ for: "paused" })).toBe("Waiting: the queue is paused");
     expect(waitsFor({ for: "place" }, 1, "Tune")).toBe("Waiting for Tune to finish");
     expect(waitsFor({ for: "place" }, 2)).toBe("Waiting for its turn, 2 runs ahead");
@@ -96,5 +97,6 @@ test("times are those of the clock", () => {
     expect(timesOf(song({}))).toBe(`Starts at about ${clock(noon)} and is ready at about ${clock(noon + 1800)}`);
     expect(timesOf(song({ job: { state: "running", waits: null }, stopsAt: "parts" }))).toBe(`The song asks you at about ${clock(noon + 1800)}`);
     expect(timesOf(song({ job: { state: "queued", waits: { for: "memory" } } }))).toMatch(/if that memory is freed soon$/);
+    expect(timesOf(song({ job: { state: "queued", waits: { for: "memory", ours: true } } }))).not.toMatch(/if/);
     expect(timesOf(song({ endsAt: null }))).toBe("");
 });

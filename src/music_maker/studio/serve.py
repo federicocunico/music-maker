@@ -15,8 +15,9 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import uvicorn
+from uvicorn.protocols.http.auto import AutoHTTPProtocol
 
-from ..config import REPO
+from ..config import REPO, in_container
 from .app import PAGES, create_app
 from .door import Door
 from .server import FOLDER, Server
@@ -90,6 +91,40 @@ def check_free(port: int, option: str) -> None:
 # --- the server ---
 
 
+class Patient(AutoHTTPProtocol):
+    """A connection at the remote door. uvicorn would wait for ever for the rest of a request, or
+    for someone who does not read the answer, and a stranger could take all the connections so."""
+
+    LOOK, CHANCES = 10, 2  # seconds between two looks, and how many may find that nothing moved
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(transport)
+        self._held, self._moved, self._still, self._last = False, True, 0, None
+        self._next = self.loop.call_later(self.LOOK, self._look)
+
+    def connection_lost(self, exc) -> None:
+        self._next.cancel()
+        super().connection_lost(exc)
+
+    def pause_writing(self) -> None:
+        self._held = True  # more is waiting to be read than is kept for them
+        super().pause_writing()
+
+    def resume_writing(self) -> None:
+        self._held, self._moved = False, True
+        super().resume_writing()
+
+    def _look(self) -> None:
+        answering = self.cycle is not None and not self.cycle.response_complete and not self._held
+        moved = self._moved or self.cycle is not self._last or answering
+        self._still = 0 if moved else self._still + 1
+        self._moved, self._last = False, self.cycle
+        if self._still >= self.CHANCES:
+            self.transport.abort()  # to close it would wait for what they do not read
+        else:
+            self._next = self.loop.call_later(self.LOOK, self._look)
+
+
 class _One(uvicorn.Server):
     """One of the two doors: whoever starts both also stops both."""
 
@@ -116,7 +151,8 @@ def serve_everyone(
     with alone(workspace):
         server = Server(workspace)
         if not server.accounts.admin_is_set():
-            raise StudioError("The admin has no password yet. Set it with `make server-password`.")
+            command = "make docker-server-password" if in_container() else "make server-password"
+            raise StudioError(f"The admin has no password yet. Set it with `{command}`.")
         server.clean()
         with _listening(host, port) as home, _listening(host, remote_port) as away:
             app = create_app(workspace, server=server, **({"worker": worker} if worker else {}))
@@ -138,6 +174,7 @@ async def _both(app, home: socket.socket, away: socket.socket) -> None:
         return _One(
             uvicorn.Config(
                 Door(app, remote),
+                http=Patient if remote else "auto",
                 log_level="warning",
                 lifespan="off",  # the app begins and ends once, below
                 proxy_headers=False,  # door.py reads what the tunnel says

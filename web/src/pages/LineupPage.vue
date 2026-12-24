@@ -22,6 +22,8 @@ const q = useQuestion<LineupValue>(props.song, "lineup", () => emit("answered"))
 const { question, value, view, error, busy, changed, consequences } = q;
 const kinds = ref<Kinds["kinds"]>([]);
 const adding = ref("");
+/** The name being typed, which must not go back to the old one when something else on the page moves. */
+const typing = ref<{ id: string; name: string } | null>(null);
 void api.kinds().then((k) => (kinds.value = k.kinds));
 
 const kindOf = (id: string) => kinds.value.find((k) => k.id === id);
@@ -83,6 +85,7 @@ function add(kind: string) {
     }
 }
 function rename(id: string, name: string) {
+    typing.value = null;
     void q.change((now) => ({ parts: now.parts.map((p) => (p.id === id ? { ...p, name: name.trim() || nameOf(p.kind) } : p)) }));
 }
 </script>
@@ -114,8 +117,9 @@ function rename(id: string, name: string) {
                         v-if="lane.part"
                         class="field name"
                         aria-label="Name of the instrument"
-                        :value="lane.part.name"
+                        :value="typing?.id === lane.id ? typing.name : lane.part.name"
                         maxlength="40"
+                        @input="typing = { id: lane.id, name: ($event.target as HTMLInputElement).value }"
                         @change="rename(lane.id, ($event.target as HTMLInputElement).value)"
                     />
                     <span v-else class="name">{{ nameOf(lane.kind) }}</span>

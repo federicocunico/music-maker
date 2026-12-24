@@ -17,26 +17,37 @@ EVERY = 0.25  # seconds between two reports
 
 _listener: Listener | None = None
 _name: str | None = None
+_told = False  # whether anything was reported inside the outermost ``downloading``
 
 
 @contextlib.contextmanager
 def downloading(name: str) -> Iterator[None]:
-    """Downloads inside are reported as ``name``; an outer name wins over an inner one."""
-    global _name
+    """Downloads inside are reported as ``name``; an outer name wins over an inner one.
+
+    Nothing is reported when nothing had to be downloaded."""
+    global _name, _told
     outer = _name
+    if outer is None:
+        _told = False
     _name = outer or name
     try:
         yield
     finally:
         _name = outer
-        if outer is None and _listener:
+        if outer is None and _told and _listener:
             _listener(None)
+
+
+def _tell(done: int, total: int | None, checked: bool = False) -> None:
+    global _told
+    if _name and _listener:
+        _told = True
+        _listener({"name": _name, "done": done, "total": total, "checking": checked})
 
 
 def checking() -> None:
     """The download is over and its files are being checked: no bar can say how long."""
-    if _name and _listener:
-        _listener({"name": _name, "done": 0, "total": None, "checking": True})
+    _tell(0, None, checked=True)
 
 
 class _Nowhere:
@@ -66,14 +77,7 @@ def follow(listener: Listener) -> Callable[[], None]:
             now, total = time.monotonic(), self.total
             if now - last[0] >= EVERY or (total and self.n >= total):
                 last[0] = now
-                listener(
-                    {
-                        "name": _name,
-                        "done": int(self.n),
-                        "total": int(total) if total else None,
-                        "checking": False,
-                    }
-                )
+                _tell(int(self.n), int(total) if total else None)
         return result
 
     std.tqdm.__init__, std.tqdm.update = init, update

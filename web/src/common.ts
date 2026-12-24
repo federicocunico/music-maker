@@ -52,7 +52,8 @@ export const MEMORY = 2 ** 30;
 export function waitsFor(waits: Waits | null, before = 0, after: string | null = null): string {
     if (waits?.for === "memory") {
         const gb = (bytes: number) => Math.round(bytes / MEMORY);
-        return `Waiting for graphics memory: ${gb(waits.free)} GB free, ${gb(waits.needed)} GB needed`;
+        const until = waits.ours ? " until a run ends" : "";
+        return `Waiting for graphics memory${until}: ${gb(waits.free)} GB free, ${gb(waits.needed)} GB needed`;
     }
     if (waits?.for === "paused") {
         return "Waiting: the queue is paused";
@@ -75,8 +76,11 @@ export function timesOf(song: Song): string {
     };
     const end = `${song.stopsAt ? "asks you" : "is ready"} at about ${at(song.endsAt)}`;
     const text = song.job?.state === "queued" ? `Starts at about ${at(song.startsAt)} and ${end}` : `The song ${end}`;
-    const unsure = { memory: ", if that memory is freed soon", paused: ", if the queue goes on soon", place: "" };
-    return text + (song.job?.waits ? unsure[song.job.waits.for] : "");
+    const waits = song.job?.waits;
+    if (waits?.for === "memory" && !waits.ours) {
+        return `${text}, if that memory is freed soon`;
+    }
+    return waits?.for === "paused" ? `${text}, if the queue goes on soon` : text;
 }
 
 /** What the download bar says: its label, how far it is (null when unknown) and the sizes. */
@@ -136,8 +140,8 @@ function read(): Route {
 }
 
 export const route = ref<Route>(read());
-/** Returns a reason to stay, for example unsaved work. */
-export const guard = { leave: null as (() => boolean) | null };
+/** `leave` says whether the page may be left; `unsaved`, whether something would be lost. */
+export const guard = { leave: null as (() => boolean) | null, unsaved: () => false };
 
 let current = location.hash;
 window.addEventListener("hashchange", () => {
@@ -158,7 +162,7 @@ export function go(href: string): void {
 
 /** The screen that matters now for a song. */
 export function stepFor(song: Song): Step {
-    if (song.job?.state === "queued" || song.job?.state === "running") {
+    if (song.job?.active) {
         return "listen";
     }
     return song.waiting ?? (song.ready ? "tab" : "listen");

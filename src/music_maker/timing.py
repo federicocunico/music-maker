@@ -76,10 +76,15 @@ class Way:
     models: str = ENGINES[0]
     device: str = "cuda"
 
+    def skips(self, step: str) -> bool:
+        """The step only writes that there is nothing."""
+        return step in SKIPPED and (self.mode == "fast" or self.models == "fallback")
+
 
 @dataclass(frozen=True)
 class Now:
-    """How far a run is: the running step, and the seconds the finished ones took."""
+    """How far a run is: the running step, and the seconds the finished ones took. All as if it had
+    the graphics card for itself, which is what is expected of the steps."""
 
     step: str | None = None
     since: float = 0.0
@@ -92,7 +97,7 @@ def before_running(step: str, way: Way, length: float) -> float:
     rate = (ON_GPU if way.device == "cuda" else ON_CPU).get(step, 0.0)
     if step == RETRY:
         return RETRY_LOADS + length * (ON_GPU if way.device == "cuda" else ON_CPU)["notes_lineup"]
-    if step in SKIPPED and (way.mode == "fast" or way.models == "fallback"):
+    if way.skips(step):
         return 0.0
     if step == "notes_lineup" and way.models == "fallback":
         rate = FALLBACK[way.device]
@@ -134,7 +139,7 @@ class Times:
         """Expected seconds for these steps, the first of which may be running."""
         now = now or Now()
         expect = {s: self.expected(s, way, length) for s in {*steps, *now.done}}
-        heard = [s for s in now.done if s in TRANSCRIPTION and expect[s] > 0]
+        heard = [s for s in now.done if s in TRANSCRIPTION and not way.skips(s) and expect[s] > 0]
         usual, real = sum(expect[s] for s in heard), sum(now.done[s] for s in heard)
         # The time of a transcription follows the notes more than the length, and the passes agree on them.
         fuller = (real + DOUBT * usual) / (usual + DOUBT * usual) if usual else 1.0
@@ -182,8 +187,8 @@ def lengths(device: str) -> dict[str, float]:
 def roughly(seconds: float) -> str:
     if seconds < 50:
         return "less than a minute"
-    minutes = round(seconds / 60)
+    minutes = int(seconds / 60 + 0.5)  # as the pages do: Python would round 2.5 down, and 3.5 up
     if minutes < 90:
         return "about 1 minute" if minutes == 1 else f"about {minutes} minutes"
-    hours = round(minutes / 30) / 2
+    hours = int(minutes / 30 + 0.5) / 2
     return f"about {hours:g} hours"

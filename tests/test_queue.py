@@ -9,6 +9,7 @@ from music_maker import song
 from music_maker.project import Project
 from music_maker.storage import read_json, write_json
 from music_maker.studio.queue import Job, Load, Queue, Rules, forecast, next_start
+from music_maker.studio.worker import explain
 from music_maker.timing import FILE, Times, Way
 
 # A worker that says it began, then does what the file "do" in the song's folder says.
@@ -154,8 +155,12 @@ def test_a_question_frees_the_place_and_costs_only_the_time_it_ran(bench):
     b.queue._used = {"A": [[time.time(), 120]], "B": [[time.time(), 1800]]}
     asked, other, more = b.run("A", "A1"), b.run("B", "B1"), b.run("B", "B2")
     b.going("A1")
+    before = b.queue.turns()
+    assert before[other].starts > 0
     b.finish(asked, "waiting")
     b.going("B1")
+    after = b.queue.turns()  # those behind move earlier at once
+    assert after[other].starts == 0 and after[more].starts < before[more].starts
     assert asked.state == "waiting"
     b.run("A", "A1")
     b.finish(other)
@@ -195,7 +200,8 @@ class Card(Rules):
     def takes_place(self, job):
         return job.place
 
-    def look(self):
+    def look(self, running):
+        self.asked.append(time.monotonic())
         return self.free
 
     def room(self, job, running, card):
@@ -212,6 +218,24 @@ def test_a_job_waits_for_memory_and_says_so(bench, monkeypatch):
     rules.free = 12
     b.going("A1")
     assert job.as_json()["waits"] is None
+
+
+def test_memory_that_is_freed_is_noticed_soon():
+    assert Queue.LOOK <= 10  # the run starts within 15 seconds, the time to look included
+
+
+def test_the_card_is_not_looked_at_more_often_whatever_wakes_the_queue(bench, monkeypatch):
+    monkeypatch.setattr(Queue, "LOOK", 0.5)
+    rules = Card(6)
+    b = bench(rules)
+    job = b.run("A", "A1")
+    until(lambda: job.waits)
+    end = time.monotonic() + 1.2
+    while time.monotonic() < end:
+        rules.free = 11 - rules.free % 5  # other programs take and leave some all the time
+        b.queue.look_again()
+        time.sleep(0.01)
+    assert 2 <= len(rules.asked) <= 4
 
 
 def test_the_admin_can_start_a_job_that_waits_for_memory(bench):
@@ -262,6 +286,28 @@ def test_the_queue_is_taken_up_after_a_restart(bench, tmp_path):
     assert [j.project.name for j in b.queue.turns()] == ["A1", "B1", "A2"]
 
 
+def test_a_run_that_has_just_ended_is_not_taken_up_again(bench, tmp_path):
+    b = bench(Card(20, tmp_path / "queue.json"))
+    job = b.run("A", "A1")
+    b.going("A1")
+    job.state = "failed"  # while its process is still leaving
+    b.queue.close()
+    assert read_json(b.rules.file)["jobs"] == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        MemoryError(),
+        type("OutOfMemoryError", (RuntimeError,), {})("CUDA out of memory."),
+        RuntimeError("Attempted to access the data pointer on an invalid python storage."),
+    ],
+)
+def test_too_little_memory_is_said_in_words(error):
+    assert "ran out of memory" in explain(error)
+    assert explain(RuntimeError("something else")) is None
+
+
 def test_stopping_a_waiting_job_takes_it_out_and_a_running_one_frees_the_place(bench):
     b = bench()
     first, second, third = b.run("A", "A1"), b.run("B", "B1"), b.run("C", "C1")
@@ -296,8 +342,8 @@ def test_a_finished_step_is_learned_and_one_with_a_download_is_not(bench, tmp_pa
     assert (job.held, job.peak) == (5, 7) and job.expected == pytest.approx(60)
     [(key, points)] = read_json(tmp_path / FILE).items()
     assert key == "notes_mix cuda quality muscriptor" and points[0][0] == 100
-    job.downloaded, job.began = True, 0.0
-    b.queue._learn(job, "separate", 50.0)
+    job.downloaded = True
+    b.queue._learn(job, "separate", 50.0, 0.0)
     assert len(read_json(tmp_path / FILE)) == 1
 
 
@@ -306,8 +352,8 @@ def test_a_finished_step_is_learned_and_one_with_a_download_is_not(bench, tmp_pa
 )
 def test_steps_beside_another_run_are_learned_apart(bench, tmp_path, beside, learned):
     b = bench()
-    job = Job(b.song("A", "A1"), "A", device="cuda", began=0.0, beside=beside)
-    b.queue._learn(job, "separate", 100.0)
+    job = Job(b.song("A", "A1"), "A", device="cuda", length=100.0)
+    b.queue._learn(job, "separate", 100.0, beside)
     file = tmp_path / FILE
     assert (list(read_json(file)) if file.exists() else []) == ([learned] if learned else [])
 
@@ -349,6 +395,89 @@ def test_work_for_the_processor_neither_waits_nor_slows(tmp_path):
     busy, light, queued = loads(tmp_path, ("A", 100, True), ("B", 30, False), ("B", 50, True))
     found = named(forecast([busy], [light, queued], {"A": 100}, 1, 2.0))
     assert found == {"A1": (0, 100), "B2": (0, 30), "B3": (100, 150)}
+
+
+def test_bars_that_are_gone_meanwhile_stop_neither_the_pages_nor_the_queue(bench):
+    b = bench(Card(24))
+    b.run("A", "A1")
+    b.going("A1")
+    song = b.song("B", "B1")
+    score = song.stage_dir("arrange") / "score.json"
+    write_json(score, {"bar_times": [0, 2, 4, 6, 8, 10]})
+    job = b.queue.transcribe(song, {"first": 3, "last": 4, "source": "mix", "kinds": ["bass"]}, "B")
+    assert job.length == 4 and job.log.name == "bars.log"  # that of the song's run stays
+    write_json(score, {"bar_times": [0, 2]})
+    assert job in b.queue.turns()
+
+
+def test_a_song_that_cannot_be_read_spoils_the_times_of_no_other(bench, monkeypatch):
+    b = bench()
+
+    def left(self, job):
+        if job.owner == "B":
+            raise OSError("its files are gone")
+        return 60.0
+
+    monkeypatch.setattr(Queue, "left", left)
+    b.run("A", "A1"), b.run("B", "B1"), b.run("C", "C1")
+    b.going("A1")
+    assert {j.project.name for j in b.queue.turns()} == {"A1", "B1", "C1"}
+
+
+def test_a_run_that_could_not_be_begun_leaves_no_process(bench, monkeypatch):
+    b, seen, turns = bench(), [], Queue.turns
+
+    def broken(self):
+        begun = [j for j in self._running if j.process and j.owner == "A"]
+        if begun:
+            seen.extend(j.process for j in begun)
+            raise RuntimeError("it could not be read")
+        return turns(self)
+
+    monkeypatch.setattr(Queue, "turns", broken)
+    failed, other = b.run("A", "A1"), b.run("B", "B1")
+    b.going("B1")
+    assert failed.state == "failed" and seen[0].wait(10) is not None
+    assert other.state == "running"
+
+
+def test_a_full_disk_does_not_stop_the_queue(bench, monkeypatch, tmp_path):
+    b = bench(Card(24, tmp_path / "queue.json"))
+    first, second = b.run("A", "A1"), b.run("B", "B1")
+    b.going("A1")
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("music_maker.studio.queue.write_json", full)
+    b.rules.over = full
+    b.finish(first)
+    b.going("B1")
+    assert (first.state, second.state) == ("finished", "running")
+
+
+def test_what_a_run_used_before_a_restart_is_counted(bench, tmp_path):
+    file = tmp_path / "queue.json"
+    b = bench(Card(24, file))
+    job = b.run("A", "A1")
+    b.going("A1")
+    job.started -= 600
+    b.queue.close()
+    [[_, seconds]] = read_json(file)["used"]["A"]
+    assert seconds >= 600
+
+
+def test_time_beside_another_run_counts_as_what_it_would_have_taken_alone(tmp_path):
+    times = Times(tmp_path / FILE)
+    for shared, seconds in ((False, 100), (True, 200)):
+        times.learn("notes_mix", Way(), 100, seconds, shared)
+    queue = Queue(["none"], times)
+    job, moment = Job(Project(tmp_path / "tune"), state="running", stage="notes_mix"), time.monotonic()
+    job.began, job.beside_since = moment - 90, moment - 60
+    assert queue._now(job).since == pytest.approx(60, abs=1)  # 30 alone, and 60 that count for 30
+    job.beside_since, job.beside, job.beside_before = None, 60.0, 60.0  # all in an earlier step
+    assert queue._now(job).since == pytest.approx(90, abs=1)
+    queue.close()
 
 
 def test_only_steps_marked_so_use_the_card():

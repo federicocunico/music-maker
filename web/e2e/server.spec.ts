@@ -143,6 +143,10 @@ test("a session that ends leaves the page as it is and asks to sign in", async (
     const dialog = marta.getByRole("dialog", { name: "Sign in again to go on" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByLabel("Name")).toHaveValue("marta");
+    for (let i = 0; i < 4; i++) {
+        await marta.keyboard.press("Escape"); // the browser closes it at the second, whatever the page wants
+    }
+    await expect(dialog).toBeVisible();
     await dialog.getByLabel("Password").fill("wrong");
     await dialog.getByRole("button", { name: "Sign in" }).click();
     await expect(dialog.getByText("This name and password do not match.")).toBeVisible();
@@ -165,10 +169,15 @@ test("signing out leaves the sign-in page, and a disabled person stays out", asy
 });
 
 test("the pages fit a phone", async () => {
-    for (const [page, name] of [[marta, "sign-in"], [home, "admin"]] as const) {
-        await page.setViewportSize({ width: 380, height: 800 });
-        const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-        expect(over, name).toBeLessThanOrEqual(0);
+    const songs = await home.context().newPage();
+    await songs.goto(`${HOME}/#/`);
+    await expect(songs.getByText("Drop a song here")).toBeVisible();
+    for (const [page, name] of [[marta, "sign-in"], [home, "admin"], [songs, "songs"]] as const) {
+        for (const width of [380, 360, 320]) {
+            await page.setViewportSize({ width, height: 800 });
+            const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+            expect(over, `${name} at ${width}`).toBeLessThanOrEqual(0);
+        }
     }
 });
 

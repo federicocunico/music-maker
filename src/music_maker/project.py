@@ -14,6 +14,9 @@ from pathlib import Path
 
 from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 
+# Characters and names that Windows or Linux do not allow in a file name.
+UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
+RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
 AUDIO_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a"}
 # ffmpeg goes by the content of a file, whatever its name. A playlist would make it open other
 # files, or addresses, so only formats that hold their sound themselves are read.
@@ -36,16 +39,46 @@ class ImportFailed(Exception):
         self.reason = reason or message
 
 
+class InUse(Exception):
+    """Windows removes no file that is being read, for example sent to someone who listens to it."""
+
+    status = 409
+
+    def __init__(self):
+        super().__init__("One of the recordings is being listened to or downloaded. Try again in a moment.")
+
+
+def discard(folder: Path) -> None:
+    """Remove a folder, or nothing of it."""
+    # Renamed first: names with a dot are not listed, so a removal cut short leaves no half a song.
+    gone = folder.with_name(f".{folder.name}-{uuid.uuid4().hex[:8]}.deleted")
+    try:
+        move_new(folder, gone)
+    except PermissionError:
+        raise InUse from None
+    with contextlib.suppress(PermissionError):  # what is left goes at the next start
+        remove_tree(gone)
+
+
+def file_name(sent: str) -> str:
+    """The name of a file someone sent, as one this computer can write."""
+    name = Path(UNSAFE.sub("_", Path(sent.replace("\\", "/")).name))
+    stem = name.stem[:150].encode("utf-8", "ignore")[:200].decode("utf-8", "ignore")
+    return ("_" if RESERVED.fullmatch(stem) else "") + stem + name.suffix[:10]
+
+
 @dataclass(frozen=True)
 class Project:
     root: Path
 
     def delete(self) -> None:
         """Remove the song and everything made from it."""
-        # Renamed first: names with a dot are not listed, so a removal cut short leaves no half a song.
-        gone = self.root.with_name(f".{self.name}-{uuid.uuid4().hex[:8]}.deleted")
-        move_new(self.root, gone)
-        remove_tree(gone)
+        discard(self.root)
+
+    def free(self) -> None:
+        """Remove what the steps wrote, which can be made again."""
+        if (self.root / "stages").exists():
+            discard(self.root / "stages")
 
     @property
     def name(self) -> str:
@@ -232,7 +265,8 @@ def find_project(name_or_file: str, workspace: Path) -> Project:
 
 def remove_deleted(workspace: Path) -> None:
     """Finish removals that were cut short. What cannot be removed now is left for the next time."""
-    for folder in Path(workspace).glob(".*.deleted"):
+    found = [f for where in (".*.deleted", "*/.*.deleted") for f in Path(workspace).glob(where)]
+    for folder in found:
         with contextlib.suppress(OSError):
             remove_tree(folder)
 

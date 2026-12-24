@@ -7,3 +7,7 @@ export const OPERATIONS = ["reassign", "swap", "copy", "merge", "remove"] as con
 export const STEMS = ["guitar", "lead_guitar", "rhythm_guitar", "bass", "drums", "lead_vocals", "backing_vocals", "other", "piano"] as const;
 export const TECHNIQUES = ["bend", "slide", "hammer", "pull", "vibrato", "palm_mute"] as const;
 export const VOICINGS = ["jazz", "standard"] as const;
+export const ADMIN = "admin";
+export const LONG_PASSWORD = 12;
+export const INVITATION_HOURS = 48;
+export const CLOSE_PERCENT = 15;

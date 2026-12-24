@@ -29,6 +29,13 @@ def test_bars_counting_bytes_are_reported_under_the_name_given(heard):
     ]
 
 
+def test_a_model_that_is_already_here_is_not_told_as_downloaded(heard):
+    """The queue leaves the time of a step that downloaded something out of what it learns."""
+    with downloads.downloading("MuScriptor large"):
+        pass
+    assert heard == []
+
+
 def test_bars_outside_a_download_are_ignored_and_the_outer_name_wins(heard):
     tqdm(total=10, unit="B").update(10)
     with downloads.downloading("MuScriptor large"), downloads.downloading("model.safetensors"):

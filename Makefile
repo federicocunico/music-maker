@@ -168,9 +168,9 @@ docker-auto:
 	$(NEED_SONG)$(IN_CONTAINER) run "$(SONG)" $(OPTIONS) --auto
 
 docker-server:
+	$(info When this ends$(comma) the server is at http://127.0.0.1:$(or $(MM_PORT),4310). make funnel-on puts it on the internet.)
 	$(IN_SERVER) server-password --missing
 	$(COMPOSE) up --detach --wait server
-	$(info The server is at http://127.0.0.1:$(or $(MM_PORT),4310), as the admin. make funnel-on puts it on the internet.)
 
 docker-server-stop:
 	$(COMPOSE) stop server

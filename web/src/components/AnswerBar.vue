@@ -17,7 +17,7 @@ const props = defineProps<{
     consequences: Consequences | null;
 }>();
 const emit = defineEmits<{ confirm: []; save: []; close: [] }>();
-const active = computed(() => props.song.job?.state === "running" || props.song.job?.state === "queued");
+const active = computed(() => props.song.job?.active ?? false);
 const settled = computed(() => props.song.ready && !props.changed);
 </script>
 

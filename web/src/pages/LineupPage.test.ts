@@ -84,6 +84,17 @@ async function choose(name: string, seconds: number) {
     await nextTick();
 }
 
+test("a name being typed stays while the rest of the page moves", async () => {
+    const name = box.querySelector<HTMLInputElement>('input[aria-label="Name of the instrument"]')!;
+    name.value = "Upright b";
+    name.dispatchEvent(new Event("input"));
+    state.loading.push("bass"); // a recording begins to load
+    await nextTick();
+    state.loading.pop();
+    await nextTick();
+    expect(name.value).toBe("Upright b");
+});
+
 describe("the waveform of an instrument", () => {
     test("of a lead guitar is that of the lead track alone", async () => {
         await choose("Lead guitar", 20);
