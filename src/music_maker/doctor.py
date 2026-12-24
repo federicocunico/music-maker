@@ -14,7 +14,7 @@ from .models import registry
 from .welcome import SHORTCUT
 
 MIN_NODE = 22
-MIN_VRAM_GB = 11
+MIN_VRAM_GB = 7.5  # a card of 8 GB reports a little less; a run takes 6
 MIN_DISK_GB = 20
 # Main memory for a run: the most one used (docs/evaluation.md: 4.3 GB with the GPU,
 # 8.3 GB on the CPU), and about 3.5 GB for the system.
@@ -148,7 +148,8 @@ def check_gpu() -> Check:
             "GPU",
             "warning",
             f"{name} has {memory:.0f} GB",
-            "12 GB or more is recommended. If memory runs out, try `--mode fast`.",
+            "8 GB or more is recommended. If memory runs out, close other programs that use the card, or "
+            "try the simpler models: `--fallback`.",
         )
     return Check("GPU", "ok", f"{name}, {memory:.0f} GB")
 

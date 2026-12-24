@@ -38,14 +38,26 @@ def same_everywhere():
     return sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH])
 
 
+def file_in_memory(path, device: str):
+    """The weights, in the memory of the computer whatever ``device`` says.
+
+    MuScriptor reads them straight onto the graphics card, beside the model they are
+    copied into: 11 GB for a moment, when transcribing needs less than half of that.
+    """
+    from safetensors.torch import load_file
+
+    return load_file(path)
+
+
 class Transcriber:
     """Holds the model on the GPU; use as a context manager to release it."""
 
     def __enter__(self) -> Transcriber:
-        from muscriptor import TranscriptionModel
+        from muscriptor import TranscriptionModel, transcription_model
         from muscriptor.models import lm
         from muscriptor.modules import conditioners
 
+        transcription_model.load_file = file_in_memory
         for module in (lm, conditioners):
             module.print = lambda *args, **kwargs: None  # timings for every five-second chunk
 

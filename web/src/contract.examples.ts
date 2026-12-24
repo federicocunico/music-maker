@@ -1422,14 +1422,16 @@ export const nobody = {
     "server": true,
     "remote": true,
     "name": null,
-    "admin": false
+    "admin": false,
+    "again": null
 } satisfies Me;
 
 export const theAdmin = {
     "server": true,
     "remote": false,
     "name": "admin",
-    "admin": true
+    "admin": true,
+    "again": "with make server"
 } satisfies Me;
 
 export const invited = {

@@ -9,6 +9,7 @@ import subprocess
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 
@@ -131,6 +132,7 @@ def test_the_local_door_is_the_admin_and_refuses_what_a_tunnel_brings(place):
         "remote": False,
         "name": "admin",
         "admin": True,
+        "again": "with make server",
     }
     assert place.home.get("/api/admin/people").status_code == 200
     for headers in (
@@ -211,6 +213,7 @@ def test_the_studio_of_one_person_has_no_accounts_and_no_admin_page(tmp_path):
             "remote": False,
             "name": "admin",
             "admin": True,
+            "again": "with make studio",
         }
         for path in ("/api/admin/people", "/api/session", "/api/invitation"):
             assert studio.get(path).status_code in (404, 405)
@@ -221,13 +224,28 @@ def test_the_studio_of_one_person_has_no_accounts_and_no_admin_page(tmp_path):
 # --- signing in ---
 
 
+def test_the_server_starts_on_a_folder_whose_permissions_it_may_not_change(tmp_path, monkeypatch):
+    # As in the container, on a folder that `make server` made on Windows.
+    def refused(*_, **__):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(Path, "chmod", refused)
+    assert Server(tmp_path).folder.is_dir()
+
+
 def test_signing_in_and_out(place):
     first = place.away("marta")
     second = place.away()
     assert second.post("/api/session", json={"name": "Marta", "password": "wrong"}).status_code == 401
     assert second.get("/api/me").json()["name"] is None
     assert second.post("/api/session", json={"name": "Marta", "password": PASSWORD}).status_code == 200
-    assert second.get("/api/me").json() == {"server": True, "remote": True, "name": "marta", "admin": False}
+    assert second.get("/api/me").json() == {
+        "server": True,
+        "remote": True,
+        "name": "marta",
+        "admin": False,
+        "again": None,
+    }
     second.delete("/api/session")
     assert second.get("/api/songs").status_code == 401 and first.get("/api/songs").status_code == 200
     first.delete("/api/sessions")

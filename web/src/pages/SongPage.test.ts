@@ -95,10 +95,10 @@ test("compressed sound is asked for only from elsewhere", async () => {
     await open(null);
     expect(asked).toHaveBeenLastCalledWith("mix", "whole", undefined);
     app!.unmount();
-    me.value = { server: true, remote: true, name: "marta", admin: false };
+    me.value = { server: true, remote: true, name: "marta", admin: false, again: null };
     await open(null);
     expect(asked).toHaveBeenLastCalledWith("mix", "whole", "small");
-    me.value = { server: false, remote: false, name: null, admin: false };
+    me.value = { server: false, remote: false, name: null, admin: false, again: null };
 });
 
 const settled = () => new Promise((done) => setTimeout(done));

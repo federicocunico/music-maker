@@ -296,8 +296,25 @@ Four runs of one song say that learning works, not how often a time will be righ
 The first song after a pause reads the models from the disk again, about 45 seconds more
 for the separation. On a whole song that is 4%; half a minute of music in fast mode took
 146 s where 88 were expected, and the next one 71 where the first had taught 124.
-A run held at most 10.4 GB of graphics memory. Two at once were asked for and did not fit in the 24 GB,
-so how much they slow each other is not known.
+
+### Two songs at once
+
+A run held up to 10.4 GB of graphics memory, but only while the main model was loaded:
+its file was read onto the card beside the model. Since 24 December 2026 it is read into
+the computer's memory first. The notes are the same, all 562 of half a minute of music,
+and the most a run holds is 5.2 GB, 6 with what the driver adds; transcribing takes 3.9.
+
+So two fit beside other programs that use 3.5 GB of the 24. One minute of 6_Pacco in
+quality mode, in the container (`make docker-server`), with the songs in a Windows folder:
+
+| | Each took | Both ready after | Most graphics memory, other programs included | Most memory of the container |
+| --- | --- | --- | --- | --- |
+| One alone | 508 s (510 expected) | 1016 s, one after the other | 9.4 GB | 2.5 GB |
+| Two at once | 738 s | 738 s | 14.9 GB | 4.9 GB |
+
+Each is 1.45 times slower, and both are ready in 27% less time. The expected time of the
+two was 1008 s, because the program started from a guess of twice as slow: now it starts
+from 1.5, and then learns.
 
 ## Windows and the container
 

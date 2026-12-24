@@ -60,7 +60,7 @@ def test_what_changes_the_time_is_learned_apart(times):
 
 
 def test_steps_beside_another_run_say_only_how_much_it_slows_them(times):
-    assert times.slowdown() == 2
+    assert times.slowdown() == timing.SLOWDOWN
     times.learn("separate", Way(), 100, 100)
     times.learn("separate", Way(), 100, 190, shared=True)
     assert times.expected("separate", Way(), 100) == 100

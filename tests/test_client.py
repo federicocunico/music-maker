@@ -8,6 +8,7 @@ import pytest
 
 from music_maker import doctor
 from music_maker import welcome as first
+from music_maker.config import start_again
 from music_maker.models import registry
 
 PACKAGING = Path(__file__).parents[1] / "packaging"
@@ -71,6 +72,23 @@ def test_missing_licences_and_notices_stop_the_build(folder):
 def test_every_listed_component_says_where_it_comes_from():
     listed = json.loads((PACKAGING / "components.json").read_text(encoding="utf-8"))
     assert all(c["name"] and c["licence"] and c["source"] for c in listed["included"])
+
+
+@pytest.mark.parametrize(
+    "variable, server, words",
+    [
+        (None, False, "with make studio"),
+        (None, True, "with make server"),
+        ("MUSIC_MAKER_SHOWN_WORKSPACE", True, "with make docker-server"),
+        ("MUSIC_MAKER_CLIENT", False, "from the Start menu"),
+    ],
+)
+def test_the_page_names_a_way_to_start_again_that_the_user_has(monkeypatch, variable, server, words):
+    for name in ("MUSIC_MAKER_SHOWN_WORKSPACE", "MUSIC_MAKER_CLIENT"):
+        monkeypatch.delenv(name, raising=False)
+    if variable:
+        monkeypatch.setenv(variable, "1")
+    assert start_again(server) == words
 
 
 class Person:

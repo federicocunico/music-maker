@@ -25,6 +25,13 @@ def in_client() -> bool:
     return bool(os.environ.get("MUSIC_MAKER_CLIENT"))
 
 
+def start_again(server: bool) -> str:
+    """How whoever sees that the studio is closed opens it again: "Start it again ..."."""
+    if in_client():
+        return "from the Start menu"
+    return f"with make {'docker-' if in_container() else ''}{'server' if server else 'studio'}"
+
+
 def shown(path: Path) -> str:
     """The path as the user knows it.
 

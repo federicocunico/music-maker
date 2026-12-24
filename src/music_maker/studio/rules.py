@@ -12,8 +12,8 @@ from ..timing import RETRY, TRANSCRIPTION
 from . import computer
 from .queue import Job, Rules, chosen_for, way_of
 
-# Before the first run has told how much it takes.
-NEEDS = 11 << 30
+# Before the first run has told how much it takes. Measured: 5.2 GB, and most of one more for the driver.
+NEEDS = 7 << 30
 SPARE = 1.1  # on top of the most it was seen to take
 PLACES = (1, 2)
 CLOSE = 0.15  # an estimate this near to the real time was right

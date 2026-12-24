@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from ..config import start_again
 from .accounts import ADMIN, SESSION, Refused
 from .door import COOKIE, VIEWER, address, is_remote
 from .server import Server
@@ -38,6 +39,8 @@ def about(request: Request, server: Server | None) -> dict:
         "remote": is_remote(request),
         "name": who.name if who else None,
         "admin": bool(who and who.admin),
+        # Told while it still answers. People elsewhere can only ask the admin.
+        "again": None if is_remote(request) else start_again(server is not None),
     }
 
 

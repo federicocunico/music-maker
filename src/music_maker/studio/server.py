@@ -5,6 +5,7 @@ All of it is kept in ``workspace/.server``. The admin's songs are those of the w
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -56,7 +57,9 @@ class Server:
     def __init__(self, workspace: Path):
         self.workspace, self.folder = workspace, workspace / FOLDER
         self.folder.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
+        # For whoever runs the server only. In the container a folder made by Windows cannot be changed,
+        # and is already as private as the account of its owner.
+        with contextlib.suppress(PermissionError):
             self.folder.chmod(0o700)
         self.accounts = Accounts(self.folder)
         self.rules = ServerRules(self.folder)

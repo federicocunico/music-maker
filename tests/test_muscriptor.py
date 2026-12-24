@@ -46,3 +46,30 @@ def test_a_failed_load_is_tried_once_more(monkeypatch, tmp_path, failures, loade
         with pytest.raises(RuntimeError, match="invalid python storage"):
             muscriptor.Transcriber().__enter__()
     assert len(calls) == min(failures + 1, 2)
+
+
+def test_the_file_is_read_beside_the_card_not_onto_it(tmp_path, monkeypatch):
+    # On the card, the file and the model would take 11 GB for a moment, and half is enough.
+    import muscriptor as package
+    import torch
+    from muscriptor import transcription_model
+    from safetensors.torch import save_file
+
+    save_file({"weights": torch.arange(3.0)}, tmp_path / "model.safetensors")
+
+    def load_model(path, device, dtype):
+        # "meta" is a device that holds nothing: reading onto it would lose the numbers.
+        return transcription_model.load_file(path, device="meta")
+
+    monkeypatch.setattr(transcription_model, "load_file", None)
+    monkeypatch.setattr(package.TranscriptionModel, "load_model", staticmethod(load_model))
+    monkeypatch.setattr(muscriptor, "muscriptor_weights", lambda: tmp_path / "model.safetensors")
+    weights = muscriptor.Transcriber().__enter__()._model["weights"]
+    assert weights.device == torch.device("cpu") and weights.tolist() == [0, 1, 2]
+
+
+def test_the_library_still_reads_its_file_where_it_is_replaced():
+    """An update that reads it some other way would need the 11 GB again, without a word."""
+    from muscriptor import TranscriptionModel
+
+    assert "load_file" in TranscriptionModel.load_model.__func__.__code__.co_names

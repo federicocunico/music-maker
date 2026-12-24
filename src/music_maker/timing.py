@@ -64,8 +64,8 @@ FILE = ".times.json"  # in the folder of the songs
 LATEST = 30  # times kept for each step
 # How much a finished transcription says about the others, against what was expected.
 DOUBT = 0.25
-# How much slower two runs go together, until it has been seen.
-SLOWDOWN = 2.0
+# How much slower two runs go together, until it has been seen. Measured: 508 s alone, 738 s together.
+SLOWDOWN = 1.5
 
 
 @dataclass(frozen=True)

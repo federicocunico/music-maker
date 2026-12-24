@@ -115,6 +115,13 @@ def test_a_card_that_pytorch_cannot_use_is_reported(monkeypatch, driver, cuda, w
     assert "CPU will be used" in check.detail and fix in check.fix
 
 
+@pytest.mark.parametrize("gb, state", [(7.99, "ok"), (6.0, "warning")])
+def test_a_card_of_8_gb_is_enough(monkeypatch, gb, state):
+    monkeypatch.setattr(doctor, "gpu", lambda: ("NVIDIA Small", gb))
+    monkeypatch.setattr(doctor, "gpu_works", lambda: None)
+    assert doctor.check_gpu().state == state
+
+
 def test_a_card_that_fails_when_used_is_a_problem(monkeypatch):
     monkeypatch.setattr(doctor, "gpu_works", lambda: "no kernel image is available")
     check = doctor.check_gpu()

@@ -53,7 +53,7 @@ afterEach(() => {
     app?.unmount();
     box.innerHTML = "";
     vi.unstubAllGlobals();
-    me.value = { server: false, remote: false, name: null, admin: false };
+    me.value = { server: false, remote: false, name: null, admin: false, again: null };
 });
 
 const signedIn = { ...nobody, name: "marta" };

@@ -9,14 +9,16 @@ export interface Me {
     /** Null for someone not signed in. */
     name: string | null;
     admin: boolean;
+    /** How to start the studio again when it is closed; null for people elsewhere, who cannot. */
+    again: string | null;
 }
 
-export const me = ref<Me>({ server: false, remote: false, name: null, admin: false });
+export const me = ref<Me>({ server: false, remote: false, name: null, admin: false, again: "with make studio" });
 
 /** Why nothing answers, and what to do about it. */
 export function lost(): string {
     if (me.value.remote) {
         return "The server does not answer. Check your connection; if it goes on, ask the admin.";
     }
-    return `The studio is not running. Start it again with ${me.value.server ? "make server" : "make studio"}, then reload this page.`;
+    return `The studio is not running. Start it again with ${me.value.again}, then reload this page.`;
 }

@@ -6,7 +6,7 @@ Expect a good draft, not a finished score: some notes will be wrong or missing, 
 
 ## What you need
 
-- Windows 10/11 or Linux, with an NVIDIA GPU. 12 GB of memory or more is recommended.
+- Windows 10/11 or Linux, with an NVIDIA GPU. 8 GB of memory or more is recommended: a song takes about 6.
 - About 20 GB of free disk space.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and [ffmpeg](https://ffmpeg.org/download.html). On Windows:
 
@@ -16,7 +16,7 @@ Expect a good draft, not a finished score: some notes will be wrong or missing, 
 
 - Optional: `make` (`winget install GnuWin32.Make` on Windows). Every command below also has a version without it.
 
-If you prefer not to install these, use [Docker](#with-docker) instead: it brings all of them.
+If you prefer not to install these, use [Docker](#with-docker) instead: it brings all of them. Someone who only makes tabs and does not develop can use the [Windows program](#the-windows-program).
 
 ## Quickstart
 
@@ -103,6 +103,30 @@ Good to know:
 - Only this computer can open the studio. To let other people in, see [For other people](#for-other-people).
 - Do not publish the image: some packages in it may not be redistributed.
 
+## The Windows program
+
+For someone who only wants to make tabs: one file to open, without a terminal, Docker or an administrator's password. Whoever develops the project makes that file with `make installer`; it is not offered for download, because this repository has no licence yet.
+
+**What the computer needs.** Windows 10 (version 1809 or newer) or 11, 64 bit; about 20 GB of free space; an internet connection for the first start. An NVIDIA graphics card with a driver of version 525 or newer is strongly recommended: a song that takes 20 minutes with one takes hours without.
+
+**1. Install.** Open `Music-Maker-Setup-….exe`. Windows may show a blue window, *Windows protected your PC*, because the file is not signed: choose *More info*, then *Run anyway*, only if you got the file from someone you trust. If a component of Microsoft is missing, Windows asks once for an administrator; on most computers it is there.
+
+**2. Start it for the first time.** Choose *Music Maker* in the Start menu. A black window opens and works by itself for ten minutes to an hour, depending on your connection. It downloads about 4 GB of packages, then asks about the main model:
+
+- press Enter to accept [its terms](https://huggingface.co/MuScriptor/muscriptor-large): no commercial use, and only music you have the rights to. It is another 5 GB, needs no account, and knows every kind of instrument;
+- or type `S` and Enter to leave it out. Simpler models are used, which know only guitar, bass, piano and drums. *Choose the main model* in the Start menu asks again whenever you like.
+
+You can close the window at any moment: the next start goes on from there.
+
+**3. Make a tab.** The studio opens in the browser: drop a song on the page. The [next chapter](#the-studio) tells what each screen is for. Keep the black window open while you use it, and close it when you have finished.
+
+Good to know:
+
+- Your songs and tabs are in the folder `Music Maker` of your user, which *My songs* in the Start menu opens.
+- To update, open the newer installer. Songs, tabs, models and choices stay, and only what changed is downloaded.
+- To remove it, use *Uninstall Music Maker* in the Start menu. That frees the whole space except your songs, which stay where they are until you delete them.
+- If the black window says that something went wrong, start Music Maker again: most problems are an interrupted connection, and nothing is downloaded twice.
+
 ## The studio
 
 ![The tab screen: volumes of the recording and of the tab, the guitar tab with doubtful notes ringed, and one question about a note](docs/studio.png)
@@ -153,7 +177,7 @@ The first time it shows a page of Tailscale where you allow Funnel; allow it and
 
 What to expect:
 
-- **Queue.** One song at a time uses the graphics card. The next to start belongs to whoever used the card least in the last 24 hours, you included. A song also waits while other programs fill the card's memory. *Admin* can allow two songs at once; each takes up to 11 GB of graphics memory, so on a card of 24 GB that happens only while no other program uses it. The queue is still there after a restart; a song that was running goes on from its last finished step.
+- **Queue.** One song at a time uses the graphics card. The next to start belongs to whoever used the card least in the last 24 hours, you included. A song also waits while other programs fill the card's memory. *Admin* can allow two songs at once, if there is room for the 6 GB that each takes. Each is then slower, but both are ready sooner than one after the other: 12 minutes instead of 17 for two songs of one minute. The queue is still there after a restart; a song that was running goes on from its last finished step.
 - **Times.** Each song says when it starts and when it is ready. The times are learned from the songs done on this computer: expect the first ones to be off by 20%, the next by less than 10%. *Admin* shows how many were right within 15%.
 - **Questions.** A song that stops to ask gives up its place, and is queued again when its owner answers. The browser can notify them while the page is open.
 - **Space.** Each person has 20 GB, which you can change. A song of four minutes takes 500 to 800 MB, most of it intermediate results that *Admin* can free. With less than 5 GB left on the disk nothing new is accepted.
@@ -265,7 +289,7 @@ Measured on an RTX 3090 with a song of 2 minutes and 36 seconds:
 | quality (default) | about 21 minutes |
 | fast | about 6 minutes |
 
-Transcription takes most of it and grows with the length of the song. It used about 11 GB of GPU memory. A song of 8 minutes and 20 seconds took 20 minutes in fast mode. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
+Transcription takes most of it and grows with the length of the song. It uses about 6 GB of GPU memory. A song of 8 minutes and 20 seconds took 20 minutes in fast mode. Running again after changing the rhythm or the parts takes a few seconds; changing the lineup repeats most of the transcription.
 
 ## Measuring accuracy
 

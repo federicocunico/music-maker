@@ -15,7 +15,8 @@ HEARD = {"separate": 90.0, "notes_mix": 200.0}  # the steps of a run that transc
 
 
 @pytest.fixture
-def rules(tmp_path):
+def rules(tmp_path, monkeypatch):
+    monkeypatch.setattr("music_maker.studio.rules.NEEDS", 11 * GB)  # what was measured may change
     return ServerRules(tmp_path / ".server")
 
 
