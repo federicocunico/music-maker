@@ -160,7 +160,9 @@ function Invoke-MusicMaker {
 Test-Alone
 New-Item -ItemType Directory -Force $Data | Out-Null
 Set-Surroundings
-if (Test-OldCard) { $env:CUDA_VISIBLE_DEVICES = '-1' }  # otherwise every song would fail on it
+# Without a card that works here, the processor: PyTorch may still find an old one, or a part of a driver,
+# and then every song would fail.
+if (-not (Test-Path "$System\nvidia-smi.exe") -or (Test-OldCard)) { $env:CUDA_VISIBLE_DEVICES = '-1' }
 # What a closed window left half downloaded and cannot be continued.
 Remove-Item "$Data\cache\.tmp*", "$Data\models\*.partial" -Recurse -Force -ErrorAction SilentlyContinue
 Install-Packages
