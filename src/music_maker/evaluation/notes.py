@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import checkpoints
 from ..grid import grid_from_json
-from ..pipeline import Decisions
 from ..project import Project
 from ..quantize import TICKS
 from ..stages.arrange import played_hits
@@ -26,10 +26,7 @@ HIT = 0.05
 
 def parts_decision(project: Project) -> dict:
     """The parts answer in use: the user's, or the proposal an automatic run accepted."""
-    return (
-        Decisions(project).all().get("parts")
-        or read_json(project.stage_dir("parts") / "proposal.json")["value"]
-    )
+    return checkpoints.load(project, "parts").value
 
 
 def drum_pitch(piece: str) -> int:

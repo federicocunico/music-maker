@@ -1,108 +1,194 @@
-"""How long a song will take, on the graphics card and on the CPU.
+"""How long a song will take, learned from the songs already made on this computer.
 
-Times are seconds of work per second of music. Each step finished in the studio
-replaces its value with what this computer really needs, kept apart by device:
-a workspace may be used with and without a graphics card.
+A step takes a fixed time, mostly loading its model, and a time that grows with
+the song. Both are fitted to the latest times it really took. What was learned is
+kept in one file beside the songs, apart for whatever changes the time: the
+device, whether another run shared the graphics card and, for the transcription,
+the mode and the models.
 """
 
 from __future__ import annotations
 
-from .config import MODES
-from .project import Project
-from .storage import read_json, write_json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from statistics import median
 
-# One song on an RTX 3090.
+from .config import MODES
+from .settings import ENGINES, every_pass
+from .storage import Kept
+
+# Seconds of work per second of music, before a step has run here. Two songs of 2:36 and 4:05
+# on an RTX 3090; see docs/evaluation.md.
 ON_GPU = {
     "separate": 0.78,
     "lead_rhythm": 0.2,  # not measured
-    "lineup": 0.1,
-    "rhythm": 0.06,
-    "notes_mix": 1.27,
-    "notes_lineup": 1.97,
-    "notes_shifted": 2.27,
-    "notes_stems": 1.79,
-    "drum_hits": 0.1,
-    "harmony": 0.12,  # 6-pacco, with the stems; it uses only the CPU
+    "lineup": 0.0,
+    "rhythm": 0.03,
+    "grid": 0.003,
+    "notes_mix": 1.63,
+    "notes_lineup": 1.92,
+    "notes_shifted": 2.21,
+    "notes_stems": 1.72,
+    "drum_hits": 0.04,
+    "consensus": 0.02,
+    "parts": 0.013,
+    "arrange": 0.005,
+    "export": 0.035,
+    "harmony": 0.12,
+    "techniques": 0.1,
 }
 # One minute of music on an Intel i9-12900F (12 threads), in the container; see docs/evaluation.md.
-ON_CPU = {
+# The steps that are not here do not use the graphics card.
+ON_CPU = ON_GPU | {
     "separate": 12.7,
     "lead_rhythm": 2.4,  # one song on a Ryzen CPU
-    "lineup": 0.1,
     "rhythm": 0.07,
     "notes_mix": 30.1,
     "notes_lineup": 24.8,
     "notes_shifted": 22.5,
     "notes_stems": 22.9,
-    "drum_hits": 0.04,
-    "harmony": 0.12,  # as on the graphics card computer: it uses only the CPU
 }
-# The one pass of the freely downloadable models on the CPU.
-FALLBACK_ON_CPU = 0.42
-# What fast mode and the fallback models leave out.
-SKIPPED = {"notes_mix": 0.0, "notes_shifted": 0.0, "notes_stems": 0.0}
-OTHER = 0.02
+# The one pass of the freely downloadable models.
+FALLBACK = {"cuda": 0.1, "cpu": 0.42}
+# What fast mode and those models leave out.
+SKIPPED = ("notes_mix", "notes_shifted", "notes_stems")
+TRANSCRIPTION = ("notes_mix", "notes_lineup", "notes_shifted", "notes_stems")
 # Steps only some songs have.
 OPTIONS = ("lead_rhythm", "harmony")
+# A few bars transcribed again: loading the model, then as the pass over the known instruments.
+RETRY = "retry"
+RETRY_LOADS = 20.0
+
+FILE = ".times.json"  # in the folder of the songs
+LATEST = 30  # times kept for each step
+# How much a finished transcription says about the others, against what was expected.
+DOUBT = 0.25
+# How much slower two runs go together, until it has been seen.
+SLOWDOWN = 2.0
 
 
-def _file(project: Project):
-    return project.root.parent / ".timings.json"
+@dataclass(frozen=True)
+class Way:
+    """What a song is made with, as far as time goes."""
+
+    mode: str = MODES[0]
+    models: str = ENGINES[0]
+    device: str = "cuda"
+
+    def skips(self, step: str) -> bool:
+        """The step only writes that there is nothing."""
+        return step in SKIPPED and not every_pass(self.mode, self.models)
 
 
-def _key(mode: str, device: str) -> str:
-    return mode if device == "cuda" else f"{mode} on {device}"
+@dataclass(frozen=True)
+class Now:
+    """How far a run is: the running step, and the seconds the finished ones took. All as if it had
+    the graphics card for itself, which is what is expected of the steps."""
+
+    step: str | None = None
+    since: float = 0.0
+    fraction: float = 0.0
+    done: dict[str, float] = field(default_factory=dict)
 
 
-def _measured(project: Project) -> dict[str, dict[str, float]]:
-    return read_json(_file(project)) if _file(project).exists() else {}
+def before_running(step: str, way: Way, length: float) -> float:
+    """Expected seconds of a step that never ran here."""
+    rate = (ON_GPU if way.device == "cuda" else ON_CPU).get(step, 0.0)
+    if step == RETRY:
+        return RETRY_LOADS + length * (ON_GPU if way.device == "cuda" else ON_CPU)["notes_lineup"]
+    if way.skips(step):
+        return 0.0
+    if step == "notes_lineup" and way.models == "fallback":
+        rate = FALLBACK[way.device]
+    return rate * length
 
 
-def rates(project: Project | None, mode: str, device: str, engine: str = "muscriptor") -> dict[str, float]:
-    known = dict(ON_GPU if device == "cuda" else ON_CPU)
-    if mode == "fast" or engine == "fallback":
-        known |= SKIPPED
-    if engine == "fallback":
-        # Measured times are those of MuScriptor, so they say nothing here.
-        return known | ({} if device == "cuda" else {"notes_lineup": FALLBACK_ON_CPU})
-    return known | (_measured(project).get(_key(mode, device), {}) if project else {})
+class Times:
+    """The times learned here. Safe to use from several threads."""
+
+    def __init__(self, file: Path):
+        self._known = Kept(file, {})
+
+    @staticmethod
+    def _key(step: str, way: Way, shared: bool) -> str:
+        made = [way.mode, way.models] if step in TRANSCRIPTION else []
+        return " ".join([step, way.device, *made, *(["shared"] if shared else [])])
+
+    def learn(self, step: str, way: Way, length: float, seconds: float, shared: bool = False) -> None:
+        key = self._key(step, way, shared)
+        with self._known.changing() as known:
+            known[key] = [*known.get(key, []), [round(length, 1), round(seconds, 2)]][-LATEST:]
+
+    def expected(self, step: str, way: Way, length: float) -> float:
+        """Seconds a step takes when nothing else uses the graphics card."""
+        found = self._known.data.get(self._key(step, way, False))
+        return line(found)(length) if found else before_running(step, way, length)
+
+    def slowdown(self) -> float:
+        """How many times longer a step takes beside another run."""
+        known = self._known.data
+        ratios = []
+        for key, shared in list(known.items()):
+            alone = known.get(key.removesuffix(" shared")) if key.endswith(" shared") else None
+            if alone:
+                ratios += [seconds / usual for n, seconds in shared if (usual := line(alone)(n)) > 1]
+        return max(1.0, median(ratios)) if ratios else SLOWDOWN
+
+    def left(self, way: Way, length: float, steps: list[str], now: Now | None = None) -> float:
+        """Expected seconds for these steps, the first of which may be running."""
+        now = now or Now()
+        expect = {s: self.expected(s, way, length) for s in {*steps, *now.done}}
+        heard = [s for s in now.done if s in TRANSCRIPTION and not way.skips(s) and expect[s] > 0]
+        usual, real = sum(expect[s] for s in heard), sum(now.done[s] for s in heard)
+        # The time of a transcription follows the notes more than the length, and the passes agree on them.
+        fuller = (real + DOUBT * usual) / (usual + DOUBT * usual) if usual else 1.0
+        total = 0.0
+        for step in steps:
+            seconds = expect[step] * (fuller if step in TRANSCRIPTION else 1.0)
+            total += remaining(seconds, now.since, now.fraction) if step == now.step else seconds
+        return total
 
 
-def remember(project: Project, mode: str, device: str, stage: str, seconds: float) -> None:
-    known, key = _measured(project), _key(mode, device)
-    rate = round(seconds / project.info["duration"], 3)
-    write_json(_file(project), {**known, key: {**known.get(key, {}), stage: rate}})
+def remaining(expected: float, since: float, fraction: float) -> float:
+    """Seconds left of a running step: from what was expected, and more and more from its own pace."""
+    if fraction <= 0:
+        return max(expected - since, expected / 10)
+    return (1 - fraction) * ((1 - fraction) * expected + since)
 
 
-def seconds_left(
-    project: Project,
-    mode: str,
-    pending: list[str],
-    device: str = "cuda",
-    engine: str = "muscriptor",
-    running: str | None = None,
-    fraction: float = 0.0,
-) -> float:
-    """Expected time for the given steps."""
-    known = rates(project, mode, device, engine)
-    total = sum(known.get(s, OTHER) * (1 - fraction if s == running else 1) for s in pending)
-    return total * project.info["duration"]
+def line(points: list) -> Callable[[float], float]:
+    """The time for a length, as a fixed part and one that grows with it, neither below zero."""
+    lengths, seconds = [p[0] for p in points], [p[1] for p in points]
+    grows = sum(seconds) / sum(lengths)
+    fixed = 0.0
+    if len(set(lengths)) >= 3:
+        n, mean_length, mean_seconds = len(points), sum(lengths) / len(points), sum(seconds) / len(points)
+        spread = sum((x - mean_length) ** 2 for x in lengths) / n
+        slope = (
+            sum((x - mean_length) * (y - mean_seconds) for x, y in zip(lengths, seconds, strict=True))
+            / n
+            / spread
+        )
+        if slope < 0:
+            grows, fixed = 0.0, mean_seconds
+        elif mean_seconds - slope * mean_length >= 0:
+            grows, fixed = slope, mean_seconds - slope * mean_length
+    return lambda length: fixed + grows * length
 
 
 def lengths(device: str) -> dict[str, float]:
     """For each mode, how many times the length of a song it takes."""
     # The split and the harmony track are optional, so they are not part of what a song is said to take.
-    return {
-        mode: round(sum(v for k, v in rates(None, mode, device).items() if k not in OPTIONS), 1)
-        for mode in MODES
-    }
+    steps = [s for s in ON_GPU if s not in OPTIONS]
+    return {m: round(sum(before_running(s, Way(m, device=device), 1.0) for s in steps), 1) for m in MODES}
 
 
 def roughly(seconds: float) -> str:
     if seconds < 50:
         return "less than a minute"
-    minutes = round(seconds / 60)
+    minutes = int(seconds / 60 + 0.5)  # as the pages do: Python would round 2.5 down, and 3.5 up
     if minutes < 90:
         return "about 1 minute" if minutes == 1 else f"about {minutes} minutes"
-    hours = round(minutes / 30) / 2
+    hours = int(minutes / 30 + 0.5) / 2
     return f"about {hours:g} hours"

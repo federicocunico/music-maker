@@ -34,6 +34,11 @@ beforeEach(async () => {
 });
 afterEach(() => box.remove());
 
+test("the files to choose are those the server takes", () => {
+    expect(box.querySelector(".drop")!.textContent).toContain("MP3, WAV, FLAC, OGG or M4A");
+    expect(box.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe(".mp3,.wav,.flac,.ogg,.m4a,audio/*");
+});
+
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 const make = () => box.querySelector<HTMLButtonElement>("button.primary")!;
@@ -72,7 +77,7 @@ describe("before a tab is made", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "fast", true, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "fast", auto: true, leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -93,7 +98,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: true, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: true, harmony: false });
         page.unmount();
     });
 
@@ -125,7 +130,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: true, voicing });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: true, voicing });
         page.unmount();
     });
 
@@ -140,7 +145,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
         page.unmount();
     });
 });
@@ -163,7 +168,7 @@ describe("after a link has downloaded", () => {
         location.hash = "#/song/other/tab";
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", "quality", false, { leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
         expect(location.hash).toBe("#/song/other/tab");
     });
 });
@@ -212,7 +217,7 @@ describe("deleting a song", () => {
     });
 
     test("is not offered while the song is processed", async () => {
-        await reopen({ state: "running", stage: null, fraction: 0, download: null });
+        await reopen({ state: "running", active: true, stage: null, fraction: 0, download: null });
         expect(button("Delete").disabled).toBe(true);
         page.unmount();
     });

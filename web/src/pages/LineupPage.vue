@@ -19,16 +19,16 @@ const emit = defineEmits<{ answered: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);
 const q = useQuestion<LineupValue>(props.song, "lineup", () => emit("answered"));
-const { question, value, error, busy, changed, consequences } = q;
+const { question, value, view, error, busy, changed, consequences } = q;
 const kinds = ref<Kinds["kinds"]>([]);
 const adding = ref("");
+/** The name being typed, which must not go back to the old one when something else on the page moves. */
+const typing = ref<{ id: string; name: string } | null>(null);
 void api.kinds().then((k) => (kinds.value = k.kinds));
 
 const kindOf = (id: string) => kinds.value.find((k) => k.id === id);
 const nameOf = (id: string) => kindOf(id)?.name ?? id;
-const stemOf = (kind: string) => props.song.stems?.find((s) => s.id === kindOf(kind)?.stem);
-/** A part with a track of its own, such as lead guitar, is heard on that one. */
-const trackOf = (part: { id: string; kind: string }) => props.song.stems?.find((s) => s.id === part.id) ?? stemOf(part.kind);
+const stem = (id?: string) => props.song.stems?.find((s) => s.id === id);
 const doubts = computed(() => question.value?.proposal.uncertain ?? []);
 /** Instruments a doubtful one could be instead. */
 const swaps = (doubt: Doubt) => (doubt.options ?? []).filter((o) => o.includes("=")).map((o) => o.split("=")[1]);
@@ -36,11 +36,11 @@ const swaps = (doubt: Doubt) => (doubt.options ?? []).filter((o) => o.includes("
 /** One lane for each instrument, then the stems that were heard but left out. */
 const lanes = computed(() => {
     const parts = value.value?.parts ?? [];
-    const inside = parts.map((part) => ({ id: part.id, kind: part.kind, part, stem: trackOf(part), ask: ask(part) }));
+    const inside = parts.map((part) => ({ id: part.id, kind: part.kind, part, stem: stem(view.value?.heard?.[part.id]), ask: ask(part) }));
     const used = new Set(inside.map((l) => l.stem?.id));
     const outside = doubts.value
         .filter((d) => kindOf(d.about) && !used.has(kindOf(d.about)!.stem))
-        .map((d) => ({ id: d.about, kind: d.about, part: null, stem: stemOf(d.about), ask: null }));
+        .map((d) => ({ id: d.about, kind: d.about, part: null, stem: stem(kindOf(d.about)!.stem), ask: null }));
     return [...inside, ...outside];
 });
 
@@ -62,7 +62,7 @@ function ask(part: { id: string; kind: string }): Ask | null {
         };
     }
     const echo = part.id === "backing_voice";
-    const trace = props.song.stems?.find((s) => s.id === part.id)?.part_of ? "A solo seems to be apart from the rhythm guitar (experimental). Is it?" : "This may be only a trace of the other instruments.";
+    const trace = stem(part.id)?.part_of ? "A solo seems to be apart from the rhythm guitar (experimental). Is it?" : "This may be only a trace of the other instruments.";
     return {
         text: echo ? "This may be a second singer, or only the echo of the first." : trace,
         options: [
@@ -85,6 +85,7 @@ function add(kind: string) {
     }
 }
 function rename(id: string, name: string) {
+    typing.value = null;
     void q.change((now) => ({ parts: now.parts.map((p) => (p.id === id ? { ...p, name: name.trim() || nameOf(p.kind) } : p)) }));
 }
 </script>
@@ -116,8 +117,10 @@ function rename(id: string, name: string) {
                         v-if="lane.part"
                         class="field name"
                         aria-label="Name of the instrument"
-                        :value="lane.part.name"
+                        :value="typing?.id === lane.id ? typing.name : lane.part.name"
                         maxlength="40"
+                        @blur="typing = null"
+                        @input="typing = { id: lane.id, name: ($event.target as HTMLInputElement).value }"
                         @change="rename(lane.id, ($event.target as HTMLInputElement).value)"
                     />
                     <span v-else class="name">{{ nameOf(lane.kind) }}</span>

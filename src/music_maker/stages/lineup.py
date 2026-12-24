@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..pipeline import PROPOSAL, Context
+from ..stems import STEMS, recording
 from ..storage import read_json, write_json
 from ..types import KINDS, REPEATABLE
 from .lead_rhythm import LEAD, RHYTHM
@@ -51,7 +52,7 @@ def propose(stems: dict[str, dict], wind_share: float, split: dict | None = None
                 "about": about,
                 "reason": reason,
                 "options": options,
-                "listen": [f"stages/separate/{s}.wav" for s in listen],
+                "listen": [recording(s) for s in listen],
             }
         )
 
@@ -59,15 +60,14 @@ def propose(stems: dict[str, dict], wind_share: float, split: dict | None = None
         if not stems[stem]["active"]:
             continue
         if kind == "guitar" and split and split["two_parts"]:
-            parts.append({"id": LEAD, "kind": "guitar", "name": "Lead guitar"})
-            parts.append({"id": RHYTHM, "kind": "guitar", "name": "Rhythm guitar"})
+            parts += [{"id": s, "kind": STEMS[s].kind, "name": STEMS[s].name} for s in (LEAD, RHYTHM)]
             doubt(
                 LEAD,
                 f"A lead guitar is heard apart from the rhythm for {split['heard'][LEAD]:.0f} s (experimental).",
                 [f"-{LEAD}"],
                 [],
             )
-            uncertain[-1]["listen"] = [f"stages/lead_rhythm/{LEAD}.wav", f"stages/lead_rhythm/{RHYTHM}.wav"]
+            uncertain[-1]["listen"] = [recording(LEAD), recording(RHYTHM)]
         else:
             add(kind)
     if stems["other"]["active"]:

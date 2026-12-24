@@ -307,7 +307,7 @@ def test_run_takes_a_link(downloader, workspace, monkeypatch):
     monkeypatch.setattr(doctor, "check_ffmpeg", lambda: fine)
     monkeypatch.setattr(doctor, "check_node", lambda: fine)
     advanced = []
-    monkeypatch.setattr(cli, "advance", lambda project, **options: advanced.append(project))
+    monkeypatch.setattr(cli, "advance", lambda project, auto: advanced.append(project))
     result = CliRunner().invoke(cli.app, ["run", LINK])
     assert result.exit_code == 0, result.output
     assert [p.name for p in advanced] == ["a-song"]

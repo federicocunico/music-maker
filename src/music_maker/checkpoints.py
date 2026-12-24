@@ -37,10 +37,9 @@ def load(project: Project, checkpoint: str) -> Question | None:
     if not file.exists():
         return None
     proposal = read_json(file)
-    stored = Decisions(project).all().get(checkpoint)
-    problem = stage.check(stored, proposal) if stored is not None and stage.check else None
-    confirmed = stored is not None and problem is None
-    return Question(checkpoint, proposal, stored if confirmed else proposal["value"], confirmed, problem)
+    answer, problem = stage.answer(Decisions(project).all(), proposal)
+    confirmed = answer is not None
+    return Question(checkpoint, proposal, answer if confirmed else proposal["value"], confirmed, problem)
 
 
 def verify(checkpoint: str, value: dict, proposal: dict) -> None:
@@ -56,17 +55,6 @@ def change(project: Project, checkpoint: str, value: dict, command: str, proposa
     changed = edit(checkpoint, value, command, proposal, load_grid(project))
     verify(checkpoint, changed, proposal)
     return changed
-
-
-def affected(checkpoint: str) -> list[str]:
-    """Stages that run again when the answer changes."""
-    from .song import STAGES
-
-    again: list[str] = []
-    for stage in STAGES:
-        if checkpoint in stage.decisions or any(n in again for n in stage.needs):
-            again.append(stage.name)
-    return again
 
 
 def load_grid(project: Project) -> Grid | None:

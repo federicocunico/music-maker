@@ -4,7 +4,7 @@
  */
 import { reactive } from "vue";
 import type { Samples } from "./mixer.ts";
-import { RATE, readWav } from "./wav.ts";
+import { RATE, readCompressed, readWav } from "./wav.ts";
 import workletUrl from "./worklet.ts?worker&url";
 
 export interface PlayerState {
@@ -15,6 +15,32 @@ export interface PlayerState {
     loop: { start: number; end: number } | null;
     loading: string[];
     error: string | null;
+}
+
+class Unread extends Error {
+    constructor(readonly status: number, why?: string) {
+        super(why ?? "This recording could not be read.");
+    }
+}
+
+async function get(url: string): Promise<ArrayBuffer> {
+    const answer = await fetch(url);
+    if (!answer.ok) {
+        throw new Unread(answer.status, (await answer.json().catch(() => null))?.detail);
+    }
+    return answer.arrayBuffer();
+}
+
+/** Null when the server cannot compress or this browser cannot play it. Any other trouble would
+ * meet the original too, which is ten times as large. */
+export async function small(url: string): Promise<Samples | null> {
+    const file = await get(url).catch((e) => {
+        if (e instanceof Unread && e.status === 501) {
+            return null;
+        }
+        throw e;
+    });
+    return file && readCompressed(file).catch(() => null);
 }
 
 export class Player {
@@ -88,16 +114,10 @@ export class Player {
 
     // --- sources ---
 
-    /** A file that is fetched the first time it is heard. */
-    file(id: string, url: string): void {
+    /** A file that is fetched the first time it is heard: the `compressed` one if it is given and can be. */
+    file(id: string, url: string, compressed?: string): void {
         if (!this.makers.has(id)) {
-            this.make(id, async () => {
-                const answer = await fetch(url);
-                if (!answer.ok) {
-                    throw new Error("This recording could not be read.");
-                }
-                return readWav(await answer.arrayBuffer());
-            });
+            this.make(id, async () => (compressed && (await small(compressed))) || readWav(await get(url)));
         }
     }
 

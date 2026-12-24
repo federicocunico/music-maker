@@ -22,7 +22,7 @@ import numpy as np
 from music_maker.audio import read_audio
 from music_maker.pipeline import MANIFEST
 from music_maker.project import Project
-from music_maker.song import STAGES
+from music_maker.song import make_pipeline
 from music_maker.storage import read_json, sha256_file
 
 # Notes closer than this are the same note, heard at another moment.
@@ -156,7 +156,10 @@ def compare_song(ours: Project, theirs: Project) -> list[Row]:
             and read_json(ours.decisions_file) == read_json(theirs.decisions_file)
         )
     rows.append(Row("your choices", choices, "same" if choices else "different: compare without them first"))
-    return rows + [compare_stage(s.name, ours.stage_dir(s.name), theirs.stage_dir(s.name)) for s in STAGES]
+    return rows + [
+        compare_stage(s.name, ours.stage_dir(s.name), theirs.stage_dir(s.name))
+        for s in make_pipeline(ours).stages
+    ]
 
 
 def main(arguments: list[str] | None = None) -> int:

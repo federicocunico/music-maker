@@ -22,7 +22,12 @@ vi.mock("../api.ts", () => {
                     { id: "guitar", name: "Guitar", stem: "guitar" },
                 ],
             })),
-            question: vi.fn(async () => ({ value, proposal: { value, uncertain: [] }, confirmed: false })),
+            question: vi.fn(async () => ({
+                value,
+                heard: { bass: "bass", drums: "drums", lead_guitar: "lead_guitar" },
+                proposal: { value, uncertain: [] },
+                confirmed: false,
+            })),
             peaks: vi.fn(async () => [0.1, 0.2]),
         },
     };
@@ -78,6 +83,21 @@ async function choose(name: string, seconds: number) {
     field(name).dispatchEvent(new Event("input"));
     await nextTick();
 }
+
+test("a name being typed stays while the rest of the page moves", async () => {
+    const name = box.querySelector<HTMLInputElement>('input[aria-label="Name of the instrument"]')!;
+    name.value = "Upright b";
+    name.dispatchEvent(new Event("input"));
+    state.loading.push("bass"); // a recording begins to load
+    await nextTick();
+    state.loading.pop();
+    await nextTick();
+    expect(name.value).toBe("Upright b");
+    // Typed back to what it was: the browser tells of no change, and what is typed is over all the same.
+    name.dispatchEvent(new Event("blur"));
+    await nextTick();
+    expect(name.value).toBe("Bass");
+});
 
 describe("the waveform of an instrument", () => {
     test("of a lead guitar is that of the lead track alone", async () => {

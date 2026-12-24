@@ -5,7 +5,7 @@ import { playerKey } from "../playback/key.ts";
 import type { Player } from "../playback/player.ts";
 import ListenPage from "./ListenPage.vue";
 
-vi.mock("../api.ts", () => ({ api: { peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn() } }));
+vi.mock("../api.ts", () => ({ api: { peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn(), exportUrl: (_: string, file: string) => `/exports/${file}` } }));
 
 const song = {
     id: "tune",
@@ -61,6 +61,15 @@ describe("a separated instrument while the song is processed", () => {
         const heads = box.querySelectorAll<HTMLElement>(".stems .head");
         expect([...heads].map((h) => h.style.left)).toEqual(["25%"]);
     });
+});
+
+test("tabs exported before are offered while the song has none to open", async () => {
+    page.unmount();
+    page = createApp(ListenPage, { song: { ...song, ready: false, exports: ["Tune.gp"] }, refusal: "The disk is full." });
+    page.provide(playerKey, shallowRef(player as unknown as Player));
+    page.mount(box.lastElementChild!);
+    expect(box.querySelector(".files a")!.getAttribute("href")).toBe("/exports/Tune.gp");
+    expect(box.querySelector("[role=alert]")!.textContent).toBe("The disk is full.");
 });
 
 const button = (name: string) => [...box.querySelectorAll("button")].find((b) => b.textContent!.trim() === name)!;

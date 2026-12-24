@@ -278,6 +278,27 @@ How many of those notes are in the right part is not known: the song has no
 reference. A song with one guitar and no solo, and a solo without rhythm, have
 not been tried, so the threshold of 10 seconds is a first guess.
 
+## Expected times
+
+Songs made through the server on 24 December 2026, on Windows with an RTX 3090, in
+quality mode, one after the other, while other programs used about 4 GB of the card.
+The second column is what the server says at the start when it has learned from the
+songs above it; it was worked out afterwards from the measured steps.
+
+| Song | Expected | Took | Off by |
+| --- | --- | --- | --- |
+| One minute of 6_Pacco, before anything was learned | 510 s | 421 s | +21% |
+| 6_Pacco, 2:36 | 1091 s | 1186 s | -8% |
+| The same minute | 447 s | 420 s | +6% |
+| The same minute | 441 s | 420 s | +5% |
+
+Four runs of one song say that learning works, not how often a time will be right: the *Admin* page counts that.
+The first song after a pause reads the models from the disk again, about 45 seconds more
+for the separation. On a whole song that is 4%; half a minute of music in fast mode took
+146 s where 88 were expected, and the next one 71 where the first had taught 124.
+A run held at most 10.4 GB of graphics memory. Two at once were asked for and did not fit in the 24 GB,
+so how much they slow each other is not known.
+
 ## Windows and the container
 
 The same song (6_Pacco, 2:36) was processed on Windows and in the container on 21

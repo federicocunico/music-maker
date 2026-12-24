@@ -30,7 +30,7 @@ watch(doubts, () => (selected.value = Math.max(0, doubts.value.findIndex((d) => 
 
 const partOf = (id?: string) => value.value?.parts.find((p) => p.id === id);
 const name = (id?: string) => partOf(id)?.name ?? id ?? "";
-const stemOf = (id: string) => kinds.value?.kinds.find((k) => k.id === partOf(id)?.kind)?.stem ?? "mix";
+const stemOf = (id: string) => view.value?.heard?.[id] ?? "mix";
 const bars = ([first, last]: [number, number]) => (first === last ? `Bar ${first}` : `Bars ${first} to ${last}`);
 
 function title(d: Doubt): string {

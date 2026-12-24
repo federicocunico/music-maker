@@ -11,14 +11,11 @@ from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .project import ImportFailed, Project, import_song
+from .project import RESERVED, UNSAFE, ImportFailed, Project, import_song
 from .storage import remove_tree, write_json
 
 HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 MAX_SECONDS = 20 * 60
-# Characters and names that Windows or Linux do not allow in a file name.
-UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
-RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
 # The files yt-dlp opens during the download of this thread, see _note_open_files.
 _OPENED: ContextVar[list | None] = ContextVar("opened", default=None)
 _NOTING = threading.Lock()

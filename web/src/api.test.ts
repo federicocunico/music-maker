@@ -13,6 +13,18 @@ function answers(...parts: string[]) {
     vi.stubGlobal("fetch", async () => new Response(body));
 }
 
+describe("bars transcribed again", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test("tells how the work goes, passes over empty lines and gives the notes", async () => {
+        answers('{"fraction": 0, "job": {"state": "queued"}}\n\n{"fraction": 0.5, "job": {"state": "running"}}\n', '{"notes": [{"bar": 3}]}\n');
+        const seen: string[] = [];
+        const body = { first: 3, last: 3, source: "mix", kinds: ["bass"] };
+        expect(await api.retry("tune", body, (job) => seen.push(job.state), new AbortController().signal)).toEqual([{ bar: 3 }]);
+        expect(seen).toEqual(["queued", "running"]);
+    });
+});
+
 describe("a song from a link", () => {
     afterEach(() => vi.unstubAllGlobals());
 

@@ -144,7 +144,49 @@ def test_decision_that_no_longer_fits_is_asked_again(project):
 
 def test_status_does_not_run_anything(project):
     fake = Fake()
-    assert [s for _, s in make(project, fake).status()] == ["pending"] * 4
+    assert not any(step.done for step in make(project, fake).steps())
     make(project, fake).run()
-    assert dict(make(project, fake).status())["rhythm"] == "done, proposal not confirmed"
+    assert [(s.stage.name, s.done, s.confirmed) for s in make(project, fake).steps()] == [
+        ("separate", True, False),
+        ("rhythm", True, False),
+        ("notes", False, False),
+        ("arrange", False, False),
+    ]
+    assert make(project, fake).ahead(auto=False) == ([], "rhythm")
+    assert make(project, fake).ahead(auto=True) == (["notes", "arrange"], None)
     assert fake.calls == ["separate", "rhythm"]
+
+
+def left(project, fake, **kw):
+    return make(project, fake, **kw).ahead(auto=True)[0]
+
+
+def test_what_is_left_is_what_the_next_run_does(project):
+    fake = Fake()
+    make(project, fake).run(auto=True)
+    Decisions(project).set("rhythm", {"bpm": 90})
+    assert left(project, fake) == ["arrange"] == make(project, fake).run(auto=True).ran
+    # The first step changes while a later one, that does not depend on it, stays.
+    (project.stage_dir("rhythm") / "manifest.json").unlink()
+    assert left(project, fake) == ["rhythm"] == make(project, fake).run(auto=True).ran
+
+
+def test_an_answer_can_be_tried_without_saving_it(project):
+    fake = Fake()
+    make(project, fake).run(auto=True)
+    tried = make(project, fake).steps({"rhythm": {"bpm": 90}})
+    assert [s.stage.name for s in tried if not s.done] == ["arrange"]
+    assert Decisions(project).all() == {} and left(project, fake) == []
+
+
+def test_an_answer_that_no_longer_fits_counts_for_nobody(project):
+    def check(value, proposal):
+        return "the lineup changed" if value["bpm"] != proposal["value"]["bpm"] else None
+
+    fake = Fake()
+    make(project, fake, check=check).run(auto=True)
+    Decisions(project).set("rhythm", {"bpm": 90})
+    outcome = make(project, fake, check=check).run(auto=True)
+    assert outcome.ran == [] and outcome.accepted["rhythm"]["problem"] == "the lineup changed"
+    steps = make(project, fake, check=check).steps()
+    assert all(s.done for s in steps) and not any(s.confirmed for s in steps)

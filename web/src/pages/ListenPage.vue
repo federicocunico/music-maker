@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type Song } from "../api.ts";
-import { clock, colorOf, downloadState, once, roughly, songHref, stepFor } from "../common.ts";
+import { clock, colorOf, downloadState, once, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 import SongStrip from "../components/SongStrip.vue";
 import StemWave from "../components/StemWave.vue";
+import { askToTell, notices } from "../notice.ts";
 import { usePlayer } from "../playback/key.ts";
 import { useSolo } from "../playback/solo.ts";
 
-const props = defineProps<{ song: Song }>();
+const props = defineProps<{ song: Song; refusal?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);
@@ -18,18 +19,18 @@ const error = ref("");
 const downloading = ref(false);
 
 const job = computed(() => props.song.job);
-const active = computed(() => job.value?.state === "queued" || job.value?.state === "running");
+const active = computed(() => job.value?.active ?? false);
 const stage = computed(() => props.song.stages.find((s) => s.name === job.value?.stage));
 const stems = computed(() => once((props.song.stems ?? []).filter((s) => s.active)));
 
 const title = computed(() => {
     if (job.value?.state === "queued") {
-        return `Waiting for ${props.song.after ?? "another song"} to finish`;
+        return waitsFor(job.value.waits, props.song.before, props.song.after);
     }
     if (active.value) {
         return stage.value?.title ?? "Starting";
     }
-    if (props.song.ready) {
+    if (props.song.ready && !props.song.waiting) {
         return "The tab is ready";
     }
     if (props.song.waiting) {
@@ -62,7 +63,7 @@ const rows = computed(() =>
                 key: `${s.name}?`,
                 title: ASKED[s.name],
                 state: asks ? "now" : s.done ? "done" : "next",
-                note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || job.value?.auto ? "decided alone" : "you will be asked",
+                note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || props.song.auto ? "decided alone" : "you will be asked",
             });
         }
         return rows;
@@ -78,7 +79,7 @@ async function act(what: () => Promise<Song>) {
     }
     emit("refresh");
 }
-const start = () => act(() => api.run(props.song.id, props.song.mode, job.value?.auto ?? false));
+const start = () => act(() => api.run(props.song.id));
 const stop = () => act(() => api.stop(props.song.id));
 </script>
 
@@ -87,7 +88,7 @@ const stop = () => act(() => api.stop(props.song.id));
         <Teleport to="#actions">
             <button v-if="active" type="button" class="button" @click="stop">Stop</button>
         </Teleport>
-        <p v-if="error" role="alert" class="alert">{{ error }}</p>
+        <p v-if="error || refusal" role="alert" class="alert">{{ error || refusal }}</p>
         <section v-if="job?.state === 'failed'" role="alert" class="alert">
             <h2>The run stopped</h2>
             <p>{{ job.error }}</p>
@@ -105,13 +106,27 @@ const stop = () => act(() => api.stop(props.song.id));
                 :duration="song.duration"
                 :done="active && stage ? job!.fraction : undefined"
             />
-            <p v-if="active" class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
+            <p v-if="active && timesOf(song)">{{ timesOf(song) }}.</p>
+            <template v-if="active">
+                <p class="small soft">You can close this page. The work goes on, and this screen will be where you left it.</p>
+                <div v-if="notices === 'ask'" class="row small">
+                    <button type="button" class="button" @click="askToTell">Tell me when it needs me</button>
+                    <span class="soft">Your browser will notify you while the studio stays open in it.</span>
+                </div>
+                <p v-else-if="notices === 'on'" class="small soft">Your browser will notify you when it needs you or is ready, while this page stays open.</p>
+            </template>
             <div v-else class="row">
                 <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">
-                    {{ song.ready ? "Open the tab" : "Answer" }}
+                    {{ song.waiting ? "Answer" : "Open the tab" }}
                 </a>
                 <button v-else type="button" class="button primary" @click="start">Continue</button>
             </div>
+        </section>
+        <section v-if="!song.ready && song.exports?.length" class="stack">
+            <h3>Tabs exported before</h3>
+            <ul class="files">
+                <li v-for="f in song.exports" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
+            </ul>
         </section>
         <div class="columns">
             <section class="steps">
@@ -181,6 +196,12 @@ h3 {
 }
 .title h3 {
     margin-bottom: 0;
+}
+.files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    overflow-wrap: anywhere;
 }
 .steps {
     flex: 1 1 340px;

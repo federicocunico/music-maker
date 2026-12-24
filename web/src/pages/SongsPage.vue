@@ -1,17 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { api, type Computer, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
-import { clock, count, downloadState, go, roughly, songHref, stepFor } from "../common.ts";
+import { api, type Computer, type Mode, type RunOptions, type Song, type Voicing, watch } from "../api.ts";
+import { clock, count, downloadState, go, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import ProgressBar from "../components/ProgressBar.vue";
+import TopBar from "../components/TopBar.vue";
 import WaveForm from "../components/WaveForm.vue";
+import { AUDIO_SUFFIXES } from "../contract.ts";
+import { tellAbout } from "../notice.ts";
+import { me } from "../who.ts";
+
+const FORMATS = new Intl.ListFormat("en-GB", { type: "disjunction" }).format(AUDIO_SUFFIXES.map((s) => s.slice(1).toUpperCase()));
 
 const songs = ref<Song[] | null>(null);
 const computer = ref<Computer | null>(null);
 const files = ref<File[]>([]);
 const link = ref("");
 // Both change how long a song takes or whether it stops to ask, so neither is chosen for the user.
-const mode = ref<"quality" | "fast" | null>(null);
+const mode = ref<Mode | null>(null);
 const auto = ref<boolean | null>(null);
 const leadRhythm = ref(false); // experimental, so off until asked for
 const harmony = ref(false);
@@ -23,6 +29,7 @@ const error = ref("");
 async function refresh() {
     try {
         songs.value = await api.songs();
+        songs.value.forEach(tellAbout);
     } catch (e) {
         error.value = (e as Error).message;
     }
@@ -60,12 +67,16 @@ const missing = computed(() => {
 
 async function make() {
     const url = link.value.trim();
-    const chosen = { mode: mode.value, auto: auto.value };
-    const options: RunOptions = { leadRhythm: leadRhythm.value, harmony: harmony.value };
+    const options: RunOptions = {
+        mode: mode.value ?? undefined,
+        auto: auto.value ?? undefined,
+        leadRhythm: leadRhythm.value,
+        harmony: harmony.value,
+    };
     if (harmony.value) {
         options.voicing = voicing.value;
     }
-    if (sending.value !== null || missing.value || chosen.mode === null || chosen.auto === null) {
+    if (sending.value !== null || missing.value) {
         return;
     }
     error.value = "";
@@ -75,14 +86,14 @@ async function make() {
         for (const file of files.value) {
             sending.value = `Adding ${file.name}`;
             const song = await api.upload(file, (f) => (sending.value = `Adding ${file.name}, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, options);
+            await api.run(song.id, options);
             last = song.id;
         }
         files.value = []; // added, so a link that fails does not add them twice
         if (url) {
             sending.value = "Downloading";
             const song = await api.link(url, (f) => (sending.value = `Downloading, ${Math.round(100 * f)}%`));
-            await api.run(song.id, chosen.mode, chosen.auto, options);
+            await api.run(song.id, options);
             last = song.id;
             link.value = "";
         }
@@ -118,7 +129,7 @@ async function remove() {
     removing.value = false;
 }
 
-const busy = (song: Song) => song.job?.state === "queued" || song.job?.state === "running";
+const busy = (song: Song) => song.job?.active ?? false;
 
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
@@ -130,7 +141,7 @@ const ASKS = { lineup: "which instruments play?", rhythm: "where are the bars?",
 function state(song: Song): { text: string; action: string; asks?: boolean } {
     const job = song.job;
     if (job?.state === "queued") {
-        return { text: `Waiting for ${song.after ?? "another song"} to finish`, action: "Follow" };
+        return { text: waitsFor(job.waits, song.before, song.after), action: "Follow" };
     }
     if (job?.state === "running") {
         if (job.download) {
@@ -140,7 +151,7 @@ function state(song: Song): { text: string; action: string; asks?: boolean } {
         const stage = song.stages.find((s) => s.name === job.stage);
         return { text: stage ? `${stage.title}, ${Math.round(100 * job.fraction)}%` : "Starting", action: "Follow" };
     }
-    if (song.ready) {
+    if (song.ready && !song.waiting) {
         return { text: `Tab ready, ${count(song.doubtful ?? 0, "note")} to check`, action: "Open" };
     }
     if (job?.state === "failed") {
@@ -159,10 +170,7 @@ function share(song: Song): number | null {
 
 <template>
     <div class="page">
-        <header>
-            <h1>Music Maker</h1>
-            <span class="soft small">Running on this computer only</span>
-        </header>
+        <TopBar />
         <main>
             <section aria-label="New song" class="new">
                 <div class="sources">
@@ -174,10 +182,10 @@ function share(song: Song): number | null {
                         @drop.prevent="choose($event.dataTransfer?.files)"
                     >
                         <span class="big">{{ files.length ? files.map((f) => f.name).join(", ") : "Drop a song here" }}</span>
-                        <span>MP3, WAV, FLAC, OGG or M4A</span>
+                        <span>{{ FORMATS }}</span>
                         <input
                             type="file"
-                            accept=".mp3,.wav,.flac,.ogg,.m4a,audio/*"
+                            :accept="[...AUDIO_SUFFIXES, 'audio/*'].join()"
                             multiple
                             @change="choose(($event.target as HTMLInputElement).files)"
                         />
@@ -236,7 +244,7 @@ function share(song: Song): number | null {
                     <p v-if="onCpu" role="status" class="notice">
                         No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
                         {{ roughly(180 * computer!.lengths.quality) }}, or {{ roughly(180 * computer!.lengths.fast) }} as a quick draft.
-                        <code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.
+                        <template v-if="!me.remote"><code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.</template>
                     </p>
                     <div class="row">
                         <!-- The tooltip is on the wrapper: a disabled button shows none of its own. -->
@@ -262,6 +270,7 @@ function share(song: Song): number | null {
                         </div>
                         <div class="state small" :class="{ asks: state(song).asks }">
                             <span>{{ state(song).text }}</span>
+                            <span v-if="timesOf(song)" class="soft">{{ timesOf(song) }}</span>
                             <ProgressBar
                                 v-if="song.job?.state === 'running'"
                                 slim
@@ -288,7 +297,7 @@ function share(song: Song): number | null {
         </main>
         <ModalDialog v-if="doomed" :title="`Delete “${doomed.title}”?`" @close="ask(null)">
             <p>
-                This removes from this computer its recording, the separated instruments, your answers, the saved versions
+                This removes its recording, the separated instruments, your answers, the saved versions
                 and the exported tabs. It cannot be undone.
             </p>
             <p v-if="refusal" role="alert" class="small">{{ refusal }}</p>
@@ -301,13 +310,6 @@ function share(song: Song): number | null {
 </template>
 
 <style scoped>
-header {
-    padding: 20px 28px;
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-    border-bottom: 1px solid var(--line);
-}
 main {
     width: 100%;
     max-width: 1320px;
@@ -322,6 +324,7 @@ main {
 }
 .sources {
     flex: 1 1 420px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 14px;

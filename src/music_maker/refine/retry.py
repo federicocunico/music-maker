@@ -6,6 +6,8 @@ current notes and the user keeps one of the two. Nothing is written here.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 
 from .. import quantize
@@ -34,20 +36,31 @@ def bar_range(project: Project, first: int, last: int) -> tuple[float, float]:
     return times[first], times[last + 1]
 
 
-def retry(project: Project, audio_file, first: int, last: int, kinds: list[str]) -> list[dict]:
+def check(project: Project, first: int, last: int, kinds: list[str]) -> tuple[float, float]:
+    """When the bars start and end, or RetryProblem."""
+    if not kinds or any(k not in KINDS for k in kinds):
+        raise RetryProblem("Choose at least one known instrument.")
+    return bar_range(project, first, last)
+
+
+def retry(
+    project: Project,
+    audio_file,
+    first: int,
+    last: int,
+    kinds: list[str],
+    report: Callable[[float], None] = lambda fraction: None,
+) -> list[dict]:
     """Notes heard in bars ``first`` to ``last`` (from 0), placed on the tab's sixteenths.
 
     Each note is ``{bar, tick, length, pitch}`` with ticks as alphaTab counts them.
     """
-    unknown = [k for k in kinds if k not in KINDS]
-    if not kinds or unknown:
-        raise RetryProblem("Choose at least one known instrument.")
-    start, end = bar_range(project, first, last)
+    start, end = check(project, first, last, kinds)
     audio, rate = read_audio(audio_file)
     begin = max(0.0, start - MARGIN)
     piece = audio[round(begin * rate) : round((end + MARGIN) * rate)]
     with transcribe.Transcriber() as model:
-        heard = model.notes(piece, rate, transcribe.labels_for(kinds), lambda f: None)
+        heard = model.notes(piece, rate, transcribe.labels_for(kinds), report)
     for n in heard:
         n["onset"] += begin
         n["offset"] += begin

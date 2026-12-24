@@ -1,4 +1,9 @@
-/** The studio server. Every function fails with a message that can be shown. */
+/** The studio server. Every function fails with a message that can be shown.
+ * The types say what it answers; contract.examples.ts holds real answers against them. */
+import type { CHECKPOINTS, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
+import { lost, type Me, me } from "./who.ts";
+
+export type { Me } from "./who.ts";
 
 export interface Stage {
     name: string;
@@ -6,15 +11,19 @@ export interface Stage {
     done: boolean;
 }
 
+/** Why a queued job does not start yet; the memory is in bytes, and `ours` when a run of the server has it. */
+export type Waits = { for: "place" | "paused" } | { for: "memory"; free: number; needed: number; ours: boolean };
+
 export interface Job {
-    state: "queued" | "running" | "waiting" | "finished" | "failed" | "stopped";
+    state: (typeof JOB_STATES)[number];
+    /** Queued or running. */
+    active: boolean;
+    waits: Waits | null;
     stage: string | null;
     fraction: number;
     message: string;
     error: string | null;
     seconds: Record<string, number>;
-    mode: string;
-    auto: boolean;
     device: "cuda" | "cpu" | null;
     /** A model being downloaded; checking: the download is over and its files are being checked. */
     download: Download | null;
@@ -30,17 +39,19 @@ export interface Download {
 /** The device runs will use, and how many times the length of a song they take. */
 export interface Computer {
     device: "cuda" | "cpu";
-    lengths: { quality: number; fast: number };
+    lengths: Record<Mode, number>;
 }
 
-export type Checkpoint = "lineup" | "rhythm" | "parts";
+export type Checkpoint = (typeof CHECKPOINTS)[number];
+export type Mode = (typeof MODES)[number];
+export type StemId = (typeof STEMS)[number];
 
 export interface Stem {
-    id: string;
+    id: StemId;
     kind: string;
     name: string;
     /** The stem this one was cut from: lead and rhythm are parts of the guitar. */
-    part_of: string | null;
+    part_of: StemId | null;
     seconds: number;
     active: boolean;
 }
@@ -53,7 +64,9 @@ export interface Song {
     duration: number;
     /** Bytes the song and everything made from it take on the disk. */
     size: number;
-    mode: string;
+    mode: Mode;
+    /** Whether it is processed without asking. */
+    auto: boolean;
     stages: Stage[];
     ready: boolean;
     waiting: Checkpoint | null;
@@ -61,11 +74,20 @@ export interface Song {
     notes: number | null;
     doubtful: number | null;
     job: Job | null;
+    /** The song it waits for, when it is one of the same user, and how many runs are ahead of it. */
     after: string | null;
+    before: number;
+    /** When the run is expected to start, and to be ready or, with ``stopsAt``, to come to that
+     * question; seconds since 1970. */
+    startsAt: number | null;
+    endsAt: number | null;
+    stopsAt: Checkpoint | null;
     secondsLeft: number;
     /** How much of the current run is done, 0 to 1; null when nothing runs. */
     runProgress: number | null;
     stems?: Stem[];
+    /** Files of the tabs exported so far. */
+    exports?: string[];
 }
 
 export interface Part {
@@ -88,7 +110,7 @@ export interface RhythmValue {
 }
 
 export interface Operation {
-    op: "reassign" | "swap" | "copy" | "merge" | "remove";
+    op: (typeof OPERATIONS)[number];
     part: string;
     to?: string;
     start?: number;
@@ -111,11 +133,15 @@ export interface Doubt {
     bars?: [number, number];
     notes?: number;
     /** Doubled: the two guitars that may both play these bars. */
-    parts?: [string, string];
+    parts?: string[];
+    /** Files to listen to, for the terminal. */
+    listen?: string[];
 }
 
 export interface AnswerView<V> {
     value: V;
+    /** Lineup and parts: the stem on which each part is heard. */
+    heard?: Record<string, StemId>;
     /** Rhythm: the beats of this answer. */
     beats?: number[];
     /** Parts: the owner of each note under this answer. */
@@ -123,7 +149,16 @@ export interface AnswerView<V> {
 }
 
 export interface Question<V> extends AnswerView<V> {
-    proposal: { value: V; uncertain: Doubt[]; counts?: Record<string, number> };
+    proposal: {
+        value: V;
+        uncertain: Doubt[];
+        /** Parts: the notes of each. */
+        counts?: Record<string, number>;
+        /** Lineup: recordings with next to nothing in them, also those of single drums. */
+        inactive?: string[];
+        /** Rhythm: other readings of the same beat. */
+        alternatives?: { label: string; value: V }[];
+    };
     confirmed: boolean;
     problem: string | null;
     barTimes: number[] | null;
@@ -131,14 +166,16 @@ export interface Question<V> extends AnswerView<V> {
 }
 
 export interface Consequences {
-    stages: { name: string; title: string; again: boolean }[];
+    /** again: not kept; asks: its question may be asked again, if the answer no longer fits. */
+    stages: { name: string; title: string; again: boolean; asks: boolean }[];
     again: boolean;
     seconds: number;
     edited: boolean;
 }
 
 export interface Kinds {
-    kinds: { id: string; name: string; stem: string; program: number }[];
+    /** `stem` mostly holds this kind of instrument. */
+    kinds: { id: string; name: string; stem: StemId; program: number }[];
     tunings: { name: string; kind: string; strings: number[] }[];
 }
 
@@ -176,7 +213,7 @@ export interface Suggestion {
     elsewhere?: { track: string; tick: number } | null;
 }
 
-export type Technique = "bend" | "slide" | "hammer" | "pull" | "vibrato" | "palm_mute";
+export type Technique = (typeof TECHNIQUES)[number];
 
 /** A playing technique heard in the stem, on one note or joining two. */
 export interface TechniqueSuggestion {
@@ -196,11 +233,13 @@ export interface ScoreInfo {
     beatsPerBar: number;
     barTimes: number[];
     passes: number;
-    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null }[];
+    /** `stem` is the one on which the part is heard. */
+    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null; stem: StemId }[];
     marks: Mark[];
     candidates: Candidate[];
     suggestions: Suggestion[];
     techniques: TechniqueSuggestion[];
+    rejected: string[];
 }
 
 export interface Version {
@@ -224,9 +263,12 @@ export interface Review {
 
 export interface ReferenceInfo {
     id: string;
+    created: string;
     source: "marked" | "imported" | "dataset";
     label: string;
     bars: [number, number] | null;
+    start: number;
+    end: number;
     tracks: string[] | null;
     count: number;
 }
@@ -247,18 +289,25 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
             body: body === undefined ? undefined : JSON.stringify(body),
         });
     } catch {
-        throw new Error("The studio is not running. Start it again with make studio, then reload this page.");
+        throw new Error(lost());
     }
     const data = await answer.json().catch(() => null);
+    if (answer.status === 401) {
+        me.value = { ...me.value, name: null, admin: false }; // the session is over: App.vue asks to sign in
+    }
     if (!answer.ok) {
         throw new Error(typeof data?.detail === "string" ? data.detail : "The studio could not do this.");
     }
     return data as T;
 }
 
-export type Voicing = "jazz" | "standard";
+export type Voicing = (typeof VOICINGS)[number];
 
+/** What to choose for a song. What is left out stays as it is. */
 export interface RunOptions {
+    mode?: Mode;
+    /** Accept every proposal without asking. */
+    auto?: boolean;
     leadRhythm?: boolean;
     harmony?: boolean;
     voicing?: Voicing;
@@ -266,23 +315,199 @@ export interface RunOptions {
 
 const at = (song: string) => `/songs/${encodeURIComponent(song)}`;
 
+/** A note heard in bars transcribed again; ticks as alphaTab counts them. */
+export interface NewNote {
+    bar: number;
+    tick: number;
+    length: number;
+    pitch: number;
+}
+
+/** Work the server reports on while it goes: one JSON object on each line, the last with the
+ * result or with ``detail``, why there is none. An empty line only keeps the connection open. */
+async function inLines<T extends object>(
+    path: string,
+    body: unknown,
+    failed: string,
+    told: (line: any) => void,
+    signal?: AbortSignal,
+): Promise<T> {
+    const answer = await fetch(`/api${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+    }).catch(() => null);
+    if (!answer) {
+        throw new Error(lost());
+    }
+    if (!answer.ok || !answer.body) {
+        const data = await answer.json().catch(() => null);
+        throw new Error(typeof data?.detail === "string" ? data.detail : failed);
+    }
+    const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+        const part = await reader.read().catch(() => null);
+        if (!part || part.done) {
+            throw new Error(lost());
+        }
+        const lines = (rest + part.value).split("\n");
+        rest = lines.pop()!; // a part that arrives may end inside a line
+        for (const line of lines.filter(Boolean)) {
+            const data = JSON.parse(line);
+            if (data.detail !== undefined) {
+                throw new Error(data.detail);
+            }
+            if (data.fraction === undefined) {
+                return data as T;
+            }
+            told(data);
+        }
+    }
+}
+
+// --- what the admin sees ---
+
+export interface AdminState {
+    card: { name: string; total: number; used: number; busy: number } | null;
+    memory: { used: number; total: number };
+    processor: number;
+    /** Runs at once, and the numbers that may be chosen. */
+    places: number;
+    choices: number[];
+    paused: boolean;
+    queue: QueuedRun[];
+}
+
+export interface QueuedRun {
+    number: number;
+    user: string;
+    song: string;
+    title: string;
+    bars: [number, number] | null;
+    job: Job;
+    /** What it does now, in words. */
+    step: string | null;
+    startsAt: number;
+    endsAt: number;
+}
+
+export interface People {
+    disk: { free: number; total: number; floor: number };
+    models: number;
+    address: string | null;
+    /** Whether the admin's password is long enough to be used from elsewhere. */
+    adminFromElsewhere: boolean;
+    people: Person[];
+}
+
+export interface Person {
+    name: string;
+    disabled: boolean;
+    /** Has a password. */
+    active: boolean;
+    /** Times are seconds since 1970. */
+    made: number;
+    seen: number | null;
+    /** Until when the invitation works. */
+    invited: number | null;
+    /** Bytes the songs may take. */
+    space: number;
+    size: number;
+    /** Whether the songs take all they may. */
+    over: boolean;
+    results: number;
+    songs: PersonSong[];
+}
+
+export interface PersonSong {
+    id: string;
+    title: string;
+    size: number;
+    /** Of which intermediate results. */
+    results: number;
+    changed: number;
+    failed: boolean;
+    /** Whether the last run wrote anything to read. */
+    log: boolean;
+    busy: boolean;
+}
+
+export interface Invited {
+    /** Null while the server has no address. */
+    link: string | null;
+    secret: string;
+}
+
+export interface Accuracy {
+    latest: { user: string; song: string; ended: number; expected: number; took: number; right: boolean }[];
+    /** How many of the latest took what was expected, then how many of all. */
+    lately: number;
+    right: number;
+    all: number;
+}
+
+export interface LogEntry {
+    time: number;
+    who: string;
+    what: string;
+    about: string;
+}
+
+export interface RunLog {
+    error: string | null;
+    lines: string[];
+}
+
+const person = (name: string) => `/admin/users/${encodeURIComponent(name)}`;
+const theirs = (owner: string, song: string) => `/admin/songs/${encodeURIComponent(owner)}/${encodeURIComponent(song)}`;
+
+export const admin = {
+    state: () => call<AdminState>("/admin/state"),
+    people: () => call<People>("/admin/people"),
+    accuracy: () => call<Accuracy>("/admin/accuracy"),
+    log: () => call<LogEntry[]>("/admin/log"),
+    queue: (change: { places?: number; paused?: boolean }) => call<unknown>("/admin/queue", "POST", change),
+    stop: (run: number) => call<unknown>(`/admin/jobs/${run}/stop`, "POST"),
+    startAnyway: (run: number) => call<unknown>(`/admin/jobs/${run}/start`, "POST"),
+    setAddress: (address: string) => call<{ address: string }>("/admin/address", "PUT", { address }),
+    add: (name: string) => call<Invited>("/admin/users", "POST", { name }),
+    invite: (name: string) => call<Invited>(`${person(name)}/invitation`, "POST"),
+    change: (name: string, change: { disabled?: boolean; space?: number }) => call<unknown>(person(name), "PATCH", change),
+    remove: (name: string) => call<unknown>(person(name), "DELETE"),
+    removeSong: (owner: string, song: string) => call<unknown>(theirs(owner, song), "DELETE"),
+    freeSong: (owner: string, song: string) => call<unknown>(`${theirs(owner, song)}/results`, "DELETE"),
+    runLog: (owner: string, song: string) => call<RunLog>(`${theirs(owner, song)}/log`),
+};
+
 export const api = {
+    me: () => call<Me>("/me"),
+    signIn: (name: string, password: string) => call<{ name: string }>("/session", "POST", { name, password }),
+    signOut: () => call<unknown>("/session", "DELETE"),
+    signOutEverywhere: () => call<unknown>("/sessions", "DELETE"),
+    /** Whom an invitation is for. */
+    invited: (secret: string) => call<{ name: string }>("/invitation", "POST", { secret }),
+    accept: (secret: string, password: string) => call<{ name: string }>("/invitation", "POST", { secret, password }),
+    changePassword: (current: string, password: string) => call<unknown>("/password", "PUT", { current, new: password }),
+
     songs: () => call<Song[]>("/songs"),
     song: (id: string) => call<Song>(at(id)),
     kinds: () => call<Kinds>("/kinds"),
     computer: () => call<Computer>("/computer"),
     remove: (id: string) => call<unknown>(at(id), "DELETE"),
-    // An option left out keeps what the song has.
-    run: (id: string, mode: string, auto: boolean, options: RunOptions = {}) =>
+    run: (id: string, options: RunOptions = {}) =>
         call<Song>(`${at(id)}/run`, "POST", {
-            mode,
-            auto,
+            mode: options.mode,
+            auto: options.auto,
             lead_rhythm: options.leadRhythm,
             harmony: options.harmony,
             voicing: options.voicing,
         }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,
+    /** The same recording compressed, to listen to from elsewhere. */
+    listenUrl: (id: string, stem: string) => `/api${at(id)}/listen/${stem}`,
     peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>
         call<number[]>(`${at(id)}/peaks/${stem}?points=${points}&start=${start}${end === undefined ? "" : `&end=${end}`}`),
 
@@ -300,9 +525,7 @@ export const api = {
     save: (id: string, body: { gp: string; score: string; sync: SyncPoint[]; review: Review }) =>
         call<{ id: string }>(`${at(id)}/versions`, "POST", body),
     export: (id: string, version: string) =>
-        call<{ folder: string; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
-    retry: (id: string, body: { first: number; last: number; source: string; kinds: string[] }) =>
-        call<{ bar: number; tick: number; length: number; pitch: number }[]>(`${at(id)}/retry`, "POST", body),
+        call<{ folder: string | null; files: string[] }>(`${at(id)}/versions/${version}/export`, "POST"),
     references: (id: string) => call<ReferenceInfo[]>(`${at(id)}/references`),
     markReference: (id: string, body: { gp: string; barTimes: number[]; kinds: string[]; first: number; last: number; tracks: string[] }) =>
         call<ReferenceInfo>(`${at(id)}/references`, "POST", body),
@@ -329,88 +552,26 @@ export const api = {
     },
 
     /** A song from a YouTube link. ``progress`` goes from 0 to 1 while its audio is downloaded. */
-    async link(url: string, progress: (fraction: number) => void): Promise<Song> {
-        const lost = "The studio is not running. Start it again with make studio.";
-        const failed = "The link could not be added.";
-        const answer = await fetch("/api/links", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url }),
-        }).catch(() => null);
-        if (!answer) {
-            throw new Error(lost);
-        }
-        if (!answer.ok || !answer.body) {
-            const data = await answer.json().catch(() => null);
-            throw new Error(typeof data?.detail === "string" ? data.detail : failed);
-        }
-        // One JSON object on each line; a part that arrives may end inside a line.
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        let rest = "";
-        for (;;) {
-            const part = await reader.read().catch(() => null);
-            if (!part || part.done) {
-                throw new Error(lost);
-            }
-            const lines = (rest + part.value).split("\n");
-            rest = lines.pop()!;
-            for (const line of lines) {
-                const data = JSON.parse(line);
-                if (data.song) {
-                    return data.song as Song;
-                }
-                if (data.detail !== undefined) {
-                    throw new Error(data.detail);
-                }
-                progress(data.fraction);
-            }
-        }
-    },
+    link: (url: string, progress: (fraction: number) => void) =>
+        inLines<{ song: Song }>("/links", { url }, "The link could not be added.", (line) => progress(line.fraction)).then((last) => last.song),
 
     /** Has the file made and answers where to fetch it. Aborting ``signal`` stops the work. */
-    async prepareDownload(
+    prepareDownload: (id: string, kind: "mix" | "tracks", stems: string[], progress: (fraction: number) => void, signal: AbortSignal) =>
+        inLines<{ file: string }>(`${at(id)}/downloads`, { kind, stems }, "The file could not be made.", (line) => progress(line.fraction), signal).then(
+            (last) => last.file,
+        ),
+
+    /** The notes heard in a few bars. ``progress`` tells how the work goes, also while it waits for
+     * its turn. Aborting ``signal`` gives it up. */
+    retry: (
         id: string,
-        kind: "mix" | "tracks",
-        stems: string[],
-        progress: (fraction: number) => void,
+        body: { first: number; last: number; source: string; kinds: string[] },
+        progress: (job: Job) => void,
         signal: AbortSignal,
-    ): Promise<string> {
-        const lost = "The studio is not running. Start it again with make studio.";
-        const answer = await fetch(`/api${at(id)}/downloads`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ kind, stems }),
-            signal,
-        }).catch(() => null);
-        if (!answer) {
-            throw new Error(lost);
-        }
-        if (!answer.ok || !answer.body) {
-            const data = await answer.json().catch(() => null);
-            throw new Error(typeof data?.detail === "string" ? data.detail : "The file could not be made.");
-        }
-        // One JSON object on each line; a part that arrives may end inside a line.
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        let rest = "";
-        for (;;) {
-            const part = await reader.read().catch(() => null);
-            if (!part || part.done) {
-                throw new Error(lost);
-            }
-            const lines = (rest + part.value).split("\n");
-            rest = lines.pop()!;
-            for (const line of lines) {
-                const data = JSON.parse(line);
-                if (data.file) {
-                    return data.file as string;
-                }
-                if (data.detail !== undefined) {
-                    throw new Error(data.detail);
-                }
-                progress(data.fraction);
-            }
-        }
-    },
+    ) =>
+        inLines<{ notes: NewNote[] }>(`${at(id)}/retry`, body, "The bars could not be transcribed.", (line) => progress(line.job), signal).then(
+            (last) => last.notes,
+        ),
 
     /** ``progress`` goes from 0 to 1 while the file is sent. */
     upload(file: File, progress: (fraction: number) => void): Promise<Song> {
@@ -418,7 +579,7 @@ export const api = {
             const request = new XMLHttpRequest();
             request.open("POST", `/api/songs?filename=${encodeURIComponent(file.name)}`);
             request.upload.onprogress = (e) => progress(e.loaded / e.total);
-            request.onerror = () => reject(new Error("The studio is not running. Start it again with make studio."));
+            request.onerror = () => reject(new Error(lost()));
             request.onload = () => {
                 const data = JSON.parse(request.responseText || "null");
                 if (request.status === 200) {
@@ -434,15 +595,31 @@ export const api = {
 
 /** Calls back with the songs that changed, and after a lost connection returns. */
 export function watch(changed: (songs: string[] | "all") => void): () => void {
-    const events = new EventSource("/api/events");
+    let events: EventSource;
     let lost = false;
-    events.onmessage = (e) => changed(JSON.parse(e.data));
-    events.onerror = () => (lost = true);
-    events.onopen = () => {
-        if (lost) {
-            lost = false;
-            changed("all");
-        }
+    let again = 0;
+    function open() {
+        events = new EventSource("/api/events");
+        events.onmessage = (e) => changed(JSON.parse(e.data));
+        events.onerror = () => {
+            lost = true;
+            // The browser tries again by itself, but not after a refusal: the session may be over.
+            if (events.readyState === EventSource.CLOSED) {
+                api.me().then((now) => (me.value = now), () => {});
+                clearTimeout(again);
+                again = window.setTimeout(open, 5000);
+            }
+        };
+        events.onopen = () => {
+            if (lost) {
+                lost = false;
+                changed("all");
+            }
+        };
+    }
+    open();
+    return () => {
+        clearTimeout(again);
+        events.close();
     };
-    return () => events.close();
 }

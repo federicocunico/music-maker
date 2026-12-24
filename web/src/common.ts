@@ -1,6 +1,6 @@
 /** Small things every screen uses: colours, times, and the address of a screen. */
 import { ref } from "vue";
-import type { Checkpoint, Download, Song } from "./api.ts";
+import type { Checkpoint, Download, Song, Waits } from "./api.ts";
 
 const COLORS: Record<string, string> = {
     guitar: "#f08a5d",
@@ -45,6 +45,44 @@ export function roughly(seconds: number): string {
     return minutes === 1 ? "about 1 minute" : `about ${minutes} minutes`;
 }
 
+/** Memory is counted in units of 2^30 bytes. */
+export const MEMORY = 2 ** 30;
+
+/** What a queued run waits for. */
+export function waitsFor(waits: Waits | null, before = 0, after: string | null = null): string {
+    if (waits?.for === "memory") {
+        const gb = (bytes: number) => Math.round(bytes / MEMORY);
+        const until = waits.ours ? " until a run ends" : "";
+        return `Waiting for graphics memory${until}: ${gb(waits.free)} GB free, ${gb(waits.needed)} GB needed`;
+    }
+    if (waits?.for === "paused") {
+        return "Waiting: the queue is paused";
+    }
+    if (after) {
+        return `Waiting for ${after} to finish`;
+    }
+    return before ? `Waiting for its turn, ${count(before, "run")} ahead` : "Waiting for its turn";
+}
+
+/** When a run starts and is ready, by the clock; empty when nothing is queued or running. */
+export function timesOf(song: Song): string {
+    if (song.endsAt === null || song.startsAt === null) {
+        return "";
+    }
+    const at = (seconds: number) => {
+        const when = new Date(1000 * seconds);
+        const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        return when.toDateString() === new Date().toDateString() ? time : `${time} on ${when.toLocaleDateString([], { weekday: "long" })}`;
+    };
+    const end = `${song.stopsAt ? "asks you" : "is ready"} at about ${at(song.endsAt)}`;
+    const text = song.job?.state === "queued" ? `Starts at about ${at(song.startsAt)} and ${end}` : `The song ${end}`;
+    const waits = song.job?.waits;
+    if (waits?.for === "memory" && !waits.ours) {
+        return `${text}, if that memory is freed soon`;
+    }
+    return waits?.for === "paused" ? `${text}, if the queue goes on soon` : text;
+}
+
 /** What the download bar says: its label, how far it is (null when unknown) and the sizes. */
 export function downloadState(d: Download): { label: string; value: number | null; note: string } {
     const gb = (bytes: number) => (bytes / 1e9).toFixed(bytes < 1e9 ? 2 : 1);
@@ -62,6 +100,19 @@ export function count(n: number, one: string, many = `${one}s`): string {
     return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Bytes, as disks are sold, or with ``one`` 2^30, as memory is; MB below one GB. */
+export function gigabytes(bytes: number, one = 1e9): string {
+    const gb = bytes / one;
+    return gb >= 1 ? `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB` : bytes ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : "0 MB";
+}
+
+/** Seconds since 1970, by the clock; with the day when it is not today. */
+export function moment(seconds: number): string {
+    const when = new Date(1000 * seconds);
+    const time = when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return when.toDateString() === new Date().toDateString() ? time : `${when.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export const pitchName = (pitch: number): string => NAMES[pitch % 12];
 
@@ -69,23 +120,34 @@ export const pitchName = (pitch: number): string => NAMES[pitch % 12];
 
 export type Step = Checkpoint | "listen" | "tab";
 export interface Route {
+    page: "songs" | "song" | "account" | "admin" | "invite";
     song: string | null;
     step: Step | null;
+    /** Of an invitation. It comes after the #, which is never sent, so no log holds it. */
+    secret: string | null;
 }
 
 function read(): Route {
-    const [, kind, song, step] = location.hash.split("/");
-    return { song: kind === "song" && song ? decodeURIComponent(song) : null, step: (step as Step) || null };
+    const [, kind, name, step] = location.hash.split("/");
+    const nothing = { song: null, step: null, secret: null };
+    if (kind === "song" && name) {
+        return { ...nothing, page: "song", song: decodeURIComponent(name), step: (step as Step) || null };
+    }
+    if (kind === "invite" && name) {
+        return { ...nothing, page: "invite", secret: name };
+    }
+    return { ...nothing, page: kind === "account" || kind === "admin" ? kind : "songs" };
 }
 
 export const route = ref<Route>(read());
-/** Returns a reason to stay, for example unsaved work. */
-export const guard = { leave: null as (() => boolean) | null };
+/** `leave` says whether the page may be left; `unsaved`, whether something would be lost. */
+export const guard = { leave: null as (() => boolean) | null, unsaved: () => false };
 
 let current = location.hash;
 window.addEventListener("hashchange", () => {
     const next = read();
-    if (guard.leave && (next.song !== route.value.song || next.step !== route.value.step) && !guard.leave()) {
+    const { page, song, step } = route.value;
+    if (guard.leave && (next.page !== page || next.song !== song || next.step !== step) && !guard.leave()) {
         history.replaceState(null, "", current || "#/");
         return;
     }
@@ -100,10 +162,10 @@ export function go(href: string): void {
 
 /** The screen that matters now for a song. */
 export function stepFor(song: Song): Step {
-    if (song.job?.state === "queued" || song.job?.state === "running") {
+    if (song.job?.active) {
         return "listen";
     }
-    return song.ready ? "tab" : (song.waiting ?? "listen");
+    return song.waiting ?? (song.ready ? "tab" : "listen");
 }
 
 /** A question can be opened once its stage has proposed an answer. */

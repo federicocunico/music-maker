@@ -2,7 +2,7 @@
 /** The finished tab: hear it against the recording, settle doubts, edit, save and export. */
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
-import { api, type Kinds, type ScoreInfo, type Song, type Version } from "../api.ts";
+import { api, type Kinds, type ScoreInfo, type Song, type StemId, type Version } from "../api.ts";
 import { base64, clock, colorOf, count, go, guard, once } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
@@ -27,6 +27,8 @@ const player = usePlayer();
 const view = ref<InstanceType<typeof ScoreView>>();
 const session = shallowRef<Session | null>(null);
 const info = shallowRef<ScoreInfo | null>(null);
+/** The generated tab that what is open was made from. It may be written again meanwhile, in another window. */
+let madeFrom = "";
 const kinds = shallowRef<Kinds>({ kinds: [], tunings: [] });
 const versions = ref<Version[]>([]);
 const open = ref("generated");
@@ -39,11 +41,11 @@ const shown = computed(() => state.value?.tracks[state.value.track] ?? null);
 // --- playing techniques, looked for after the tab is written ---
 
 const techniquesDone = computed(() => props.song.stages.find((s) => s.name === "techniques")?.done ?? true);
-const looking = computed(() => props.song.job?.state === "running" || props.song.job?.state === "queued");
+const looking = computed(() => props.song.job?.active ?? false);
 
 async function lookForTechniques() {
     try {
-        await api.run(props.song.id, props.song.mode, true);
+        await api.run(props.song.id);
     } catch (e) {
         state.value!.message = (e as Error).message;
     }
@@ -52,6 +54,9 @@ async function lookForTechniques() {
 watch(techniquesDone, async (done) => {
     if (done && session.value) {
         const fresh = await api.score(props.song.id);
+        if (fresh.score !== madeFrom) {
+            return; // about another tab than the one shown
+        }
         info.value = fresh;
         if (open.value === "generated") {
             session.value.state.techniques = fresh.techniques;
@@ -64,11 +69,12 @@ watch(techniquesDone, async (done) => {
 async function load(version: string) {
     error.value = "";
     try {
-        // The generated tab is described again: suggestions turned down meanwhile are left out.
+        // The generated tab is described again: suggestions turned down meanwhile are left out, and
+        // it may have been written again. A saved version opens also when that tab is gone.
         const [file, saved, fresh] = await Promise.all([
             api.tab(props.song.id, version),
             version === "generated" ? null : api.version(props.song.id, version),
-            version === "generated" && session.value ? api.score(props.song.id) : null,
+            session.value ? api.score(props.song.id).catch((e) => (version === "generated" ? Promise.reject(e) : null)) : null,
         ]);
         if (fresh) {
             info.value = fresh;
@@ -80,6 +86,7 @@ async function load(version: string) {
         const keep = state.value?.track ?? 0;
         session.value = new Session(score, settings, review, { render: (next) => view.value?.draw(next, session.value?.controller.cursor.trackIndex ?? 0) });
         open.value = version;
+        madeFrom = saved?.score ?? scoreInfo.score;
         range.first = range.last = 0;
         session.value.showTrack(Math.min(keep, score.tracks.length - 1));
         view.value!.draw(score, session.value.state.track);
@@ -138,6 +145,7 @@ guard.leave = () => {
     };
     return false;
 };
+guard.unsaved = () => state.value?.dirty ?? false;
 const warn = (e: BeforeUnloadEvent) => state.value?.dirty && e.preventDefault();
 window.addEventListener("beforeunload", warn);
 function leave() {
@@ -149,20 +157,21 @@ function leave() {
 // --- saving and exporting ---
 
 const busy = ref<"save" | "export" | null>(null);
-const exported = ref<{ folder: string; files: string[] } | null>(null);
+const exported = ref<{ folder: string | null; files: string[] } | null>(null);
 
 
 async function store(): Promise<void> {
     const it = session.value!;
     const { gp, sync, review } = it.export();
     const revision = it.state.revision;
-    const { id } = await api.save(props.song.id, { gp: base64(gp), score: info.value!.score, sync, review });
+    const { id } = await api.save(props.song.id, { gp: base64(gp), score: madeFrom, sync, review });
     if (it.state.revision === revision) {
         it.controller.markSaved();
         it.state.dirty = false;
     }
     open.value = id;
-    versions.value = await api.versions(props.song.id);
+    // It is saved also when the tab it was made from is gone, and with it the list.
+    versions.value = await api.versions(props.song.id).catch(() => versions.value);
 }
 
 async function act(what: "save" | "export") {
@@ -203,14 +212,18 @@ const tab = computed(() =>
 );
 const metronome = ref(false);
 
+/** Where the shown part is heard; one added in the editor, where its kind mostly is. */
+const heardOn = computed<StemId | null>(() => {
+    const here = shown.value;
+    return info.value?.tracks.find((t) => t.id === here?.id)?.stem ?? kinds.value.kinds.find((k) => k.id === here?.kind)?.stem ?? null;
+});
 /** Solo the shown part, in the recording and in the tab, and follow it from part to part. */
 const only = ref(false);
 function compare() {
-    const stem = kinds.value.kinds.find((k) => k.id === shown.value?.kind)?.stem;
-    // A part with a track of its own is compared with that one.
-    const own = recording.some((c) => c.id === shown.value?.id) ? shown.value!.id : stem;
     for (const c of recording) {
-        c.solo = only.value && c.id === own;
+        // The whole of a split instrument is its parts together.
+        const whole = props.song.stems?.find((s) => s.id === c.id)?.part_of;
+        c.solo = only.value && (c.id === heardOn.value || whole === heardOn.value);
     }
     for (const c of tab.value) {
         c.solo = only.value && c.id === `tab:${shown.value?.id}`;
@@ -416,6 +429,7 @@ window.addEventListener("keyup", released);
 onUnmounted(() => {
     clearTimeout(waiting);
     guard.leave = null;
+    guard.unsaved = () => false;
     window.removeEventListener("beforeunload", warn);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", released);
@@ -517,7 +531,7 @@ onUnmounted(() => {
                 />
                 <template v-else>
                     <EditPanel :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
-                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" />
+                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" :heard="heardOn" />
                 </template>
             </aside>
         </div>
@@ -539,7 +553,8 @@ onUnmounted(() => {
             </template>
         </ModalDialog>
         <ModalDialog v-if="exported" title="The tab is exported" @close="exported = null">
-            <p>The files are in <span class="mono folder">{{ exported.folder }}</span></p>
+            <p v-if="exported.folder">The files are in <span class="mono folder">{{ exported.folder }}</span></p>
+            <p v-else>Choose what to download:</p>
             <ul class="stack">
                 <li v-for="f in exported.files" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
             </ul>

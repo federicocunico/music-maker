@@ -163,6 +163,28 @@ button:disabled {
     background: var(--bg);
     color: var(--bright);
 }
+/* A short form: one field under another, then its button. */
+.entry {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 380px;
+}
+.entry .stack {
+    gap: 6px;
+}
+.entry .field {
+    min-height: 44px;
+    font-size: 16px;
+}
+.entry .button {
+    align-self: flex-start;
+    min-height: 44px;
+    padding: 0 20px;
+}
+.wrong {
+    color: var(--danger);
+}
 .row {
     display: flex;
     flex-wrap: wrap;

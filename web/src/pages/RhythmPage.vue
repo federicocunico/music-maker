@@ -105,7 +105,12 @@ async function tap() {
         await q.run(`bpm ${bpm.toFixed(2)}`);
     }
 }
-const typed = (text: string) => void q.run(`bpm ${text}`);
+/** What is being typed, which must not go back to the old speed while the song plays. */
+const typing = ref<string | null>(null);
+function typed(text: string) {
+    typing.value = null;
+    void q.run(`bpm ${text}`);
+}
 
 const spots = computed(() => (question.value?.proposal.uncertain ?? []).filter((u) => u.from !== undefined));
 const REASONS: Record<string, string> = {
@@ -187,7 +192,9 @@ const notes = computed(() => (question.value?.proposal.uncertain ?? []).flatMap(
                         class="field bpm"
                         inputmode="decimal"
                         aria-label="Beats per minute"
-                        :value="value.bpm"
+                        :value="typing ?? value.bpm"
+                        @blur="typing = null"
+                        @input="typing = ($event.target as HTMLInputElement).value"
                         @change="typed(($event.target as HTMLInputElement).value)"
                     />
                 </div>

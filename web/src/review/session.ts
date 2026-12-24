@@ -5,7 +5,7 @@
  */
 import { reactive } from "vue";
 import * as alphaTab from "@coderline/alphatab";
-import type { Candidate, Mark, Review, Suggestion, SyncPoint, TechniqueSuggestion } from "../api.ts";
+import type { Candidate, Mark, NewNote, Review, Suggestion, SyncPoint, TechniqueSuggestion } from "../api.ts";
 import { stringOf } from "../editor/EditorCursor.ts";
 import { type CommandResult, EditorController } from "../editor/EditorController.ts";
 import { deleteBar, insertBar } from "../editor/mutations/bar.ts";
@@ -585,7 +585,7 @@ export class Session {
      * Put new notes in some bars of a part, in place of the notes there. Notes
      * held from before the first bar, or beyond the last, keep their place.
      */
-    tryAlternative(trackId: string, first: number, last: number, notes: { bar: number; tick: number; length: number; pitch: number }[]): boolean {
+    tryAlternative(trackId: string, first: number, last: number, notes: NewNote[]): boolean {
         const track = this.trackIndex(trackId);
         let skipped = 0;
         const inside = (n: Note) => n.beat.voice.bar.index >= first && n.beat.voice.bar.index <= last;

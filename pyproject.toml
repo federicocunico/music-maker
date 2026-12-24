@@ -74,5 +74,8 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["gpu: needs downloaded models and the sample song"]
+markers = [
+    "gpu: needs downloaded models and the sample song",
+    "real_card: asks for the graphics card as the program does, not the stand-in",
+]
 addopts = "-m 'not gpu'"

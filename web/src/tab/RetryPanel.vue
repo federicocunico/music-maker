@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /** Transcribe the chosen bars of the shown part again, then compare the two versions by ear. */
-import { computed, reactive, ref, watch } from "vue";
-import { api, type Kinds, type Song } from "../api.ts";
-import { count } from "../common.ts";
+import { computed, onUnmounted, reactive, ref, watch } from "vue";
+import { api, type Job, type Kinds, type Song, type StemId } from "../api.ts";
+import { count, downloadState, waitsFor } from "../common.ts";
+import ProgressBar from "../components/ProgressBar.vue";
 import type { Session } from "../review/session.ts";
 
-const props = defineProps<{ song: Song; session: Session; range: { first: number; last: number }; kinds: Kinds }>();
+const props = defineProps<{ song: Song; session: Session; range: { first: number; last: number }; kinds: Kinds; heard: StemId | null }>();
 
 const here = computed(() => props.session.state.tracks[props.session.state.track]);
 const sources = computed(() => [{ id: "mix", name: "Whole recording" }, ...(props.song.stems ?? []).filter((s) => s.id !== "drums")]);
@@ -14,14 +15,17 @@ const form = reactive({ source: "mix", kinds: {} as Record<string, boolean> });
 watch(
     here,
     (part) => {
-        const kind = instruments.value.find((k) => k.id === part?.kind);
         form.kinds = Object.fromEntries(instruments.value.map((k) => [k.id, k.id === part?.kind]));
-        form.source = kind && sources.value.some((s) => s.id === kind.stem) ? kind.stem : "mix";
+        form.source = sources.value.find((s) => s.id === props.heard)?.id ?? "mix";
     },
     { immediate: true },
 );
+const job = ref<Job | null>(null);
 const busy = ref(false);
+let giveUp = new AbortController();
+onUnmounted(() => giveUp.abort());
 const error = ref("");
+const download = computed(() => (job.value?.download ? downloadState(job.value.download) : null));
 const bars = computed(() => (props.range.first === props.range.last ? `bar ${props.range.first + 1}` : `bars ${props.range.first + 1} to ${props.range.last + 1}`));
 const alternative = computed(() => props.session.state.alternative);
 const partOf = (id: string) => props.session.state.tracks.find((t) => t.id === id)?.name ?? id;
@@ -33,16 +37,19 @@ async function listen() {
         return;
     }
     busy.value = true;
+    job.value = null;
+    giveUp = new AbortController();
+    const { signal } = giveUp;
     error.value = "";
     const { first, last } = props.range;
     const track = here.value.id;
     try {
-        const notes = await api.retry(props.song.id, { first, last, source: form.source, kinds });
+        const notes = await api.retry(props.song.id, { first, last, source: form.source, kinds }, (now) => (job.value = now), signal);
         if (!props.session.tryAlternative(track, first, last, notes)) {
             error.value = props.session.state.message || "The new notes could not be written.";
         }
     } catch (e) {
-        error.value = (e as Error).message;
+        error.value = signal.aborted ? "" : (e as Error).message;
     } finally {
         busy.value = false;
     }
@@ -79,8 +86,10 @@ async function listen() {
         </fieldset>
         <div class="row">
             <button type="submit" class="button" :disabled="busy">{{ busy ? "Listening…" : "Listen again" }}</button>
-            <span v-if="busy" class="small soft" role="status">This takes up to a minute.</span>
+            <button v-if="busy" type="button" class="button quiet" @click="giveUp.abort()">Stop</button>
         </div>
+        <ProgressBar v-if="busy && job?.state === 'running'" :label="download?.label ?? 'Listening to these bars'" :value="download ? download.value : job.fraction" :note="download?.note ?? 'up to a minute'" />
+        <p v-else-if="busy" class="small soft" role="status">{{ job ? waitsFor(job.waits) : "Starting" }}</p>
         <p v-if="error" role="alert" class="small">{{ error }}</p>
     </form>
 </template>
