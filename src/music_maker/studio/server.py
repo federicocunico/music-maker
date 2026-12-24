@@ -16,6 +16,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ..config import in_container
 from ..project import Project, list_projects, remove_deleted
 from ..storage import Kept, folder_size, remove_tree
 from .accounts import ADMIN, Accounts
@@ -59,7 +60,7 @@ class Server:
         self.folder.mkdir(parents=True, exist_ok=True)
         # For whoever runs the server only. In the container a folder made by Windows cannot be changed,
         # and is already as private as the account of its owner.
-        with contextlib.suppress(PermissionError):
+        with contextlib.suppress(PermissionError) if in_container() else contextlib.nullcontext():
             self.folder.chmod(0o700)
         self.accounts = Accounts(self.folder)
         self.rules = ServerRules(self.folder)

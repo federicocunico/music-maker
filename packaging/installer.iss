@@ -27,12 +27,14 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=Music Maker
+; Held by launch.ps1 while its window is open: Windows does not replace or delete files in use.
+AppMutex=Music-Maker-Open
 
 [Messages]
 WelcomeLabel2=This will install [name/ver] for you only.%n%nThe first start downloads about 11 GB (Python packages and models), so it needs an internet connection and about 20 GB of free space.%n%nAn NVIDIA graphics card is recommended.
 
 [InstallDelete]
-; Files of an older version. "data" holds the downloads and the sign-in, and stays.
+; Files of an older version. "data" holds the downloads and the choice of the model, and stays.
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\tools"
 Type: filesandordirs; Name: "{app}\licences"

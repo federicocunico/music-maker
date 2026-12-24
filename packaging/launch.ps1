@@ -15,16 +15,36 @@ $App = Join-Path $Here 'app'
 $Data = Join-Path $Here 'data'
 $System = Join-Path $env:SystemRoot 'System32'
 
-$MinDriver = 525
+$MinDriver = 527
+$MinCapability = 7.5  # of the card: the installed PyTorch has no code for older ones
 $NeededGB = 20
+$Studio = 'http://127.0.0.1:4310'
 $FfmpegUrl = 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip'
 $FfmpegSha256 = 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673'
 
 function Stop-WithMessage([string]$Message) {
     Write-Host ''
     Write-Host $Message -ForegroundColor Yellow
+    # Whoever starts it again leaves this window open, waiting for Enter: the new one must not wait for it.
+    if ($Open) { try { $Open.ReleaseMutex(); $Open.Dispose() } catch { } }
     if (-not $Yes) { Read-Host 'Press Enter to close this window' | Out-Null }
     exit 1
+}
+
+trap { Stop-WithMessage "$_" }  # otherwise the window would close before anyone can read it
+
+function Test-Alone {
+    # Two windows would download the same files. The installer looks for the same name (AppMutex).
+    $script:Open = New-Object System.Threading.Mutex($false, 'Music-Maker-Open')
+    $alone = try { $Open.WaitOne(0) } catch { $true }  # the window that had it was closed
+    if ($alone) { return }
+    if ($MainModel) { Stop-WithMessage 'Music Maker is open in another window. Close that one first, then choose again.' }
+    $page = New-Object System.Net.Sockets.TcpClient
+    try { $page.Connect('127.0.0.1', 4310) } catch {
+        Stop-WithMessage 'Music Maker is already starting in another window. The studio opens when that one is ready.'
+    }
+    Start-Process $Studio
+    exit 0
 }
 
 function Set-Surroundings {
@@ -50,13 +70,32 @@ function Get-GpuProblem {
     $tool = Join-Path $System 'nvidia-smi.exe'
     if (-not (Test-Path $tool)) { return 'No NVIDIA graphics card was found, or its driver is not installed.' }
     $ErrorActionPreference = 'Continue'  # otherwise a message of the tool would end the script
-    $line = & $tool --query-gpu=name,driver_version --format=csv,noheader 2>$null | Select-Object -First 1
+    # Not "| Select-Object -First 1": that stops the tool early, which then seems to have failed.
+    $line = @(& $tool --query-gpu=name,driver_version --format=csv,noheader 2>$null)[0]
     if ($LASTEXITCODE -ne 0 -or -not $line) { return 'The NVIDIA driver does not answer.' }
     $name, $driver = $line -split ',\s*'
     if ([int]($driver -split '\.')[0] -lt $MinDriver) {
         return "The driver $driver of your $name is too old. Install version $MinDriver or newer from https://www.nvidia.com/drivers."
     }
+    if (Test-OldCard) { return "Your $name is too old for this program: it needs a GeForce GTX 16, RTX 20 or newer." }
     Write-Host "Graphics card: $name"
+}
+
+function Test-OldCard {
+    $tool = Join-Path $System 'nvidia-smi.exe'
+    if (-not (Test-Path $tool)) { return $false }
+    $ErrorActionPreference = 'Continue'
+    # One line for each card. A driver that does not know the question answers in words.
+    $known = @(& $tool --query-gpu=compute_cap --format=csv,noheader 2>$null) -match '^\d+\.\d+$'
+    return $known.Count -gt 0 -and -not ($known | Where-Object { [double]$_ -ge $MinCapability })
+}
+
+function Get-MissingGB {
+    if (Test-Path "$Data\packages.txt") { return 5 }  # an update: at most a new PyTorch
+    # What an earlier start downloaded counts. "packages" does not: its files are those of "cache".
+    $there = Get-ChildItem $Data -Directory | Where-Object { $_.Name -ne 'packages' } |
+        Get-ChildItem -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum
+    return [Math]::Max(5, $NeededGB - $there.Sum / 1GB)
 }
 
 function Test-Computer {
@@ -68,8 +107,9 @@ function Test-Computer {
         if ($answer -ne 'c') { exit 0 }
     }
     $free = (New-Object System.IO.DriveInfo ([IO.Path]::GetPathRoot($Here))).AvailableFreeSpace / 1GB
-    if ($free -lt $NeededGB) {
-        Stop-WithMessage ('{0:N0} GB are free on this drive, and about {1} GB are needed. Free some space and start again.' -f $free, $NeededGB)
+    $needed = Get-MissingGB
+    if ($free -lt $needed) {
+        Stop-WithMessage ('{0:N0} GB are free on this drive, and about {1:N0} GB are needed. Free some space and start again.' -f [Math]::Floor($free), [Math]::Ceiling($needed))
     }
 }
 
@@ -79,7 +119,7 @@ function Install-Packages {
     if ((Test-Path $done) -and (Get-Content $done) -eq $lock) { return }
     Test-Computer
     Write-Host ''
-    Write-Host 'Downloading Python and the packages, about 4 GB. You can close this window: the next start continues.'
+    Write-Host 'Downloading Python and the packages, about 4 GB. A question about the main model follows.'
     # uv checks every file against the lock file, and keeps the finished ones.
     & "$Here\tools\uv.exe" sync --frozen --no-dev --no-install-project --directory $App
     if ($LASTEXITCODE -ne 0) {
@@ -117,8 +157,12 @@ function Invoke-MusicMaker {
     if ($LASTEXITCODE -ne 0) { Stop-WithMessage 'Music Maker stopped because of the problem above.' }
 }
 
+Test-Alone
 New-Item -ItemType Directory -Force $Data | Out-Null
 Set-Surroundings
+if (Test-OldCard) { $env:CUDA_VISIBLE_DEVICES = '-1' }  # otherwise every song would fail on it
+# What a closed window left half downloaded and cannot be continued.
+Remove-Item "$Data\cache\.tmp*", "$Data\models\*.partial" -Recurse -Force -ErrorAction SilentlyContinue
 Install-Packages
 Install-Ffmpeg
 $welcome = @('welcome')
@@ -126,7 +170,8 @@ if ($MainModel) { $welcome += '--again' }
 if ($Yes) { $welcome += '--skip' }
 Invoke-MusicMaker @welcome
 $ready = "$Data\models.txt"
-if ($MainModel -or -not (Test-Path $ready)) {
+if ($MainModel) { Remove-Item $ready -ErrorAction SilentlyContinue }
+if (-not (Test-Path $ready)) {
     Write-Host 'Downloading the models, up to 7 GB.'
     Invoke-MusicMaker models
     Set-Content $ready 'downloaded'

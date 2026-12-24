@@ -100,7 +100,7 @@ def test_fixes_fit_the_container(monkeypatch):
     "driver, cuda, words, fix",
     [
         ("610.88", None, "made for the CPU only", "uv sync"),
-        ("470.10", "12.8", "470.10 is too old", "525 or newer"),
+        ("470.10", "12.8", "470.10 is too old", f"{doctor.MIN_DRIVER} or newer"),
         ("610.88", "12.8", "cannot reach it", "restart"),
     ],
 )

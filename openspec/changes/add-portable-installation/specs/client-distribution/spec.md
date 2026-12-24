@@ -32,15 +32,19 @@ The client SHALL install the exact versions of the locked dependencies and SHALL
 - **THEN** the next start continues without repeating finished downloads
 
 ### Requirement: Guide access to the main model
-The first start SHALL explain the terms of the main model, SHALL let the user sign in with their own account in the browser, and SHALL allow skipping this step.
+The first start SHALL explain the terms of the main model and where to read them, SHALL download it only after the user accepts them, without asking for an account, and SHALL allow leaving it out.
 
-#### Scenario: Skipped sign-in
-- **WHEN** the user skips it
+#### Scenario: Accepted
+- **WHEN** the user accepts the terms
+- **THEN** the main model is downloaded from its authors, checked, and used
+
+#### Scenario: Left out
+- **WHEN** the user leaves it out
 - **THEN** the program works with the freely downloadable models and says which instruments they cover
 
-#### Scenario: Sign-in later
-- **WHEN** the user wants the main model after having skipped it
-- **THEN** the program offers the sign-in again without reinstalling
+#### Scenario: Accepted later
+- **WHEN** the user wants the main model after having left it out
+- **THEN** the program asks again from the Start menu, without reinstalling
 
 ### Requirement: Redistribute only what may be redistributed
 The installer SHALL contain only software whose licence allows redistribution, with its notices. Everything else SHALL be downloaded from its authors by the user's computer.
@@ -54,7 +58,7 @@ Songs SHALL be stored in a folder of the user, apart from the program. Updating 
 
 #### Scenario: Update
 - **WHEN** a newer version is installed over an older one
-- **THEN** songs, edits, models and sign-in are kept, and only changed parts are downloaded
+- **THEN** songs, edits, models and the choice about the main model are kept, and only changed parts are downloaded
 
 #### Scenario: Uninstall
 - **WHEN** the program is uninstalled

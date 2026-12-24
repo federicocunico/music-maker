@@ -224,13 +224,17 @@ def test_the_studio_of_one_person_has_no_accounts_and_no_admin_page(tmp_path):
 # --- signing in ---
 
 
-def test_the_server_starts_on_a_folder_whose_permissions_it_may_not_change(tmp_path, monkeypatch):
-    # As in the container, on a folder that `make server` made on Windows.
+def test_only_in_the_container_the_folder_may_belong_to_someone_else(tmp_path, monkeypatch):
+    # There, `make server` may have made it on Windows; elsewhere it would be someone else's to read.
     def refused(*_, **__):
         raise PermissionError(1, "Operation not permitted")
 
     monkeypatch.setattr(Path, "chmod", refused)
+    monkeypatch.setenv("MUSIC_MAKER_SHOWN_WORKSPACE", "D:/songs")
     assert Server(tmp_path).folder.is_dir()
+    monkeypatch.delenv("MUSIC_MAKER_SHOWN_WORKSPACE")
+    with pytest.raises(PermissionError):
+        Server(tmp_path)
 
 
 def test_signing_in_and_out(place):

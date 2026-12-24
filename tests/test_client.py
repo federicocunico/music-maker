@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 
 import pytest
+import typer
+from tqdm import tqdm
 
-from music_maker import doctor
+from music_maker import cli, doctor, downloads
 from music_maker import welcome as first
 from music_maker.config import start_again
 from music_maker.models import registry
@@ -121,6 +123,35 @@ def test_accepting_needs_no_account(models):
     person = Person("")
     assert person.welcome() is True
     assert registry.MUSCRIPTOR_PAGE in " ".join(person.shown)
+
+
+def test_the_answer_is_kept_while_the_download_is_not_finished(models):
+    assert Person("").welcome() is True
+    assert Person().welcome() is True  # the window was closed: no question at the next start
+    assert Person("s").welcome(again=True) is False
+    assert Person().welcome() is False
+
+
+def test_downloading_the_models_shows_how_far_it_is_and_what_went_wrong(models, monkeypatch, capsys):
+    def ensure(weights):
+        with downloads.downloading(weights.filename):
+            tqdm(total=2 << 30, unit="B").update(1 << 30)
+
+    monkeypatch.setattr(cli.console, "_force_terminal", True)
+    monkeypatch.setattr(registry, "SEPARATION", ())
+    monkeypatch.setattr(registry, "ensure", ensure)
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "not downloaded yet"))
+    monkeypatch.setattr(registry, "muscriptor_weights", lambda: None)
+    cli.models()
+    assert "\r  1.0 of 2.0 GB" in capsys.readouterr().out
+
+    def offline():
+        raise ConnectionError("a page of details")
+
+    monkeypatch.setattr(registry, "muscriptor_weights", offline)
+    with pytest.raises(typer.Exit):
+        cli.models()
+    assert downloads._listener is None
 
 
 def test_accepting_later(models):

@@ -54,6 +54,30 @@ class Kept:
             self.data = data
 
 
+@contextlib.contextmanager
+def locked(file: Path, wait: bool = False) -> Iterator[None]:
+    """One at a time; without ``wait``, BlockingIOError if another is inside. The system lets go after a crash."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("a+b") as f:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if not wait:
+                    raise BlockingIOError(f"{file} is in use") from None
+                time.sleep(0.5)
+        yield
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as f:

@@ -848,20 +848,42 @@ def doctor() -> None:
 @app.command()
 def models() -> None:
     """Download every model now, so that songs can be processed offline."""
+    from . import downloads
     from .models import crnn, registry
 
-    for weights in (*registry.SEPARATION, registry.BEAT_THIS):
-        console.print(f"{weights.filename}...")
-        registry.ensure(weights)
-    usable, reason = registry.muscriptor_access()
-    if usable:
-        console.print(f"MuScriptor large (about 5 GB), for non-commercial use: {registry.MUSCRIPTOR_PAGE}")
-        registry.muscriptor_weights()
-    else:
-        console.print(f"[yellow]MuScriptor skipped: {reason}.[/]")
-        for name, _ in crnn.MODELS.values():
-            console.print(f"{name}...")
-            registry.hub_file(registry.CRNN_REPO, name, registry.CRNN_REVISION)
+    def show(download: dict | None) -> None:
+        """One line that is written over, for a window where nothing else moves for half an hour."""
+        if not console.is_terminal:
+            return
+        if download is None:
+            return print()
+        done, total = (f"{(download[key] or 0) / 2**30:.1f}" for key in ("done", "total"))
+        text = "checking" if download["checking"] else f"{done} of {total} GB" if download["total"] else ""
+        print(f"\r  {text:<24}", end="", flush=True)
+
+    undo = downloads.follow(show)
+    try:
+        for weights in (*registry.SEPARATION, registry.BEAT_THIS):
+            console.print(f"{weights.filename}...")
+            registry.ensure(weights)
+        usable, reason = registry.muscriptor_access()
+        if usable:
+            console.print(
+                f"MuScriptor large (about 5 GB), for non-commercial use: {registry.MUSCRIPTOR_PAGE}"
+            )
+            registry.muscriptor_weights()
+        else:
+            console.print(f"[yellow]MuScriptor skipped: {reason}.[/]")
+            for name, _ in crnn.MODELS.values():
+                console.print(f"{name}...")
+                registry.hub_file(registry.CRNN_REPO, name, registry.CRNN_REVISION)
+    except registry.ModelRefused as e:
+        raise fail(str(e)) from None
+    except Exception as e:  # every library that downloads has its own errors
+        problem = f"The models could not be downloaded ({type(e).__name__})."
+        raise fail(f"{problem} {registry.advice(e)}") from None
+    finally:
+        undo()
     console.print("[green]All models are ready.[/]")
 
 

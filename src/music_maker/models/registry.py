@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
+import os
+import shutil
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import models_dir
-from ..downloads import checking, downloading
-from ..storage import sha256_file
+from ..config import in_client, models_dir
+from ..downloads import checking, downloading, starting
+from ..storage import locked, remove_tree, sha256_file
 
 MUSCRIPTOR_REPO = "MuScriptor/muscriptor-large"
 MUSCRIPTOR_PAGE = f"https://huggingface.co/{MUSCRIPTOR_REPO}"
@@ -21,14 +26,19 @@ MUSCRIPTOR_FILES = {
     "config.json": "16bedd02b18770e43740419b0d5777f231047e96e8987f498e8a1123c39c9852",
     "model.safetensors": "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397",
 }
-# Written at the first start of the installed program when the main model is left out.
+# Written at the first start of the installed program, by the answer about the main model.
 MAIN_MODEL_SKIPPED = "main-model-skipped"
+MAIN_MODEL_ACCEPTED = "main-model-accepted"
 CRNN_REPO = "xavriley/midi-transcription-models"
 CRNN_REVISION = "b7bec65a2b860aca72856b0feef58b5df407b777"
 
 
 class ModelRefused(Exception):
     """A weight file is not the one this project was tested with."""
+
+
+class WrongCopy(ModelRefused):
+    """What was downloaded is not the expected model: going on from there would be of no use."""
 
 
 @dataclass(frozen=True)
@@ -78,12 +88,20 @@ def verify(weights: Weights) -> Path:
     for name, expected in weights.files.items():
         path = models_dir() / name
         if not path.exists():
-            raise ModelRefused(f"{path} is missing. Run `music-maker models` to download it.")
+            raise ModelRefused(f"{path} is missing: its download did not finish. Try again.")
         if sha256_file(path) != expected:
             raise ModelRefused(
-                f"{path} does not match its expected SHA-256 and was not loaded. Delete it and run `music-maker models`."
+                f"{path} does not match its expected SHA-256 and was not loaded. "
+                "Delete it and try again: what is missing is downloaded."
             )
     return models_dir() / weights.filename
+
+
+def advice(error: Exception) -> str:
+    """What to do about a download that failed."""
+    if getattr(error, "errno", None) == errno.ENOSPC:
+        return "The disk is full: free some space, then try again."
+    return "Check the internet connection and try again: it goes on from there."
 
 
 def ensure(weights: Weights) -> Path:
@@ -184,26 +202,42 @@ def muscriptor_weights() -> Path:
 
 
 def download_muscriptor() -> Path:
-    """Download the zip from Google Drive and keep its two files only if they are the expected ones."""
-    import os
-    import shutil
-    import tempfile
-    import zipfile
+    """Download the zip from Google Drive and keep its two files only if they are the expected ones.
 
+    An interrupted download stays, and the next one goes on from there. So there is one at a time:
+    two runs that need the model for the first time would write into the same file.
+    """
+    folder = models_dir() / "download"
+    starting()
+    with locked(folder / "lock", wait=True):
+        if not _in_folder():
+            try:
+                _from_drive(folder / "muscriptor.zip", folder / "files")
+            except WrongCopy:
+                for path in folder.glob("muscriptor.zip*"):
+                    path.unlink()
+                remove_tree(folder / "files")
+                raise
+    # Another run may be waiting at the lock: it finds the model, and the folder is its to remove.
+    shutil.rmtree(folder, ignore_errors=True)
+    return muscriptor_folder() / "model.safetensors"
+
+
+def _from_drive(archive: Path, unpacked: Path) -> None:
     import gdown
 
-    models_dir().mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=models_dir(), prefix="download-") as tmp:
-        archive, unpacked = Path(tmp) / "muscriptor.zip", Path(tmp) / "files"
-        unpacked.mkdir()
-        try:
-            gdown.download(id=MUSCRIPTOR_DRIVE_ID, output=str(archive), use_cookies=False)
-        except Exception as e:  # gdown has its own errors, and those of requests
-            problem = f"MuScriptor could not be downloaded from Google Drive ({type(e).__name__})."
-            raise ModelRefused(f"{problem} Try again later, or use --fallback.") from e
-        if not archive.exists():
-            raise ModelRefused("MuScriptor could not be downloaded from Google Drive. Try again later.")
-        checking()
+    try:
+        gdown.download(id=MUSCRIPTOR_DRIVE_ID, output=str(archive), use_cookies=False, resume=True)
+    except Exception as e:  # gdown has its own errors, and those of requests
+        problem = f"MuScriptor could not be downloaded from Google Drive ({type(e).__name__})."
+        other = "" if in_client() else " Or use --fallback."
+        raise ModelRefused(f"{problem} {advice(e)}{other}") from e
+    if not archive.exists():
+        raise ModelRefused("MuScriptor could not be downloaded from Google Drive. Try again later.")
+    checking()
+    remove_tree(unpacked)  # of a time when unpacking was interrupted
+    unpacked.mkdir()
+    try:
         with zipfile.ZipFile(archive) as z:
             for entry in z.infolist():
                 # Only the expected names, wherever they are in the zip; nothing else is written.
@@ -211,18 +245,17 @@ def download_muscriptor() -> Path:
                 if name in MUSCRIPTOR_FILES and not entry.is_dir() and not (unpacked / name).exists():
                     with z.open(entry) as source, (unpacked / name).open("wb") as target:
                         shutil.copyfileobj(source, target, 1 << 20)
-        archive.unlink()
-        for name, expected in MUSCRIPTOR_FILES.items():
-            if not (unpacked / name).exists():
-                raise ModelRefused(f"The Google Drive copy of MuScriptor has no {name}.")
-            if sha256_file(unpacked / name) != expected:
-                raise ModelRefused(
-                    f"The Google Drive copy of MuScriptor has a different {name} and was not kept."
-                )
-        muscriptor_folder().mkdir(exist_ok=True)
-        for name in MUSCRIPTOR_FILES:  # the weights last: once they are there, both are
-            os.replace(unpacked / name, muscriptor_folder() / name)
-    return muscriptor_folder() / "model.safetensors"
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+        raise WrongCopy("The Google Drive copy of MuScriptor arrived damaged. Try again.") from e
+    for name, expected in MUSCRIPTOR_FILES.items():
+        if not (unpacked / name).exists():
+            raise WrongCopy(f"The Google Drive copy of MuScriptor has no {name}.")
+        if sha256_file(unpacked / name) != expected:
+            raise WrongCopy(f"The Google Drive copy of MuScriptor has a different {name} and was not kept.")
+    archive.unlink()
+    muscriptor_folder().mkdir(exist_ok=True)
+    for name in MUSCRIPTOR_FILES:  # the weights last: once they are there, both are
+        os.replace(unpacked / name, muscriptor_folder() / name)
 
 
 @contextlib.contextmanager

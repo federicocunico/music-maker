@@ -4,6 +4,7 @@ import { reactive, ref } from "vue";
 import { api, type ReferenceInfo } from "../api.ts";
 import { base64, count } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
+import { doctor } from "../who.ts";
 import type { Session } from "../review/session.ts";
 
 const props = defineProps<{ song: string; session: Session; first: number; last: number }>();
@@ -73,8 +74,9 @@ const remove = (r: ReferenceInfo) => void attempt(async () => (await api.removeR
 <template>
     <ModalDialog title="Notes known to be right" @close="emit('close')">
         <p>
-            Bars you have checked can be kept as right. <code>music-maker evaluate</code> then measures how many notes the
-            transcription gets right, to compare settings. They are copied: editing the tab later does not change them.
+            Bars you have checked can be kept as right, to measure how many notes the transcription gets right<template
+                v-if="doctor()"
+            > with <code>music-maker evaluate</code></template>. They are copied: editing the tab later does not change them.
         </p>
         <form class="stack" @submit.prevent="keep">
             <div class="row">

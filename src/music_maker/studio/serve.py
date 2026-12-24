@@ -18,6 +18,7 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from ..config import REPO, in_container
+from ..storage import locked
 from .app import PAGES, create_app
 from .door import Door
 from .server import FOLDER, Server
@@ -227,20 +228,10 @@ def _listening(host: str, port: int) -> Iterator[socket.socket]:
 @contextlib.contextmanager
 def alone(workspace: Path) -> Iterator[None]:
     """Only one server, or studio beside one, at a time. The system lets go of the lock after a crash."""
-    file = workspace / FOLDER / "lock"
-    file.parent.mkdir(parents=True, exist_ok=True)
-    with file.open("a+b") as f:
+    with contextlib.ExitStack() as held:
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+            held.enter_context(locked(workspace / FOLDER / "lock"))
+        except BlockingIOError:
             raise StudioError("The server is running on these songs. Close it first.") from None
         yield
 

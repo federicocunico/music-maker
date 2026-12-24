@@ -8,7 +8,7 @@ import TopBar from "../components/TopBar.vue";
 import WaveForm from "../components/WaveForm.vue";
 import { AUDIO_SUFFIXES } from "../contract.ts";
 import { tellAbout } from "../notice.ts";
-import { me } from "../who.ts";
+import { doctor } from "../who.ts";
 
 const FORMATS = new Intl.ListFormat("en-GB", { type: "disjunction" }).format(AUDIO_SUFFIXES.map((s) => s.slice(1).toUpperCase()));
 
@@ -244,7 +244,7 @@ function share(song: Song): number | null {
                     <p v-if="onCpu" role="status" class="notice">
                         No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
                         {{ roughly(180 * computer!.lengths.quality) }}, or {{ roughly(180 * computer!.lengths.fast) }} as a quick draft.
-                        <template v-if="!me.remote"><code>music-maker doctor</code> says what to do if this computer has an NVIDIA card.</template>
+                        <template v-if="doctor()"><code>{{ doctor() }}</code> says what to do if this computer has an NVIDIA card.</template>
                     </p>
                     <div class="row">
                         <!-- The tooltip is on the wrapper: a disabled button shows none of its own. -->

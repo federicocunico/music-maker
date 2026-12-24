@@ -20,7 +20,7 @@ MIN_DISK_GB = 20
 # 8.3 GB on the CPU), and about 3.5 GB for the system.
 MIN_MEMORY_GB = {"cuda": 8, "cpu": 12}
 # The first NVIDIA driver for the CUDA 12 libraries that PyTorch brings.
-MIN_DRIVER = 525
+MIN_DRIVER = 527 if os.name == "nt" else 525  # for CUDA 12
 
 
 @dataclass(frozen=True)

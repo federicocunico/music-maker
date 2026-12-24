@@ -45,6 +45,11 @@ def _tell(done: int, total: int | None, checked: bool = False) -> None:
         _listener({"name": _name, "done": done, "total": total, "checking": checked})
 
 
+def starting() -> None:
+    """Before the first byte, and while another run downloads the same: the size is not known yet."""
+    _tell(0, None)
+
+
 def checking() -> None:
     """The download is over and its files are being checked: no bar can say how long."""
     _tell(0, None, checked=True)

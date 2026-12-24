@@ -19,7 +19,7 @@ The program needs Python 3.12 with the locked packages, Node 22 and `exporter/no
 | Download on Linux | 4.2 GB of packages, from the sizes in `uv.lock` and the PyTorch index |
 | Models | 5.5 GB MuScriptor large, 1.6 GB separation and beats, 0.1 GB for each fallback model |
 | Different ffmpeg | 8.0.1 on this computer, 7.1 in Debian trixie |
-| Driver | CUDA 12.x needs 525 or newer (NVIDIA); here 610.88 |
+| Driver | CUDA 12.x needs 525 or newer on Linux and 527 on Windows (NVIDIA); here 610.88 |
 | Clean Windows lacks a file | `c10.dll` of PyTorch needs `MSVCP140.dll`, which neither PyTorch nor the Python of uv contains |
 
 ### Not known until tried
@@ -163,7 +163,11 @@ The chosen installer contains uv, `node.exe`, the source, the lock file, the bui
 
 The installer is made with Inno Setup, for the current user only, with a Start menu entry and an uninstaller. The program goes to `%LOCALAPPDATA%\Music Maker`, songs to `%USERPROFILE%\Music Maker`: they are large, so not in Documents, which is often synchronized online. If `MSVCP140.dll` is missing, the installer runs Microsoft's redistributable, the only step that needs administrator rights.
 
-The launcher checks the GPU with `nvidia-smi` before downloading anything. A console window then shows the progress and asks to sign in or skip; afterwards the studio opens. A page for the first start would be nicer, but it needs a server before Python exists; it can come later.
+The launcher checks the GPU with `nvidia-smi` before downloading anything. A console window then shows the progress and asks to accept the terms of the main model or leave it out; afterwards the studio opens. No account is needed: the authors of MuScriptor also share it openly, and that copy is used, with its checksum. A page for the first start would be nicer, but it needs a server before Python exists; it can come later.
+
+A window that is open holds a named mutex. A second window opens the page, or says that the first is still preparing, instead of downloading the same files; the installer and the uninstaller ask to close it first, because Windows does not replace files in use.
+
+Space is asked for once: what an earlier start downloaded counts, otherwise an interrupted start or an update would be refused for the space it already took. The main model, the largest file, goes on from where it stopped. Cards older than the installed PyTorch supports (before GTX 16 and RTX 20) are found by the driver but fail at the first calculation, so the launcher says so and uses the processor.
 
 `packaging/components.json` lists every packed file with its licence and source. The build fails if a file is not in the list.
 
