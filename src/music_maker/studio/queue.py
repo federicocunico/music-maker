@@ -64,7 +64,7 @@ class Job:
     message: str = ""
     error: str | None = None
     unexpected: bool = False  # nobody foresaw the error, so it says little to who reads it
-    device: str | None = None  # "cuda" or "cpu", told by the worker
+    device: str | None = None  # "cuda", "mps" or "cpu", told by the worker
     download: dict | None = None  # a model being downloaded: name, done, total, checking
     # The finished steps of this run: what they took, and what they would have without another run beside.
     seconds: dict[str, float] = field(default_factory=dict)

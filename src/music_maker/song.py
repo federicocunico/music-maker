@@ -8,7 +8,7 @@ from dataclasses import replace
 from .models import registry
 from .pipeline import Event, Pipeline, Stage, Step
 from .project import Project
-from .settings import ENGINES, Settings, configure, load
+from .settings import ENGINES, LARGE, LIGHTER, SIMPLE, Settings, configure, load
 from .stages import (
     arrange,
     consensus,
@@ -205,10 +205,12 @@ def to_run(project: Project, on_event: Callable[[Event], None] = lambda e: None,
     the better ones are out of reach, replace good notes with worse ones without a word.
     """
     pipeline, chosen = make_pipeline(project, on_event, **choices), load(project)
-    if chosen.fallback or heard_with(pipeline):
+    if chosen.fallback or chosen.lighter or heard_with(pipeline):
         engine = chosen.models
     else:
-        engine = ENGINES[0] if registry.muscriptor_access()[0] else ENGINES[1]
+        engine = LARGE if registry.muscriptor_access()[0] else SIMPLE
+    if engine == LIGHTER and any("engine" in s.stage.settings and not s.done for s in pipeline.steps()):
+        registry.check_medium()  # said now, and not after the separation
     return make_pipeline(project, on_event, engine=engine)
 
 

@@ -12,6 +12,7 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -21,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from .. import checkpoints, settings, song, stems, timing, youtube
+from .. import checkpoints, doctor, settings, song, stems, suggest, timing, youtube
 from ..config import REPO, shown
 from ..edits import EditError
 from ..evaluation import reference as references
@@ -67,6 +68,7 @@ class RunOptions(BaseModel):
     lead_rhythm: bool | None = None
     harmony: bool | None = None
     voicing: str | None = None
+    lighter: bool | None = None
 
 
 class Link(BaseModel):
@@ -310,7 +312,14 @@ def create_app(
     def this_computer() -> dict:
         """What a run will cost here. The first answer takes seconds; the page does not wait for it."""
         found = computer.device()
-        return {"device": found, "lengths": timing.lengths(found)}
+        lent = computer.lent_memory()
+        suggested = suggest.suggest(found, doctor.memory_gb(), lent and lent / 2**30)
+        return {
+            "device": found,
+            "lengths": timing.lengths(found),
+            "lighter": timing.lengths(found, settings.LIGHTER),
+            "suggested": suggested and asdict(suggested),
+        }
 
     @app.get("/api/kinds")
     def kinds() -> dict:

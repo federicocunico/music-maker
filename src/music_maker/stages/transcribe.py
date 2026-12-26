@@ -8,7 +8,7 @@ from ..audio import active_ranges, in_ranges, read_audio
 from ..models import adtof, crnn
 from ..models.muscriptor import Transcriber
 from ..pipeline import Context
-from ..settings import every_pass
+from ..settings import SIMPLE, every_pass
 from ..storage import read_json, write_json
 from ..types import KINDS
 
@@ -36,17 +36,17 @@ def run_mix(ctx: Context) -> None:
     if not every_pass(ctx.settings["mode"], ctx.settings["engine"]):
         return save(ctx, [], skipped=True)
     audio, rate = read_audio(ctx.project.mix)
-    with Transcriber() as model:
+    with Transcriber(ctx.settings["engine"]) as model:
         save(ctx, model.notes(audio, rate, None, lambda f: ctx.report(f, "whole mix")))
 
 
 def run_lineup(ctx: Context) -> None:
     """The whole recording, limited to the confirmed instruments."""
     kinds = lineup_kinds(ctx)
-    if ctx.settings["engine"] != "muscriptor":
+    if ctx.settings["engine"] == SIMPLE:
         return run_fallback(ctx, kinds)
     audio, rate = read_audio(ctx.project.mix)
-    with Transcriber() as model:
+    with Transcriber(ctx.settings["engine"]) as model:
         save(
             ctx,
             model.notes(audio, rate, labels_for(kinds), lambda f: ctx.report(f, "mix, known instruments")),
@@ -59,7 +59,7 @@ def run_shifted(ctx: Context) -> None:
         return save(ctx, [], skipped=True)
     audio, rate = read_audio(ctx.project.mix)
     labels = labels_for(lineup_kinds(ctx))
-    with Transcriber() as model:
+    with Transcriber(ctx.settings["engine"]) as model:
         save(
             ctx,
             model.notes(audio, rate, labels, lambda f: ctx.report(f, "mix, second look"), lead=HALF_WINDOW),
@@ -100,7 +100,7 @@ def run_stems(ctx: Context) -> None:
     jobs = [(name, stems, labels_for(ks)) for name, stems, ks in jobs if ks]
     notes: list[dict] = []
     rejected = 0
-    with Transcriber() as model:
+    with Transcriber(ctx.settings["engine"]) as model:
         for i, (name, stems, labels) in enumerate(jobs):
             audio, rate = mix_stems(ctx, stems)
             found = model.notes(

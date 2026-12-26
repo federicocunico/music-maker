@@ -6,19 +6,22 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import EXPORTER, in_container, models_dir, shown, workspace_dir
+from . import ffmpeg
+from .config import EXPORTER, in_client, in_container, models_dir, shown, workspace_dir
 from .models import registry
 from .welcome import SHORTCUT
 
 MIN_NODE = 22
+FETCH = "`make setup` or `uv run music-maker ffmpeg`"
 MIN_VRAM_GB = 7.5  # a card of 8 GB reports a little less; a run takes 6
 MIN_DISK_GB = 20
 # Main memory for a run: the most one used (docs/evaluation.md: 4.3 GB with the GPU,
 # 8.3 GB on the CPU), and about 3.5 GB for the system.
-MIN_MEMORY_GB = {"cuda": 8, "cpu": 12}
+MIN_MEMORY_GB = {"cuda": 8, "mps": 8, "cpu": 12}
 # The first NVIDIA driver for the CUDA 12 libraries that PyTorch brings.
 MIN_DRIVER = 527 if os.name == "nt" else 525  # for CUDA 12
 
@@ -32,11 +35,20 @@ class Check:
 
 
 def check_ffmpeg() -> Check:
-    missing = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
+    missing = [tool for tool in ffmpeg.PROGRAMS if not shutil.which(tool)]
     if missing:
-        fix = "Install it with `winget install Gyan.FFmpeg` (Windows) or `sudo apt install ffmpeg` (Ubuntu), then open a new terminal."
+        by_hand = {"win32": "winget install Gyan.FFmpeg", "darwin": "brew install ffmpeg"}
+        fix = (
+            f"Run {FETCH}, which downloads it into the project folder. Or install it yourself with "
+            f"`{by_hand.get(sys.platform, 'sudo apt install ffmpeg')}`, then open a new terminal."
+        )
         return Check("ffmpeg", "problem", f"{' and '.join(missing)} not found", fix)
-    return Check("ffmpeg", "ok", "found")
+    found = Path(shutil.which("ffmpeg"))
+    if ffmpeg.release() and found.parent == ffmpeg.FOLDER:
+        return Check("ffmpeg", "ok", f"version {ffmpeg.release().version}, the project's own")
+    return Check(
+        "ffmpeg", "ok", "found" if in_container() or in_client() else f"that of this computer, {found}"
+    )
 
 
 def node_version() -> int | None:
@@ -74,6 +86,14 @@ def gpu() -> tuple[str, float] | None:
         return None
     properties = torch.cuda.get_device_properties(0)
     return properties.name, properties.total_memory / 2**30
+
+
+def mac_gpu() -> tuple[str, float] | None:
+    """The chip of a Mac whose graphics would be used, and the GB of its memory they may take."""
+    if in_container() or registry.device() != "mps":
+        return None
+    chip = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout
+    return chip.strip() or "Apple silicon", registry.lent_memory() / 2**30
 
 
 def nvidia_card() -> tuple[str, str] | None:
@@ -124,6 +144,15 @@ def check_gpu() -> Check:
     found, card = gpu(), nvidia_card()
     if found is None and card:
         return unusable(card)
+    if found is None and (mac := mac_gpu()):
+        return Check("GPU", "ok", f"{mac[0]}, which lends its graphics up to {mac[1]:.1f} GB of the memory")
+    if found is None and sys.platform == "darwin" and not in_container():
+        return Check(
+            "GPU",
+            "warning",
+            f"the graphics of this Mac are not used; on the CPU {on_cpu()}",
+            "Only Macs with Apple silicon can use them, and only without MUSIC_MAKER_DEVICE=cpu.",
+        )
     if found is None:
         return Check(
             "GPU",
@@ -175,7 +204,8 @@ def in_wsl() -> bool:
 
 
 def check_memory() -> Check:
-    memory, needed = memory_gb(), MIN_MEMORY_GB["cpu" if gpu() is None else "cuda"]
+    device = "cuda" if gpu() else "mps" if mac_gpu() else "cpu"
+    memory, needed = memory_gb(), MIN_MEMORY_GB[device]
     if memory >= needed - 0.5:  # the system keeps a little for itself
         return Check("Memory", "ok", f"{memory:.0f} GB")
     fix = "Close other programs during a run, or use a computer with more memory."

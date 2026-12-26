@@ -16,7 +16,9 @@ def times(tmp_path):
 
 
 def test_every_step_has_a_time_before_it_ever_ran():
-    assert set(timing.ON_GPU) == set(timing.ON_CPU) == set(KNOWN_STAGES)
+    for rates in timing.RATES.values():
+        assert set(rates) == set(KNOWN_STAGES)
+    assert timing.RATES.keys() == timing.FALLBACK.keys() == timing.LIGHTER_TAKES.keys()
     asks_models = {s.name for s in STAGES if "engine" in s.settings}
     assert asks_models == set(timing.TRANSCRIPTION)
     assert set(timing.SKIPPED) == {s.name for s in STAGES if "mode" in s.settings}
@@ -73,6 +75,15 @@ def test_the_cpu_takes_longer_and_the_quicker_choices_less(times):
 
     assert left("cpu") > 3 * left("cuda")
     assert left("cpu") > left("cpu", "fast") > left("cpu", models="fallback") > 0
+
+
+@pytest.mark.parametrize("device", timing.RATES)
+def test_the_lighter_model_takes_less_and_only_for_the_transcription(times, device):
+    large, lighter = Way(device=device), Way(models="muscriptor-medium", device=device)
+    for step in (*timing.TRANSCRIPTION, timing.RETRY):
+        assert 0 < times.expected(step, lighter, 100) < times.expected(step, large, 100)
+    assert times.expected("separate", lighter, 100) == times.expected("separate", large, 100)
+    assert timing.lengths(device, "muscriptor-medium")["quality"] < timing.lengths(device)["quality"]
 
 
 def test_a_running_step_follows_its_own_pace_more_and_more():

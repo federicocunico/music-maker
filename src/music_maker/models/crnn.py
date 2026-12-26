@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .registry import CRNN_REPO, CRNN_REVISION, device, free_gpu, hub_file, safe_torch_load
+from .registry import CRNN_REPO, CRNN_REVISION, free_gpu, hub_file, light_device, safe_torch_load
 
 MODELS = {
     "bass": ("filobass_20000_iterations.pth", "electric_bass"),
@@ -27,7 +27,9 @@ def notes(kind: str, audio: np.ndarray, rate: int) -> list[dict]:
     checkpoint = hub_file(CRNN_REPO, filename, CRNN_REVISION)
     wave = librosa.resample(audio.mean(1), orig_sr=rate, target_sr=16000)
     with tempfile.TemporaryDirectory() as tmp, safe_torch_load(), contextlib.redirect_stdout(io.StringIO()):
-        model = MidiTranscriptionModel(instrument=kind, checkpoint_path=str(checkpoint), device=device())
+        model = MidiTranscriptionModel(
+            instrument=kind, checkpoint_path=str(checkpoint), device=light_device()
+        )
         midi = Path(tmp) / "notes.mid"
         model.transcribe_audio_array(wave, str(midi))
         found = [n for i in pretty_midi.PrettyMIDI(str(midi)).instruments for n in i.notes]

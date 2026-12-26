@@ -109,7 +109,7 @@ def card_memory() -> dict:
         return {}  # still being imported
 
 
-def _out_of_memory(error: Exception) -> bool:
+def out_of_memory(error: Exception) -> bool:
     """On Windows what goes to the card needs room in the computer's memory too, and says so in several ways."""
     return (
         isinstance(error, MemoryError)
@@ -117,20 +117,22 @@ def _out_of_memory(error: Exception) -> bool:
         or getattr(error, "winerror", None) == 1455  # "the paging file is too small"
         # Seen when a model of 5 GB was read with 5 GB of memory free.
         or (isinstance(error, RuntimeError) and "invalid python storage" in str(error))
+        or (isinstance(error, RuntimeError) and "MPS backend out of memory" in str(error))  # a Mac
     )
 
 
 def explain(error: Exception) -> str | None:
     """A reason the user can act on; None for what nobody foresaw."""
+    from ..models.registry import NoAccess
     from ..refine.retry import RetryProblem
     from ..stages.export import ExportFailed
 
-    if _out_of_memory(error):
+    if out_of_memory(error):
         return (
             "The graphics card, or the computer, ran out of memory. Close games and other AI programs, "
             "then continue. Finished steps are kept."
         )
-    if isinstance(error, (ExportFailed, RetryProblem)):
+    if isinstance(error, (ExportFailed, NoAccess, RetryProblem)):
         return str(error)
     if isinstance(error, OSError) and error.errno == 28:
         return "The disk is full. Free some space, then continue. Finished steps are kept."

@@ -5,10 +5,11 @@ import { playerKey } from "../playback/key.ts";
 import type { Player } from "../playback/player.ts";
 import ListenPage from "./ListenPage.vue";
 
-vi.mock("../api.ts", () => ({ api: { peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn(), exportUrl: (_: string, file: string) => `/exports/${file}` } }));
+vi.mock("../api.ts", () => ({ api: { computer: vi.fn(async () => ({ device: "mps", suggested: { model: "muscriptor", why: "Large fits." } })), run: vi.fn(async () => ({})), peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn(), exportUrl: (_: string, file: string) => `/exports/${file}` } }));
 
 const song = {
     id: "tune",
+    model: "muscriptor",
     duration: 200,
     stages: [],
     confirmed: [],
@@ -208,5 +209,31 @@ describe("downloading the instruments", () => {
         await settled();
         expect(box.querySelector('dialog [role="alert"]')!.textContent).toBe("Could not read Bass.");
         expect(confirm().disabled).toBe(false);
+    });
+});
+
+describe("the model a song is transcribed with", () => {
+    async function shown(model: string, job: object | null = null) {
+        page.unmount();
+        page = createApp(ListenPage, { song: { ...song, model, job, ready: false } });
+        page.provide(playerKey, shallowRef(player as unknown as Player));
+        page.mount(box.lastElementChild!);
+        await new Promise((done) => setTimeout(done, 0));
+        return box.querySelector(".model")!.textContent!;
+    }
+
+    test("is named, with the suggested one and why when it is another", async () => {
+        expect(await shown("muscriptor-medium")).toContain("MuScriptor medium, the lighter model. Large fits.");
+        expect(await shown("muscriptor")).toContain("MuScriptor large. It is the one suggested for this computer.");
+        vi.mocked(api.computer).mockResolvedValueOnce({ suggested: null } as never);
+        expect((await shown("muscriptor")).trim()).toBe("Transcribed with MuScriptor large.");
+    });
+
+    test("can be changed to the lighter one after a failure", async () => {
+        await shown("muscriptor", { state: "failed", error: "The graphics card ran out of memory." });
+        [...box.querySelectorAll("button")].find((b) => b.textContent!.includes("lighter model"))!.click();
+        expect(api.run).toHaveBeenLastCalledWith("tune", { lighter: true });
+        await shown("muscriptor-medium", { state: "failed", error: "The graphics card ran out of memory." });
+        expect([...box.querySelectorAll("button")].some((b) => b.textContent!.includes("lighter model"))).toBe(false);
     });
 });

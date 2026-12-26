@@ -15,7 +15,7 @@ from pathlib import Path
 from statistics import median
 
 from .config import MODES
-from .settings import ENGINES, every_pass
+from .settings import LARGE, LIGHTER, SIMPLE, every_pass
 from .storage import Kept
 
 # Seconds of work per second of music, before a step has run here. Two songs of 2:36 and 4:05
@@ -49,8 +49,21 @@ ON_CPU = ON_GPU | {
     "notes_shifted": 22.5,
     "notes_stems": 22.9,
 }
-# The one pass of the freely downloadable models.
-FALLBACK = {"cuda": 0.1, "cpu": 0.42}
+# A song of 4:06 on a Mac with an M2 and 8 GB, other programs open; see docs/evaluation.md. The steps
+# that are not here do not use the graphics, and take as long as beside an NVIDIA card or less.
+ON_MAC = ON_GPU | {
+    "separate": 2.93,
+    "lead_rhythm": 0.8,  # 20 seconds of it
+    "notes_mix": 2.15,
+    "notes_lineup": 2.57,
+    "notes_shifted": 2.5,
+    "notes_stems": 2.02,
+}
+RATES = {"cuda": ON_GPU, "mps": ON_MAC, "cpu": ON_CPU}
+# The one pass of the freely downloadable models. On a Mac they run on the processor.
+FALLBACK = {"cuda": 0.1, "mps": 0.42, "cpu": 0.42}
+# The time of the lighter main model, as a share of that of the large one. Measured on a Mac only.
+LIGHTER_TAKES = {"cuda": 0.4, "mps": 0.23, "cpu": 0.25}
 # What fast mode and those models leave out.
 SKIPPED = ("notes_mix", "notes_shifted", "notes_stems")
 TRANSCRIPTION = ("notes_mix", "notes_lineup", "notes_shifted", "notes_stems")
@@ -73,7 +86,7 @@ class Way:
     """What a song is made with, as far as time goes."""
 
     mode: str = MODES[0]
-    models: str = ENGINES[0]
+    models: str = LARGE
     device: str = "cuda"
 
     def skips(self, step: str) -> bool:
@@ -94,12 +107,14 @@ class Now:
 
 def before_running(step: str, way: Way, length: float) -> float:
     """Expected seconds of a step that never ran here."""
-    rate = (ON_GPU if way.device == "cuda" else ON_CPU).get(step, 0.0)
+    rate = RATES[way.device].get("notes_lineup" if step == RETRY else step, 0.0)
+    if way.models == LIGHTER and (step == RETRY or step in TRANSCRIPTION):
+        rate *= LIGHTER_TAKES[way.device]
     if step == RETRY:
-        return RETRY_LOADS + length * (ON_GPU if way.device == "cuda" else ON_CPU)["notes_lineup"]
+        return RETRY_LOADS + length * rate
     if way.skips(step):
         return 0.0
-    if step == "notes_lineup" and way.models == "fallback":
+    if step == "notes_lineup" and way.models == SIMPLE:
         rate = FALLBACK[way.device]
     return rate * length
 
@@ -177,11 +192,11 @@ def line(points: list) -> Callable[[float], float]:
     return lambda length: fixed + grows * length
 
 
-def lengths(device: str) -> dict[str, float]:
+def lengths(device: str, models: str = LARGE) -> dict[str, float]:
     """For each mode, how many times the length of a song it takes."""
     # The split and the harmony track are optional, so they are not part of what a song is said to take.
     steps = [s for s in ON_GPU if s not in OPTIONS]
-    return {m: round(sum(before_running(s, Way(m, device=device), 1.0) for s in steps), 1) for m in MODES}
+    return {m: round(sum(before_running(s, Way(m, models, device), 1.0) for s in steps), 1) for m in MODES}
 
 
 def roughly(seconds: float) -> str:

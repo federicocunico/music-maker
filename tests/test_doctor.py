@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from music_maker import config, doctor
@@ -13,6 +15,7 @@ def healthy(monkeypatch, tmp_path):
     monkeypatch.setattr(doctor, "node_version", lambda: 22)
     monkeypatch.setattr(doctor, "gpu", lambda: ("Test GPU", 24))
     monkeypatch.setattr(doctor, "gpu_works", lambda: None)
+    monkeypatch.setattr(doctor, "mac_gpu", lambda: None)
     monkeypatch.setattr(doctor, "nvidia_card", lambda: ("Test GPU", "610.88"))
     monkeypatch.setattr(doctor, "memory_gb", lambda: 32)
     monkeypatch.setattr(doctor, "free_gb", lambda path: 100)
@@ -145,3 +148,61 @@ def test_too_little_memory_names_the_setting(monkeypatch, found, device):
     )
     monkeypatch.setattr(doctor, "in_wsl", lambda: False)
     assert ".wslconfig" not in doctor.check_memory().fix
+
+
+@pytest.mark.parametrize(
+    "system, words", [("win32", "winget"), ("darwin", "brew install"), ("linux", "apt install")]
+)
+def test_without_ffmpeg_the_setup_is_named_first(monkeypatch, system, words):
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(doctor.sys, "platform", system)
+    check = doctor.check_ffmpeg()
+    assert check.state == "problem" and "ffmpeg and ffprobe not found" in check.detail
+    assert check.fix.index("make setup") < check.fix.index(words)
+
+
+def test_doctor_says_which_ffmpeg_is_used(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: str(tmp_path / tool))
+    assert str(tmp_path) in doctor.check_ffmpeg().detail
+    monkeypatch.setattr(doctor.ffmpeg, "FOLDER", tmp_path)
+    monkeypatch.setattr(doctor.ffmpeg, "release", lambda: doctor.ffmpeg.RELEASES["linux", "x86_64"])
+    assert "the project's own" in doctor.check_ffmpeg().detail
+
+
+@pytest.fixture
+def mac(monkeypatch):
+    monkeypatch.setattr(doctor.sys, "platform", "darwin")
+    monkeypatch.setattr(doctor, "gpu", lambda: None)
+    monkeypatch.setattr(doctor, "nvidia_card", lambda: None)
+    monkeypatch.setattr(doctor, "mac_gpu", lambda: ("Apple M2", 5.33))
+    monkeypatch.delenv("MUSIC_MAKER_SHOWN_WORKSPACE", raising=False)
+
+
+def test_a_mac_with_8_gb_is_enough(mac, monkeypatch):
+    monkeypatch.setattr(doctor, "memory_gb", lambda: 8.0)
+    assert set(states().values()) == {"ok"}
+    assert "Apple M2" in doctor.check_gpu().detail and "5.3 GB" in doctor.check_gpu().detail
+
+
+def test_what_is_wrong_on_a_mac_is_said_for_a_mac(mac, monkeypatch):
+    monkeypatch.setattr(doctor, "mac_gpu", lambda: None)
+    monkeypatch.setattr(doctor, "memory_gb", lambda: 8.0)
+    monkeypatch.setattr(doctor, "free_gb", lambda path: 1)
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (False, "not signed in"))
+    checks = doctor.run_checks()
+    said = " ".join(f"{c.detail} {c.fix}" for c in checks)
+    assert [c.state for c in checks].count("ok") == 1  # Node, which is only looked for by version
+    assert "graphics of this Mac are not used" in said and "brew install ffmpeg" in said
+    for foreign in ("NVIDIA", "driver", "winget", "apt ", "WSL"):
+        assert foreign not in said
+
+
+@pytest.mark.parametrize("container", [True, False])
+def test_the_chip_of_a_mac_is_named_only_outside_a_container(monkeypatch, container):
+    monkeypatch.undo()
+    monkeypatch.setattr(doctor, "in_container", lambda: container)
+    monkeypatch.setattr(registry, "device", lambda: "mps")
+    monkeypatch.setattr(registry, "lent_memory", lambda: 5 << 30)
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="Apple M2\n"))
+    assert doctor.mac_gpu() == (None if container else ("Apple M2", 5.0))

@@ -120,3 +120,68 @@ def test_a_folder_left_by_a_killed_import_is_not_a_song(tone, tmp_path):
     project = import_song(tone, ws)
     shutil.copytree(project.root, ws / ".il-mio-pezzo-1234.tmp")
     assert list_projects(ws) == [project]
+
+
+def video(path, *sound, seconds=3):
+    """A small MP4: moving colours, and the sound ``sound`` tells ffmpeg to put in it."""
+    picture = ["-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=320x240:rate=10"]
+    cmd = ["ffmpeg", "-v", "error", *picture, *sound, "-c:v", "mpeg4", "-b:v", "2M", str(path)]
+    subprocess.run(cmd, check=True)
+    return path
+
+
+def tone_of(pitch, seconds=3):
+    return ["-f", "lavfi", "-i", f"sine={pitch}:duration={seconds}"]
+
+
+def samples(path):
+    cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0", "-f", "s16le", "-"]
+    return subprocess.run(cmd, check=True, capture_output=True).stdout
+
+
+def tracks(path):
+    cmd = ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)]
+    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.split()
+
+
+@pytest.mark.parametrize("codec", ["aac", "libmp3lame"])
+def test_only_the_sound_of_a_video_is_kept_and_unchanged(tmp_path, codec):
+    source = video(tmp_path / "Lezione 2.MP4", *tone_of(440), "-c:a", codec)
+    before, ws = sha256_file(source), tmp_path / "ws"
+    project = import_song(source, ws)
+    assert sha256_file(source) == before
+    assert project.name == "lezione-2" and project.info["title"] == "Lezione 2"
+    assert project.info["duration"] == pytest.approx(3, abs=0.1)
+    assert project.original.name == "original.m4a" and tracks(project.original) == ["audio"]
+    assert samples(project.original) == samples(source)
+    assert project.original.stat().st_size < source.stat().st_size / 2
+    assert import_song(source, ws) == project and len(list(ws.iterdir())) == 1
+
+
+def test_the_first_sound_of_a_video_is_the_one_kept(tmp_path):
+    both = [*tone_of(440), *tone_of(880), "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:a", "aac"]
+    source = video(tmp_path / "two.mp4", *both)
+    project = import_song(source, tmp_path / "ws")
+    assert tracks(project.original) == ["audio"] and samples(project.original) == samples(source)
+
+
+def test_a_video_without_sound_creates_nothing(tmp_path):
+    ws = tmp_path / "ws"
+    with pytest.raises(ImportFailed, match="no audio stream found"):
+        import_song(video(tmp_path / "silent.mp4"), ws)
+    assert not ws.exists() or not list(ws.iterdir())
+
+
+def test_a_damaged_video_creates_nothing(tmp_path):
+    source = video(tmp_path / "damaged.mp4", *tone_of(440), "-c:a", "aac")
+    source.write_bytes(source.read_bytes()[: source.stat().st_size // 2])
+    ws = tmp_path / "ws"
+    with pytest.raises(ImportFailed, match="damaged.mp4"):
+        import_song(source, ws)
+    assert not ws.exists() or not list(ws.iterdir())
+
+
+def test_a_video_longer_than_allowed_is_refused(tmp_path):
+    source = video(tmp_path / "long.mp4", *tone_of(440), "-c:a", "aac")
+    with pytest.raises(ImportFailed, match="longer than"):
+        import_song(source, tmp_path / "ws", longest=2)

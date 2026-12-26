@@ -5,10 +5,13 @@ from __future__ import annotations
 import contextlib
 import io
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 
-from .registry import device, free_gpu, muscriptor_weights
+from ..settings import LARGE, LIGHTER
+from .registry import device, free_gpu, medium_weights, muscriptor_weights
 
 MIN_LENGTH = 0.03
 
@@ -49,8 +52,44 @@ def file_in_memory(path, device: str):
     return load_file(path)
 
 
+def load_on_a_mac(weights: Path, where: str = "mps"):
+    """The model in 16 bits, read one tensor at a time.
+
+    The library makes it in 32 bits, reads the whole file beside it and only then halves both:
+    11 GB for a moment, on computers whose graphics share 8 with everything else. Here the network
+    is made without memory, and each tensor goes from the file, which is only mapped, to its place.
+    What prepares the sound stays in 32 bits; the library rounds it to 16 and back. 16 bits of this
+    kind for the rest are what its authors chose for these computers.
+    """
+    import torch
+    from muscriptor import transcription_model as library
+    from muscriptor.tokenizer.mt3 import MT3Tokenizer
+    from safetensors import safe_open
+
+    device, sound = torch.device(where), "condition_provider."
+    config = library._resolve_config(weights, weights)
+    model = library._build_model(torch.device("meta"), config).eval()
+    # Made for real: it holds tables that are worked out, not read.
+    model.condition_provider = library._build_model(device, replace(config, num_layers=0)).condition_provider
+    with safe_open(weights, framework="pt") as file:
+        names = library._remap_single_codebook_keys({name: name for name in file.keys()})
+        tensors = {
+            ours: file.get_tensor(theirs)
+            .to(torch.float32 if ours.startswith(sound) else torch.float16)
+            .to(device)
+            for ours, theirs in names.items()
+        }
+    model.load_state_dict(tensors, strict=True, assign=True)  # refuses one too many, or too few
+    model.requires_grad_(False)
+    tokenizer = MT3Tokenizer(instrument_vocabulary="MT3_FULL_PLUS", max_shift_steps=1001)
+    return library.TranscriptionModel(model=model.eval(), tokenizer=tokenizer, device=device)
+
+
 class Transcriber:
     """Holds the model on the GPU; use as a context manager to release it."""
+
+    def __init__(self, engine: str = LARGE):
+        self._engine = engine
 
     def __enter__(self) -> Transcriber:
         from muscriptor import TranscriptionModel, transcription_model
@@ -61,10 +100,14 @@ class Transcriber:
         for module in (lm, conditioners):
             module.print = lambda *args, **kwargs: None  # timings for every five-second chunk
 
-        weights = muscriptor_weights()  # config.json is read from next to them
+        # config.json is read from next to them
+        weights = medium_weights() if self._engine == LIGHTER else muscriptor_weights()
         where = device()
         for attempt in (1, 2):
             try:
+                if where == "mps":
+                    self._model = load_on_a_mac(weights)
+                    return self
                 with contextlib.redirect_stderr(io.StringIO()):
                     self._model = TranscriptionModel.load_model(
                         str(weights), device=where, dtype="bfloat16" if where == "cuda" else "float32"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { api, type Song } from "../api.ts";
-import { clock, colorOf, downloadState, once, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
+import { computed, onMounted, ref } from "vue";
+import { api, type Computer, type RunOptions, type Song } from "../api.ts";
+import { clock, colorOf, MODELS, downloadState, once, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
 import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
@@ -79,7 +79,21 @@ async function act(what: () => Promise<Song>) {
     }
     emit("refresh");
 }
-const start = () => act(() => api.run(props.song.id));
+const start = (options: RunOptions = {}) => act(() => api.run(props.song.id, options));
+
+const computer = ref<Computer | null>(null);
+onMounted(() => {
+    // Known after some seconds, and the page is complete without it.
+    api.computer().then((c) => (computer.value = c), () => {});
+});
+/** What this computer is suited to, beside what the song is made with. */
+const suggested = computed(() => {
+    const found = computer.value?.suggested;
+    if (!found) {
+        return "";
+    }
+    return found.model === props.song.model ? "It is the one suggested for this computer." : found.why;
+});
 const stop = () => act(() => api.stop(props.song.id));
 </script>
 
@@ -92,7 +106,10 @@ const stop = () => act(() => api.stop(props.song.id));
         <section v-if="job?.state === 'failed'" role="alert" class="alert">
             <h2>The run stopped</h2>
             <p>{{ job.error }}</p>
-            <div><button type="button" class="button primary" @click="start">Continue from here</button></div>
+            <div class="row">
+                <button type="button" class="button primary" @click="start()">Continue from here</button>
+                <button v-if="song.model === 'muscriptor'" type="button" class="button" @click="start({ lighter: true })">Continue with the lighter model</button>
+            </div>
         </section>
         <section v-else class="stack">
             <div class="row head">
@@ -119,9 +136,12 @@ const stop = () => act(() => api.stop(props.song.id));
                 <a v-if="song.ready || song.waiting" class="button primary" :href="songHref(song.id, stepFor(song))">
                     {{ song.waiting ? "Answer" : "Open the tab" }}
                 </a>
-                <button v-else type="button" class="button primary" @click="start">Continue</button>
+                <button v-else type="button" class="button primary" @click="start()">Continue</button>
             </div>
         </section>
+        <p class="small model">
+            Transcribed with {{ MODELS[song.model] }}. {{ suggested }}
+        </p>
         <section v-if="!song.ready && song.exports?.length" class="stack">
             <h3>Tabs exported before</h3>
             <ul class="files">

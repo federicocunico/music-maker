@@ -17,7 +17,9 @@ from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 # Characters and names that Windows or Linux do not allow in a file name.
 UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
-AUDIO_SUFFIXES = (".mp3", ".wav", ".flac", ".ogg", ".m4a")
+AUDIO_SUFFIXES = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4")
+# Of these only the sound is kept.
+VIDEO_SUFFIXES = (".mp4",)
 # ffmpeg goes by the content of a file, whatever its name. A playlist would make it open other
 # files, or addresses, so only formats that hold their sound themselves are read.
 READ_ONLY_SOUND = [
@@ -118,8 +120,8 @@ def slugify(text: str) -> str:
 def _last_line(said: str, *paths: Path) -> str:
     """Why a program failed, from the last line it wrote, with file names in place of paths."""
     line = said.strip().splitlines()[-1]
-    if coded := re.search(r"(?:return|error) code:? -\d+ \((.+)\)$", line):
-        return coded[1]  # ffmpeg's words for the error, after the names of its threads
+    if coded := re.search(r"(?:return|error) code:? -\d+ \((.+)\)$|thread with error: (.+)$", line):
+        return coded[1] or coded[2]  # ffmpeg's words for the error, after the names of its threads
     line = re.sub(r"^(\[[^\]]* @ [^\]]*\] *)+", "", line)
     for path in paths:
         line = line.removeprefix(f"{path}: ").replace(str(path), path.name)
@@ -162,8 +164,20 @@ def _program(cmd: list[str], seconds: int) -> subprocess.CompletedProcess:
         raise ImportFailed(f"{cmd[0]} did not finish reading the recording.") from None
 
 
+def _convert(source: Path, target: Path, how: list[str]) -> None:
+    """The first sound of a recording, written as ``how`` tells ffmpeg."""
+    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-xerror", *READ_ONLY_SOUND, "-i", str(source)]
+    result = _program([*cmd, "-map", "0:a:0", *how, str(target)], 1800)
+    if result.returncode != 0 or not target.exists():
+        said = result.stderr.strip()
+        raise ImportFailed(
+            f"Cannot decode {source}: {said or 'ffmpeg failed'}",
+            _last_line(said, source, target) if said else "ffmpeg failed",
+        )
+
+
 def import_song(source: Path, workspace: Path, longest: float | None = None) -> Project:
-    """Create a project for an audio file, or return the one it already has.
+    """Create a project for an audio file or a video, or return the one it already has.
 
     ``longest`` is the most seconds accepted. What a file says of its length may be wrong, so
     decoding stops there too.
@@ -189,36 +203,17 @@ def import_song(source: Path, workspace: Path, longest: float | None = None) -> 
     tmp = workspace / f".{slug}-{uuid.uuid4().hex[:8]}.tmp"  # its own, if the song is imported twice at once
     (tmp / "audio").mkdir(parents=True)
     try:
-        audio = f"original{source.suffix.lower()}"
-        shutil.copyfile(source, tmp / "audio" / audio)
+        if source.suffix.lower() in VIDEO_SUFFIXES:
+            audio = "original.m4a"
+            # Copied, not encoded again, so it may be of any kind an MP4 can hold: hence the format.
+            sound = ["-c:a", "copy", "-map_chapters", "-1", "-f", "mp4"]
+            _convert(source, tmp / "audio" / audio, sound)
+        else:
+            audio = f"original{source.suffix.lower()}"
+            shutil.copyfile(source, tmp / "audio" / audio)
         mix = tmp / "audio" / "mix.wav"
-        cmd = [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-xerror",
-            *READ_ONLY_SOUND,
-            "-i",
-            str(source),
-            *([] if longest is None else ["-t", str(longest + 1)]),
-            "-map",
-            "0:a:0",
-            "-ac",
-            "2",
-            "-ar",
-            "44100",
-            "-c:a",
-            "pcm_s16le",
-            str(mix),
-        ]
-        result = _program(cmd, 1800)
-        if result.returncode != 0 or not mix.exists():
-            said = result.stderr.strip()
-            raise ImportFailed(
-                f"Cannot decode {source}: {said or 'ffmpeg failed'}",
-                _last_line(said, source, mix) if said else "ffmpeg failed",
-            )
+        limit = [] if longest is None else ["-t", str(longest + 1)]
+        _convert(source, mix, [*limit, "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le"])
         duration = probe_duration(mix)
         if duration < 1:
             short = "contains less than one second of audio"

@@ -15,7 +15,7 @@ from rich.markup import escape
 from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
-from .config import MODES, in_container, shown, workspace_dir
+from .config import MODES, in_container, keep_no_memory, shown, workspace_dir
 from .project import ImportFailed, Project, find_project, list_projects
 from .storage import read_json, remove_tree
 
@@ -31,6 +31,7 @@ Song = Annotated[str, typer.Argument(help="An audio file, or the name of a song 
 
 
 def main() -> None:
+    keep_no_memory()
     os.environ.setdefault("TQDM_DISABLE", "1")  # progress is shown here, not by the libraries
     warnings.filterwarnings("ignore")
     for stream in (sys.stdout, sys.stderr):
@@ -73,7 +74,9 @@ def download(url: str) -> Project:
 def run(
     song: Annotated[
         str,
-        typer.Argument(help="An audio file, a YouTube link, or the name of a song already imported."),
+        typer.Argument(
+            help="An audio file, an MP4 video, a YouTube link, or the name of a song already imported."
+        ),
     ],
     auto: Annotated[bool, typer.Option("--auto", help="Accept every proposal without asking.")] = False,
     mode: Annotated[
@@ -83,6 +86,13 @@ def run(
         bool | None,
         typer.Option(
             "--fallback/--no-fallback", help="Use the freely downloadable models instead of MuScriptor."
+        ),
+    ] = None,
+    lighter: Annotated[
+        bool | None,
+        typer.Option(
+            "--lighter/--no-lighter",
+            help="Use MuScriptor medium instead of large: the same instruments, with less memory and time.",
         ),
     ] = None,
     harmony: Annotated[
@@ -108,11 +118,19 @@ def run(
     for check in (doctor.check_ffmpeg(), doctor.check_node()):
         if check.state == "problem":
             raise fail(f"{check.name}: {check.detail}. {check.fix}")
+    if fallback and lighter:
+        raise fail("Choose either --lighter or --fallback, not both.")
     project = download(song) if youtube.is_link(song) else open_song(song)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
     # Always the most accurate way unless this run asks otherwise.
     settings.configure(
-        project, auto=auto, mode=mode or MODES[0], fallback=bool(fallback), harmony=harmony, voicing=voicing
+        project,
+        auto=auto,
+        mode=mode or MODES[0],
+        fallback=bool(fallback),
+        lighter=bool(lighter),
+        harmony=harmony,
+        voicing=voicing,
     )
     advance(project, auto)
 
@@ -123,28 +141,35 @@ def run_again(project: Project) -> str:
 
     chosen = load(project)
     mode = "" if chosen.mode == MODES[0] else f" --mode {chosen.mode}"
-    rest = (" --fallback" if chosen.fallback else "") + (" --auto" if chosen.auto else "")
+    models = " --fallback" if chosen.fallback else " --lighter" if chosen.lighter else ""
+    rest = models + (" --auto" if chosen.auto else "")
     return f"music-maker run {project.name}{mode}{rest}"
 
 
 def advance(project: Project, auto: bool = False) -> None:
     """Run as far as possible, asking at checkpoints when there is someone to ask."""
+    from . import settings
     from .pipeline import Decisions
     from .song import to_run
-    from .stages.export import ExportFailed, publish
+    from .stages.export import publish
+    from .studio.worker import explain, out_of_memory
 
     started = time.monotonic()
     while True:
-        pipeline = to_run(project)
-        if pipeline.settings["engine"] == "fallback":
-            announce_fallback(project)
-        announce_cpu(project, pipeline)
         try:
+            pipeline = to_run(project)
+            if pipeline.settings["engine"] == "fallback":
+                announce_fallback(project)
+            announce_cost(project, pipeline)
             with progress() as on_event:
                 pipeline.on_event = on_event
                 outcome = pipeline.run(auto=auto)
-        except ExportFailed as e:
-            raise fail(str(e)) from None
+        except Exception as e:
+            if (known := explain(e)) is None:
+                raise
+            if out_of_memory(e) and settings.load(project).models == settings.LARGE:
+                known += " If it happens again, add --lighter for a model that needs less."
+            raise fail(known) from None
         if outcome.waiting_for is None:
             break
         if not interactive():
@@ -187,33 +212,46 @@ def announce_fallback(project: Project) -> None:
     )
 
 
-def announce_cpu(project: Project, pipeline) -> None:
-    """Say what a run without a graphics card costs, before it starts. It changes nothing by itself."""
-    from . import timing
+def announce_cost(project: Project, pipeline) -> None:
+    """Say what a run costs where it takes long, and which models suit this computer, before it
+    starts. It changes nothing by itself."""
+    from . import suggest, timing
     from .models.registry import device
+    from .settings import LARGE, LIGHTER, SIMPLE
 
-    pending = [step.stage.name for step in pipeline.steps() if not step.done]
-    if not pending or (project.name, "cpu") in _announced or device() != "cpu":
+    steps = pipeline.steps()
+    pending = [step.stage.name for step in steps if not step.done]
+    if not pending or (project.name, "cost") in _announced:
         return
-    _announced.add((project.name, "cpu"))
-    mode, engine = pipeline.settings["mode"], pipeline.settings["engine"]
+    _announced.add((project.name, "cost"))
+    where, mode, engine = device(), pipeline.settings["mode"], pipeline.settings["engine"]
     times, length = timing.Times(project.root.parent / timing.FILE), project.info["duration"]
 
     def time_for(mode: str, engine: str) -> str:
-        return timing.roughly(times.left(timing.Way(mode, engine, "cpu"), length, pending))
+        return timing.roughly(times.left(timing.Way(mode, engine, where), length, pending))
 
-    console.print(
-        f"[yellow]No usable graphics card: this song runs on the CPU and will take {time_for(mode, engine)}.[/]"
-    )
-    if engine != "fallback":
-        if mode != "fast":
+    if where != "cuda":
+        on = {
+            "cpu": "No usable graphics card: this song runs on the CPU",
+            "mps": "This song runs on the graphics of this Mac",
+        }[where]
+        console.print(f"[yellow]{on} and will take {time_for(mode, engine)}.[/]")
+        if engine != SIMPLE and mode != "fast":
             console.print(
                 f"  --mode fast   {time_for('fast', engine)}; one pass, notes are not cross-checked"
             )
-        console.print(
-            f"  --fallback    {time_for(mode, 'fallback')}; simpler models, only guitar, bass, piano and drums"
-        )
-    console.print("  Finished steps are kept, so you can stop with Ctrl+C and continue later.")
+        if engine == LARGE:
+            console.print(
+                f"  --lighter     {time_for(mode, LIGHTER)}; a smaller main model that knows the same instruments"
+            )
+        if engine != SIMPLE:
+            console.print(
+                f"  --fallback    {time_for(mode, SIMPLE)}; simpler models, only guitar, bass, piano and drums"
+            )
+        console.print("  Finished steps are kept, so you can stop with Ctrl+C and continue later.")
+    if any("engine" in step.stage.settings and not step.done for step in steps) and (found := suggest.here()):
+        used = "" if found.model == engine else f" This run uses {suggest.NAMES[engine]}."
+        console.print(f"[dim]{found.why}{used}[/]")
 
 
 class progress:
@@ -845,8 +883,28 @@ def doctor() -> None:
         raise typer.Exit(1)
 
 
+@app.command(name="ffmpeg")
+def fetch_ffmpeg() -> None:
+    """Download the project's own ffmpeg, if it is not there yet. Part of the setup."""
+    from . import doctor, ffmpeg
+
+    try:
+        ffmpeg.fetch(console.print)
+    except ffmpeg.NotFetched as e:
+        console.print(f"[yellow]{escape(str(e))}[/]")
+        console.print(f"Run it again with {doctor.FETCH}.")
+        check = doctor.check_ffmpeg()
+        if check.state != "ok":
+            raise fail(f"This computer has no ffmpeg either. {check.fix}") from None
+    console.print(f"[green]ffmpeg is ready:[/] {escape(doctor.check_ffmpeg().detail)}")
+
+
 @app.command()
-def models() -> None:
+def models(
+    lighter: Annotated[
+        bool, typer.Option("--lighter", help="Also MuScriptor medium, 1.2 GB, for runs with --lighter.")
+    ] = False,
+) -> None:
     """Download every model now, so that songs can be processed offline."""
     from . import downloads
     from .models import crnn, registry
@@ -877,6 +935,9 @@ def models() -> None:
             for name, _ in crnn.MODELS.values():
                 console.print(f"{name}...")
                 registry.hub_file(registry.CRNN_REPO, name, registry.CRNN_REVISION)
+        if lighter:
+            console.print(f"MuScriptor medium (about 1.2 GB), for non-commercial use: {registry.MEDIUM_PAGE}")
+            registry.medium_weights()
     except registry.ModelRefused as e:
         raise fail(str(e)) from None
     except Exception as e:  # every library that downloads has its own errors

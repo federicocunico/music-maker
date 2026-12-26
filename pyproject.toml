@@ -21,9 +21,13 @@ dependencies = [
     "rich>=13",
     "scipy>=1.13",
     "soundfile>=0.13",
-    "torch==2.11.0",
-    "torchaudio==2.11.0",
-    "torchvision==0.26.0",
+    "torch==2.11.0; sys_platform != 'darwin'",
+    "torchaudio==2.11.0; sys_platform != 'darwin'",
+    "torchvision==0.26.0; sys_platform != 'darwin'",
+    # On Apple silicon audio-separator asks for PyTorch 2.13 or newer.
+    "torch==2.16.0; sys_platform == 'darwin'",
+    "torchaudio==2.11.1; sys_platform == 'darwin'",
+    "torchvision==0.29.2; sys_platform == 'darwin'",
     "typer>=0.12",
     "mir-eval>=0.8.2",
     "gdown>=5.2",
@@ -51,6 +55,7 @@ override-dependencies = [
 environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [[tool.uv.index]]
@@ -59,9 +64,9 @@ url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
-torchaudio = { index = "pytorch-cu128" }
-torchvision = { index = "pytorch-cu128" }
+torch = { index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }
+torchaudio = { index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }
+torchvision = { index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }
 adtof-pytorch = { url = "https://github.com/xavriley/ADTOF-pytorch/archive/85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9.tar.gz" }
 hf-midi-transcription = { url = "https://github.com/xavriley/hf_midi_transcription/archive/96f6797881e9497cbfc8f8e5deccea9c1f2f7adc.tar.gz" }
 

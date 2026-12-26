@@ -380,3 +380,68 @@ Each mode was run once, and the computer was doing other work during parts of th
 quality run, so the times are a guide within about 10%. The studio and
 `music-maker run` use these numbers before a run on the CPU, then what each step
 really took on that computer.
+
+### On a Mac
+
+`tutorial_files_chitarra_Learn_To_Fly_GUIT_2.mp4`, 4:06, on 26 December 2026, on a Mac with an M2 and
+8 GB, macOS 26.5, PyTorch 2.16.0. Measured with `scripts/measure_mac.py`: memory is what the
+system counts for the program, with what the graphics use of it. Other programs were open, and 2.6
+to 3.1 GB of swap were in use before each run; it rose to at most 3.9 in these.
+
+| Step | Large | Medium | Most memory |
+| --- | --- | --- | --- |
+| Separating instruments | 720 s | the same | 4.9 GB, 5.9 in another run |
+| MuScriptor, the mix | 529 s | | 4.5 GB |
+| MuScriptor, known instruments | 633 s | 142 s | 4.5 GB; medium 2.3 |
+| MuScriptor, a second hearing | 615 s | | 4.5 GB |
+| MuScriptor, the stems | 498 s | | 4.6 GB |
+| Everything else together | about 35 s | | 3.3 GB |
+| Whole song, fast | 23 min | 15 min | |
+| Whole song, quality | 50 min | not run | |
+
+The runs with large reused the separation of the first, so the two totals are sums. Of the separation,
+the instruments take 27%, lead and backing vocals 55%, the drum pieces 14% and the winds 4%. The
+second takes so long because its authors have it hear every moment four times.
+
+Announced before the run, from these numbers: 114 s for another half a minute in fast mode with
+medium, which took 102.
+
+**The notes on Metal are those of the processor.** Medium, on half a minute of the song: 525 notes in
+16 bits on Metal and 525 in 32 bits on the processor, all with the same pitch and instrument within
+50 ms. Metal took 16 s and the processor 54. Large was not compared: in 32 bits it does not fit.
+
+**Medium and large hear different things.** On the whole song, one pass over the known instruments: 4,889
+notes and 5,614. Whatever the instrument, 69% of the notes of medium are also in large, and 60% of those of
+large in medium. On the bass they agree on 86% and 82%. The true notes of this song are not known, so this
+says how much they differ, not which is right.
+
+**Separation in 16 bits.** On a Mac the two largest separation models run in 16 bits, which saves 1.9 GB each.
+Compared with 32 bits on 20 seconds of the song, what changes is 57 to 74 dB below each stem; for the piano,
+which does not play there, 40.
+
+Each separation model alone, on 20 seconds of the song: no stem was empty where it should sound, and none had
+invalid values.
+
+| Model | Time | Most on the graphics |
+| --- | --- | --- |
+| Six instruments, 16 bits | 16.4 s | 1.5 GB |
+| Lead and backing vocals, 16 bits | 9.7 s | 2.2 GB |
+| Drum pieces, 32 bits | 12.3 s | 3.1 GB |
+| Winds, 32 bits | 5.5 s | 3.3 GB |
+| Lead and rhythm guitar, 32 bits | 16.4 s | 2.2 GB |
+
+The last three were measured before the sums were kept out of the graphics' memory, and now take less.
+
+**What was needed to fit.** The first run of the whole song stopped: the second separation model needed more
+than the 5.3 GB the system lends. The first that finished held 6.2 GB, and its last
+separation model 6.8 when measured alone, up to the highest moment. The sums of the whole song are now kept out of the graphics' memory, the two
+models are in 16 bits, and macOS is told to take back at once what is freed.
+
+**Five minutes.** The same song, repeated up to 5:00, was only separated, the step that takes the most memory: 879 s,
+as announced, and 5.4 GB. The same work on 4:06 held 4.9 GB once and 5.9 another time, and why is not known, so a song of
+five minutes may at times go a little over 6.
+
+Not tried: Macs with other chips or more memory, songs longer than five minutes, and, after these changes, Windows
+and Linux with an NVIDIA card, because no such computer was at hand. The tests that pass on the Mac
+check that those choose the same devices, precision and models as before, and that the separation
+writes the same files from the same stems.

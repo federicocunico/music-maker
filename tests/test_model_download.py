@@ -159,3 +159,47 @@ def test_hugging_face_comes_first_and_leaving_it_out_is_respected(drive, monkeyp
 def test_without_a_connection_it_is_not_promised(drive, monkeypatch):
     monkeypatch.setattr(registry, "_hub_access", lambda: (None, "could not check access (ConnectError)"))
     assert registry.muscriptor_access()[0] is False
+
+
+# --- the lighter model ---------------------------------------------------------
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    """Hugging Face with the files of the lighter model; ``hub.access`` is its answer."""
+    state = SimpleNamespace(access=(True, "access granted"), here=False, data=b"medium", asked=[])
+
+    def hub_file(repo, name, revision):
+        state.asked.append((repo, name, revision))
+        (tmp_path / name).write_bytes(state.data)
+        return tmp_path / name
+
+    monkeypatch.setattr(registry, "hub_file", hub_file)
+    monkeypatch.setattr(registry, "MEDIUM_SHA256", hashlib.sha256(b"medium").hexdigest())
+    monkeypatch.setattr(registry, "_in_hub_cache", lambda repo, revision: state.here)
+    monkeypatch.setattr(registry, "_hub_access", lambda repo: state.access)
+    return state
+
+
+def test_the_lighter_model_comes_from_hugging_face_at_one_revision(hub, tmp_path):
+    assert registry.medium_weights() == tmp_path / "model.safetensors"
+    pinned = (registry.MEDIUM_REPO, registry.MEDIUM_REVISION)
+    assert {(repo, revision) for repo, _, revision in hub.asked} == {pinned}
+    assert [name for _, name, _ in hub.asked] == ["config.json", "model.safetensors"]
+
+
+def test_another_file_than_the_expected_one_is_not_loaded(hub):
+    hub.data = b"something else"
+    with pytest.raises(registry.ModelRefused, match="SHA-256"):
+        registry.medium_weights()
+
+
+@pytest.mark.parametrize("answer", [(False, "access not granted"), (None, "Hugging Face does not answer")])
+def test_without_access_the_lighter_model_says_what_to_do(hub, answer):
+    hub.access = answer
+    with pytest.raises(registry.NoAccess) as refusal:
+        registry.medium_weights()
+    assert registry.MEDIUM_PAGE in str(refusal.value) and "hf auth login" in str(refusal.value)
+    assert hub.asked == []
+    hub.here = True  # already downloaded: nobody is asked
+    registry.check_medium()

@@ -12,7 +12,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import in_client, models_dir
+from ..config import in_client, in_container, models_dir
 from ..downloads import checking, downloading, starting
 from ..storage import locked, remove_tree, sha256_file
 
@@ -26,6 +26,11 @@ MUSCRIPTOR_FILES = {
     "config.json": "16bedd02b18770e43740419b0d5777f231047e96e8987f498e8a1123c39c9852",
     "model.safetensors": "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397",
 }
+# The lighter size of the same model. On Google Drive there is only the large one.
+MEDIUM_REPO = "MuScriptor/muscriptor-medium"
+MEDIUM_PAGE = f"https://huggingface.co/{MEDIUM_REPO}"
+MEDIUM_REVISION = "f32236969308476e01fd3aae67357de5feb05a2d"
+MEDIUM_SHA256 = "ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec"
 # Written at the first start of the installed program, by the answer about the main model.
 MAIN_MODEL_SKIPPED = "main-model-skipped"
 MAIN_MODEL_ACCEPTED = "main-model-accepted"
@@ -35,6 +40,10 @@ CRNN_REVISION = "b7bec65a2b860aca72856b0feef58b5df407b777"
 
 class ModelRefused(Exception):
     """A weight file is not the one this project was tested with."""
+
+
+class NoAccess(ModelRefused):
+    """The model asked for cannot be had. The message says what to do."""
 
 
 class WrongCopy(ModelRefused):
@@ -147,26 +156,23 @@ def _in_folder() -> bool:
     return all((muscriptor_folder() / name).exists() for name in MUSCRIPTOR_FILES)
 
 
-def _in_hub_cache() -> bool:
+def _in_hub_cache(repo: str = MUSCRIPTOR_REPO, revision: str = MUSCRIPTOR_REVISION) -> bool:
     from huggingface_hub import try_to_load_from_cache
 
-    return all(
-        isinstance(try_to_load_from_cache(MUSCRIPTOR_REPO, f, revision=MUSCRIPTOR_REVISION), str)
-        for f in MUSCRIPTOR_FILES
-    )
+    return all(isinstance(try_to_load_from_cache(repo, f, revision=revision), str) for f in MUSCRIPTOR_FILES)
 
 
 def muscriptor_cached() -> bool:
     return _in_folder() or _in_hub_cache()
 
 
-def _hub_access() -> tuple[bool | None, str]:
+def _hub_access(repo: str = MUSCRIPTOR_REPO) -> tuple[bool | None, str]:
     """True or False as Hugging Face answers; None when it cannot be asked."""
     from huggingface_hub import HfApi
     from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
 
     try:
-        HfApi().auth_check(MUSCRIPTOR_REPO)
+        HfApi().auth_check(repo)
         return True, "access granted, not downloaded yet"
     except (GatedRepoError, RepositoryNotFoundError):
         return False, "access not granted"
@@ -199,6 +205,31 @@ def muscriptor_weights() -> Path:
             hub_file(MUSCRIPTOR_REPO, "config.json", MUSCRIPTOR_REVISION)
             return hub_file(MUSCRIPTOR_REPO, "model.safetensors", MUSCRIPTOR_REVISION)
         return download_muscriptor()
+
+
+def check_medium() -> None:
+    """NoAccess unless the lighter model is here or can be downloaded. No other takes its place."""
+    if _in_hub_cache(MEDIUM_REPO, MEDIUM_REVISION):
+        return
+    usable, reason = _hub_access(MEDIUM_REPO)
+    if not usable:
+        sign_in = "make docker-login" if in_container() else "uv run hf auth login"
+        raise NoAccess(
+            f"The lighter model is not on this computer: {reason}. Accept its terms at {MEDIUM_PAGE}, sign in "
+            f"with `{sign_in}`, then try again. Or go on with the large model."
+        )
+
+
+def medium_weights() -> Path:
+    """The weights of the lighter model, with config.json next to them, downloaded if needed."""
+    check_medium()
+    hub_file(MEDIUM_REPO, "config.json", MEDIUM_REVISION)
+    path = hub_file(MEDIUM_REPO, "model.safetensors", MEDIUM_REVISION)
+    if sha256_file(path) != MEDIUM_SHA256:
+        raise ModelRefused(
+            f"{path} does not match its expected SHA-256 and was not loaded. Delete it and try again."
+        )
+    return path
 
 
 def download_muscriptor() -> Path:
@@ -296,9 +327,45 @@ def free_gpu() -> None:
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
+    elif torch.backends.mps.is_available():
+        torch.mps.empty_cache()
+
+
+# The share of the memory the system recommends for the graphics of a Mac, which is part of the
+# computer's own: PyTorch would take 1.7 times that, and the computer stops answering long before.
+# The second is where it starts giving back what it keeps for later.
+MAC_LIMITS = {"PYTORCH_MPS_HIGH_WATERMARK_RATIO": "1.0", "PYTORCH_MPS_LOW_WATERMARK_RATIO": "0.9"}
 
 
 def device() -> str:
+    """Where the large models run: "cuda", "mps" (the graphics of a Mac) or "cpu"."""
     import torch
 
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    if os.environ.get("MUSIC_MAKER_DEVICE") == "cpu":
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    if not torch.backends.mps.is_available():
+        return "cpu"
+    if not MAC_LIMITS.keys() & os.environ.keys():  # read by PyTorch when it first uses the graphics
+        os.environ.update(MAC_LIMITS)
+    return "mps"
+
+
+def light_device() -> str:
+    """Where the small models run. On a Mac they take seconds on the processor, one of them knows
+    nothing else, and the memory of the graphics is better left to the large ones."""
+    found = device()
+    return "cpu" if found == "mps" else found
+
+
+def lent_memory() -> int | None:
+    """Bytes the graphics card has, or that a Mac lends to its graphics; None on the processor."""
+    import torch
+
+    match device():
+        case "cuda":
+            return torch.cuda.get_device_properties(0).total_memory
+        case "mps":
+            return torch.mps.recommended_max_memory()
+    return None

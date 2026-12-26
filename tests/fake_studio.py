@@ -13,14 +13,16 @@ import sys
 import time
 from pathlib import Path
 
-from fakes import RATE, FakeTranscriber, doubtful_song, install
+from fakes import CARD, RATE, FakeTranscriber, doubtful_song, install
 
 WORKER = (sys.executable, str(Path(__file__).resolve()), "work")
 
 
 def work() -> None:
+    from music_maker.models import registry
     from music_maker.studio import worker
 
+    registry.device = lambda: "cuda"
     root = Path(sys.argv[1])
     install(setattr, doubtful_song())
     hear = FakeTranscriber.notes
@@ -36,6 +38,7 @@ def work() -> None:
 
             from music_maker.downloads import downloading
 
+            time.sleep(2)  # over one percent of the run, so that its bar has moved on any computer
             with downloading("Fake model"):
                 tqdm(total=4_000_000_000, unit="B").update(1_000_000_000)
                 time.sleep(60)
@@ -48,8 +51,12 @@ def work() -> None:
 def songs_to_add(workspace: Path) -> None:
     """Recordings beside the workspace, for the tests to add."""
     from music_maker.audio import write_audio
+    from music_maker.studio import computer
     from music_maker.timing import Times
 
+    # The times shown depend on the device, and must not depend on the computer the tests run on.
+    computer.device = lambda wait=True: "cuda"
+    computer.lent_memory = lambda: CARD.total
     # The stand-ins take no time. Learned as this computer's speed, that would leave every
     # finished step counting for nothing beside the estimates for the others.
     Times.learn = lambda *measured: None

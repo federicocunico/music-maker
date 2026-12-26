@@ -1,7 +1,8 @@
 // Written by `python tests/test_contract.py` from the server's code. Do not edit.
 
-export const AUDIO_SUFFIXES = [".mp3", ".wav", ".flac", ".ogg", ".m4a"] as const;
+export const AUDIO_SUFFIXES = [".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4"] as const;
 export const CHECKPOINTS = ["lineup", "rhythm", "parts"] as const;
+export const ENGINES = ["muscriptor", "fallback", "muscriptor-medium"] as const;
 export const JOB_STATES = ["queued", "running", "waiting", "finished", "failed", "stopped"] as const;
 export const MODES = ["quality", "fast"] as const;
 export const OPERATIONS = ["reassign", "swap", "copy", "merge", "remove"] as const;

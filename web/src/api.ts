@@ -1,6 +1,6 @@
 /** The studio server. Every function fails with a message that can be shown.
  * The types say what it answers; contract.examples.ts holds real answers against them. */
-import type { CHECKPOINTS, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
+import type { CHECKPOINTS, ENGINES, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
 import { lost, type Me, me } from "./who.ts";
 
 export type { Me } from "./who.ts";
@@ -24,7 +24,7 @@ export interface Job {
     message: string;
     error: string | null;
     seconds: Record<string, number>;
-    device: "cuda" | "cpu" | null;
+    device: Device | null;
     /** A model being downloaded; checking: the download is over and its files are being checked. */
     download: Download | null;
 }
@@ -36,14 +36,23 @@ export interface Download {
     checking: boolean;
 }
 
+/** An NVIDIA card, the graphics of a Mac, or the processor. */
+export type Device = "cuda" | "mps" | "cpu";
+
 /** The device runs will use, and how many times the length of a song they take. */
 export interface Computer {
-    device: "cuda" | "cpu";
+    device: Device;
     lengths: Record<Mode, number>;
+    /** The same with the lighter main model. */
+    lighter: Record<Mode, number>;
+    /** The most accurate model that fits in this computer, and why; null when its memory is not known. */
+    suggested: { model: Engine; why: string } | null;
 }
 
 export type Checkpoint = (typeof CHECKPOINTS)[number];
 export type Mode = (typeof MODES)[number];
+/** The models that transcribe a song. */
+export type Engine = (typeof ENGINES)[number];
 export type StemId = (typeof STEMS)[number];
 
 export interface Stem {
@@ -65,6 +74,7 @@ export interface Song {
     /** Bytes the song and everything made from it take on the disk. */
     size: number;
     mode: Mode;
+    model: Engine;
     /** Whether it is processed without asking. */
     auto: boolean;
     stages: Stage[];
@@ -311,6 +321,8 @@ export interface RunOptions {
     leadRhythm?: boolean;
     harmony?: boolean;
     voicing?: Voicing;
+    /** The lighter main model instead of the large one. */
+    lighter?: boolean;
 }
 
 const at = (song: string) => `/songs/${encodeURIComponent(song)}`;
@@ -503,6 +515,7 @@ export const api = {
             lead_rhythm: options.leadRhythm,
             harmony: options.harmony,
             voicing: options.voicing,
+            lighter: options.lighter,
         }),
     stop: (id: string) => call<Song>(`${at(id)}/stop`, "POST"),
     audioUrl: (id: string, stem: string) => `/api${at(id)}/audio/${stem}`,

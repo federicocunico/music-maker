@@ -87,6 +87,7 @@ setup:
 	npm ci --prefix exporter
 	npm ci --prefix web
 	npm run build --prefix web
+	$(MM) ffmpeg
 
 doctor:
 	$(MM) doctor

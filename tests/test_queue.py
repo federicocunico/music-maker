@@ -400,6 +400,7 @@ def test_a_run_that_has_just_ended_is_not_taken_up_again(bench, tmp_path):
     [
         MemoryError(),
         type("OutOfMemoryError", (RuntimeError,), {})("CUDA out of memory."),
+        RuntimeError("MPS backend out of memory (MPS allocated: 5.10 GB)"),
         RuntimeError("Attempted to access the data pointer on an invalid python storage."),
     ],
 )

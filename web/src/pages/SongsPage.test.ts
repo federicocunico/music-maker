@@ -6,7 +6,7 @@ import SongsPage from "./SongsPage.vue";
 vi.mock("../api.ts", () => ({
     api: {
         songs: vi.fn(async () => []),
-        computer: vi.fn(async () => ({ device: "cuda", lengths: { quality: 8, fast: 2 } })),
+        computer: vi.fn(async () => ({ device: "cuda", lengths: { quality: 8, fast: 2 }, lighter: { quality: 4, fast: 1 }, suggested: null })),
         link: vi.fn(),
         peaks: vi.fn(async () => []),
         remove: vi.fn(async () => {}),
@@ -35,8 +35,8 @@ beforeEach(async () => {
 afterEach(() => box.remove());
 
 test("the files to choose are those the server takes", () => {
-    expect(box.querySelector(".drop")!.textContent).toContain("MP3, WAV, FLAC, OGG or M4A");
-    expect(box.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe(".mp3,.wav,.flac,.ogg,.m4a,audio/*");
+    expect(box.querySelector(".drop")!.textContent).toContain("MP3, WAV, FLAC, OGG, M4A or MP4");
+    expect(box.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe(".mp3,.wav,.flac,.ogg,.m4a,.mp4,audio/*");
 });
 
 const settled = () => new Promise((done) => setTimeout(done, 0));
@@ -50,6 +50,9 @@ async function choose(...names: string[]) {
     }
     await nextTick();
 }
+
+const feature = (name: string) =>
+    [...box.querySelectorAll<HTMLLabelElement>("label.feature")].find((l) => l.textContent!.startsWith(name))!.querySelector("input")!;
 
 describe("before a tab is made", () => {
     test("nothing is chosen, and the page says what is missing", () => {
@@ -77,13 +80,13 @@ describe("before a tab is made", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "fast", auto: true, leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "fast", auto: true, leadRhythm: false, harmony: false, lighter: false });
         page.unmount();
     });
 });
 
 describe("experimental features", () => {
-    const split = () => box.querySelector<HTMLInputElement>(".feature input[type=checkbox]")!;
+    const split = () => feature("Separate lead and rhythm guitar");
 
     test("are off, and not needed to start", async () => {
         expect(split().checked).toBe(false);
@@ -98,11 +101,11 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: true, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: true, harmony: false, lighter: false });
         page.unmount();
     });
 
-    const chords = () => [...box.querySelectorAll<HTMLInputElement>(".feature input[type=checkbox]")][1]!;
+    const chords = () => feature("Add a harmony track");
     const shapes = () => box.querySelector(".shapes");
     const shape = (name: string) =>
         [...box.querySelectorAll<HTMLLabelElement>(".shapes label")].find((l) => l.textContent === name)!.querySelector("input")!;
@@ -130,7 +133,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: true, voicing });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: true, voicing, lighter: false });
         page.unmount();
     });
 
@@ -145,7 +148,7 @@ describe("experimental features", () => {
         make().click();
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false, lighter: false });
         page.unmount();
     });
 });
@@ -168,7 +171,7 @@ describe("after a link has downloaded", () => {
         location.hash = "#/song/other/tab";
         finish();
         await settled();
-        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false });
+        expect(api.run).toHaveBeenCalledWith("a-song", { mode: "quality", auto: false, leadRhythm: false, harmony: false, lighter: false });
         expect(location.hash).toBe("#/song/other/tab");
     });
 });
@@ -219,6 +222,53 @@ describe("deleting a song", () => {
     test("is not offered while the song is processed", async () => {
         await reopen({ state: "running", active: true, stage: null, fraction: 0, download: null });
         expect(button("Delete").disabled).toBe(true);
+        page.unmount();
+    });
+});
+
+describe("the transcription model", () => {
+    const why = "MuScriptor medium is suggested for this computer: MuScriptor large needs 6 GB.";
+    const mac = { device: "mps" as const, lengths: { quality: 30, fast: 14 }, lighter: { quality: 13, fast: 9 } };
+
+    /** The page on another computer. */
+    async function on(computer: Awaited<ReturnType<typeof api.computer>>) {
+        page.unmount();
+        vi.mocked(api.computer).mockResolvedValueOnce(computer);
+        page = createApp(SongsPage);
+        page.mount(box);
+        await settled();
+    }
+
+    test("the one that suits this computer is said beside the choice, and not chosen", async () => {
+        await on({ ...mac, suggested: { model: "muscriptor-medium", why } });
+        expect(box.querySelector(".suggested")!.textContent).toBe(why);
+        expect(feature("Use the lighter model").checked).toBe(false);
+        page.unmount();
+    });
+
+    test("nothing is said where the memory is not known", async () => {
+        await on({ ...mac, suggested: null });
+        expect(box.querySelector(".suggested")).toBeNull();
+        page.unmount();
+    });
+
+    test("the lighter one is sent with the run, and its times are shown", async () => {
+        await on({ ...mac, suggested: null });
+        const notice = () => box.querySelector(".notice")!.textContent!;
+        expect(notice()).toContain("on the graphics of this Mac");
+        expect(notice()).not.toContain("No usable graphics card");
+        const before = notice();
+        feature("Use the lighter model").click();
+        await settled();
+        expect(notice()).not.toBe(before);
+        const field = box.querySelector<HTMLInputElement>('input[type="url"]')!;
+        field.value = "https://youtu.be/abc";
+        field.dispatchEvent(new Event("input"));
+        await choose("Best", "Ask me");
+        make().click();
+        finish();
+        await settled();
+        expect(vi.mocked(api.run).mock.lastCall![1]).toMatchObject({ mode: "quality", lighter: true });
         page.unmount();
     });
 });

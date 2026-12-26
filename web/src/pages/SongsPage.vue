@@ -19,6 +19,7 @@ const link = ref("");
 // Both change how long a song takes or whether it stops to ask, so neither is chosen for the user.
 const mode = ref<Mode | null>(null);
 const auto = ref<boolean | null>(null);
+const lighter = ref(false); // less accurate, perhaps: suggested where the large one does not fit, never chosen
 const leadRhythm = ref(false); // experimental, so off until asked for
 const harmony = ref(false);
 const voicing = ref<Voicing>("jazz");
@@ -72,6 +73,7 @@ async function make() {
         auto: auto.value ?? undefined,
         leadRhythm: leadRhythm.value,
         harmony: harmony.value,
+        lighter: lighter.value,
     };
     if (harmony.value) {
         options.voicing = voicing.value;
@@ -134,7 +136,9 @@ const busy = (song: Song) => song.job?.active ?? false;
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 
 const onCpu = computed(() => computer.value?.device === "cpu");
-const times = (m: "quality" | "fast") => Math.round(computer.value?.lengths[m] ?? 8);
+const onMac = computed(() => computer.value?.device === "mps");
+const lengths = computed(() => (lighter.value ? computer.value?.lighter : computer.value?.lengths));
+const times = (m: Mode) => Math.round(lengths.value?.[m] ?? 8);
 
 const ASKS = { lineup: "which instruments play?", rhythm: "where are the bars?", parts: "who plays these notes?" };
 
@@ -210,9 +214,17 @@ function share(song: Song): number | null {
                                 <strong>Best</strong>Listens four times and keeps what agrees. Takes about {{ times("quality") }} times the length of the song.
                             </button>
                             <button type="button" class="choice" :aria-pressed="mode === 'fast'" @click="mode = 'fast'">
-                                <strong>Quick draft</strong>Listens once. Good for a first look; notes are not cross-checked.<template v-if="onCpu"> Takes about {{ times("fast") }} times the length of the song.</template>
+                                <strong>Quick draft</strong>Listens once. Good for a first look; notes are not cross-checked.<template v-if="onCpu || onMac"> Takes about {{ times("fast") }} times the length of the song.</template>
                             </button>
                         </div>
+                    </div>
+                    <div role="group" aria-labelledby="model" class="stack">
+                        <h3 id="model">Transcription model</h3>
+                        <label class="feature">
+                            <input v-model="lighter" type="checkbox" />
+                            <span><strong>Use the lighter model</strong>MuScriptor medium instead of large: the same instruments, in less time and about a quarter of the memory. It may hear fewer notes right. Downloads 1.2 GB the first time.</span>
+                        </label>
+                        <p v-if="computer?.suggested" class="small suggested">{{ computer.suggested.why }}</p>
                     </div>
                     <div role="group" aria-labelledby="questions" class="stack">
                         <h3 id="questions">When it is unsure</h3>
@@ -241,10 +253,11 @@ function share(song: Song): number | null {
                             <label><input v-model="voicing" type="radio" name="voicing" value="standard" />Open and barre chords</label>
                         </div>
                     </div>
-                    <p v-if="onCpu" role="status" class="notice">
-                        No usable graphics card was found, so songs are transcribed on the CPU. A song of three minutes takes
-                        {{ roughly(180 * computer!.lengths.quality) }}, or {{ roughly(180 * computer!.lengths.fast) }} as a quick draft.
-                        <template v-if="doctor()"><code>{{ doctor() }}</code> says what to do if this computer has an NVIDIA card.</template>
+                    <p v-if="(onCpu || onMac) && lengths" role="status" class="notice">
+                        <template v-if="onMac">Songs are transcribed on the graphics of this Mac.</template>
+                        <template v-else>No usable graphics card was found, so songs are transcribed on the CPU.</template>
+                        A song of three minutes takes {{ roughly(180 * lengths.quality) }}, or {{ roughly(180 * lengths.fast) }} as a quick draft.
+                        <template v-if="onCpu && doctor()"><code>{{ doctor() }}</code> says what to do if this computer has an NVIDIA card.</template>
                     </p>
                     <div class="row">
                         <!-- The tooltip is on the wrapper: a disabled button shows none of its own. -->

@@ -89,7 +89,11 @@ def doubtful_song() -> Song:
 
 class FakeTranscriber:
     passes = 0
+    engines: list[str] = []  # of each time the model was loaded
     song: Song
+
+    def __init__(self, engine="muscriptor"):
+        FakeTranscriber.engines.append(engine)
 
     def __enter__(self):
         return self
@@ -145,7 +149,7 @@ def install(patch: Callable, song: Song) -> None:
         },
         registry.WINDS.filename: {"woodwinds": song.stems["other"]},
     }
-    patch(separate.separator, "separate", lambda audio, rate, weights: splits[weights.filename])
+    patch(separate.separator, "separate", lambda audio, rate, weights: dict(splits[weights.filename]))
     patch(rhythm.beat_model, "detect", lambda path: (beats, beats[::4]))
     patch(transcribe, "Transcriber", FakeTranscriber)
     patch(transcribe.adtof, "hits", lambda path: [{"onset": float(t), "piece": "kick"} for t in beats])

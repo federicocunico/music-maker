@@ -50,6 +50,7 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "duration": info["duration"],
         "size": folder_size(project.root),
         "mode": chosen.mode,
+        "model": chosen.models,
         "auto": alone,
         "stages": [{"name": s.stage.name, "title": s.stage.title, "done": s.done} for s in steps],
         "ready": ready,

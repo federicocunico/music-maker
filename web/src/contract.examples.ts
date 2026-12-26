@@ -9,6 +9,7 @@ export const newSong = {
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
+    "model": "muscriptor",
     "auto": false,
     "stages": [
         {
@@ -106,6 +107,7 @@ export const askedSong = {
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
+    "model": "muscriptor",
     "auto": false,
     "stages": [
         {
@@ -273,6 +275,7 @@ export const song = {
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
+    "model": "muscriptor",
     "auto": true,
     "stages": [
         {
@@ -472,6 +475,7 @@ export const songs = [
         "duration": 16.0,
         "size": 1,
         "mode": "quality",
+        "model": "muscriptor",
         "auto": true,
         "stages": [
             {
@@ -576,6 +580,14 @@ export const computer = {
     "lengths": {
         "quality": 8.5,
         "fast": 2.9
+    },
+    "lighter": {
+        "quality": 4.0,
+        "fast": 1.8
+    },
+    "suggested": {
+        "model": "muscriptor",
+        "why": "MuScriptor large is suggested for this computer: it is the most accurate, and fits in the 24 GB of the graphics card and the 32 GB of memory."
     }
 } satisfies Computer;
 

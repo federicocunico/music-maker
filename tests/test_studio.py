@@ -143,6 +143,20 @@ def test_files_that_are_not_songs_are_refused_with_a_reason(studio, workspace):
     assert studio.get("/api/songs").json() == [] and not list(workspace.parent.glob("x*"))
 
 
+def test_a_video_becomes_a_song_and_one_without_sound_is_refused(studio, tmp_path):
+    from test_project import tone_of, video
+
+    def send(*sound):
+        (tmp_path / "Lesson.mp4").unlink(missing_ok=True)
+        data = video(tmp_path / "Lesson.mp4", *sound).read_bytes()
+        return studio.post("/api/songs", params={"filename": "Lesson.mp4"}, content=data)
+
+    refused = send()
+    assert refused.status_code == 422 and "no audio stream" in refused.json()["detail"]
+    assert studio.get("/api/songs").json() == []
+    assert send(*tone_of(440), "-c:a", "aac").json()["title"] == "Lesson"
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -246,7 +260,7 @@ def test_the_studio_listens_on_this_computer_unless_told_otherwise(
         assert client.get("/api/songs", headers={"Origin": "https://example.com"}).status_code == 403
 
 
-@pytest.mark.parametrize("found", ["cuda", "cpu"])
+@pytest.mark.parametrize("found", ["cuda", "mps", "cpu"])
 def test_the_page_learns_what_a_run_costs_on_this_computer(studio, monkeypatch, found):
     from music_maker.studio import computer
 
@@ -256,6 +270,26 @@ def test_the_page_learns_what_a_run_costs_on_this_computer(studio, monkeypatch, 
     answer = studio.get("/api/computer").json()
     assert answer["device"] == found == computer.device(wait=False)
     assert answer["lengths"]["quality"] > answer["lengths"]["fast"] > 0
+    assert answer["lengths"]["quality"] > answer["lighter"]["quality"] > 0
+
+
+@pytest.mark.parametrize(
+    "memory, told, model",
+    [
+        (8.0, "mps 5726633984", "muscriptor"),
+        (8.0, "mps 4000000000", "muscriptor-medium"),
+        (None, "cpu 0", None),
+    ],
+)
+def test_the_page_learns_which_model_suits_this_computer(studio, monkeypatch, memory, told, model):
+    from music_maker import doctor
+    from music_maker.studio import computer
+
+    monkeypatch.setattr(computer, "_answer", [])
+    monkeypatch.setattr(computer, "ASK", f"print({told!r})")
+    monkeypatch.setattr(doctor, "memory_gb", lambda: memory)
+    suggested = studio.get("/api/computer").json()["suggested"]
+    assert (suggested and suggested["model"]) == model
 
 
 def test_the_worker_ends_with_the_server(workspace, tmp_path):

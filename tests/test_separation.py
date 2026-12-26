@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,6 +9,7 @@ from music_maker.models import registry
 from music_maker.models.separator import fit_length
 from music_maker.stages.lineup import check, entry, propose
 from music_maker.stages.separate import describe
+from music_maker.storage import read_json
 
 RATE = 44100
 
@@ -101,3 +103,77 @@ def test_a_second_guitar_is_welcome():
         ("guitar-2", "Guitar 2"),
     ]
     assert check(two, {}) is None
+
+
+# --- the stage -----------------------------------------------------------------
+
+
+@pytest.fixture
+def separated(tmp_path, monkeypatch):
+    """Runs the stage with stand-ins that hand out stems, and keeps what each model was given."""
+    import weakref
+
+    from music_maker.audio import write_audio
+    from music_maker.stages import separate
+
+    alive, given = {}, {}
+
+    def run(**loud):
+        def stand_in(audio, rate, weights):
+            given[weights.filename] = (
+                audio.copy(),
+                sorted(name for name, stem in alive.items() if stem() is not None),
+            )
+            names = {
+                registry.SIX_STEMS.filename: ("piano", "vocals", "guitar", "other", "bass", "drums"),
+                registry.LEAD_BACKING.filename: ("vocals", "instrumental"),
+                registry.DRUM_PIECES.filename: tuple(separate.PIECES),
+                registry.WINDS.filename: ("woodwinds",),
+            }[weights.filename]
+            made = {}
+            for i, name in enumerate(names):
+                made[name] = burst(4, [(0, 3)] if loud.get(name, True) else []) * (1 - i / 10)
+                if weights is registry.SIX_STEMS:
+                    alive[name] = weakref.ref(made[name])
+            return made
+
+        monkeypatch.setattr(separate.separator, "separate", stand_in)
+        write_audio(tmp_path / "mix.wav", burst(4, [(0, 3)]), RATE)
+        out = tmp_path / "out"
+        out.mkdir()
+        project = SimpleNamespace(mix=tmp_path / "mix.wav")
+        separate.run(SimpleNamespace(project=project, out=out, report=lambda *a: None))
+        return out, given
+
+    return run
+
+
+def test_every_stem_is_written_in_the_order_it_always_had(separated):
+    out, given = separated()
+    names = "bass drums guitar piano other vocals lead_vocals backing_vocals".split()
+    names += [f"drum_{piece}" for piece in ("kick", "snare", "toms", "hihat", "ride", "crash")]
+    assert list(read_json(out / "stems.json")["stems"]) == names
+    assert sorted(p.stem for p in out.glob("*.wav")) == sorted(names) and len(given) == 4
+
+
+def test_a_stem_is_let_go_when_no_model_needs_it(separated):
+    _, given = separated()
+    in_memory = {weights: names for weights, (_, names) in given.items()}
+    assert in_memory[registry.SIX_STEMS.filename] == []
+    assert in_memory[registry.LEAD_BACKING.filename] == ["drums", "other", "vocals"]
+    assert in_memory[registry.DRUM_PIECES.filename] == ["drums", "other"]
+    assert in_memory[registry.WINDS.filename] == ["other"]
+
+
+def test_the_next_model_gets_the_stem_and_not_its_file(separated):
+    _, given = separated()
+    vocals = given[registry.LEAD_BACKING.filename][0]
+    assert np.array_equal(vocals, burst(4, [(0, 3)]) * 0.9)  # the file has 16 bits
+
+
+def test_silent_stems_go_through_no_model(separated):
+    out, given = separated(vocals=False, drums=False, other=False)
+    assert list(given) == [registry.SIX_STEMS.filename]
+    found = read_json(out / "stems.json")
+    assert found["wind_share"] == 0 and len(found["stems"]) == 14
+    assert not any(found["stems"][name]["active"] for name in ("lead_vocals", "backing_vocals", "drum_kick"))

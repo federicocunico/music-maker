@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from .. import quantize
+from .. import quantize, settings
 from ..audio import read_audio
 from ..checkpoints import load_grid
 from ..project import Project
@@ -59,7 +59,9 @@ def retry(
     audio, rate = read_audio(audio_file)
     begin = max(0.0, start - MARGIN)
     piece = audio[round(begin * rate) : round((end + MARGIN) * rate)]
-    with transcribe.Transcriber() as model:
+    # The simpler models know too few instruments for this.
+    engine = settings.LIGHTER if settings.load(project).models == settings.LIGHTER else settings.LARGE
+    with transcribe.Transcriber(engine) as model:
         heard = model.notes(piece, rate, transcribe.labels_for(kinds), report)
     for n in heard:
         n["onset"] += begin

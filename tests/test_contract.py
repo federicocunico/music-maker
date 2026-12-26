@@ -19,9 +19,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fakes import RATE, doubtful_song, install
-from music_maker import settings, song
+from music_maker import doctor, settings, song
 from music_maker.audio import write_audio
 from music_maker.config import MODES, REPO
+from music_maker.models import registry
 from music_maker.project import AUDIO_SUFFIXES, import_song
 from music_maker.refine.techniques import TECHNIQUES
 from music_maker.stages.parts import OPERATIONS
@@ -43,6 +44,7 @@ HEAD = "// Written by `python tests/test_contract.py` from the server's code. Do
 LISTS = {
     "AUDIO_SUFFIXES": AUDIO_SUFFIXES,
     "CHECKPOINTS": song.CHECKPOINTS,
+    "ENGINES": settings.ENGINES,
     "JOB_STATES": STATES,
     "MODES": MODES,
     "OPERATIONS": OPERATIONS,
@@ -106,6 +108,9 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
     """By name, the type in api.ts and an answer of the server."""
     install(patch, doubtful_song())
     patch(computer, "device", lambda wait=True: "cuda")
+    patch(computer, "lent_memory", lambda: 24 << 30)
+    patch(doctor, "memory_gb", lambda: 32.0)
+    patch(registry, "muscriptor_access", lambda: (True, "downloaded"))
     write_audio(folder / "Tune.wav", doubtful_song().mix, RATE)
     project = import_song(folder / "Tune.wav", folder / "workspace")
     app = create_app(folder / "workspace")

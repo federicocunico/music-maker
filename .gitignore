@@ -3,6 +3,8 @@
 # Kept so that Docker does not create the folder as root.
 !/workspace/.gitkeep
 /models/
+# ffmpeg, downloaded by the setup
+/tools/
 /data/**
 !/data/.gitkeep
 *.mp3
@@ -10,6 +12,7 @@
 *.flac
 *.ogg
 *.m4a
+*.mp4
 *.gp
 *.ckpt
 *.pth

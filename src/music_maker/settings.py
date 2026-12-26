@@ -10,14 +10,15 @@ from .project import Project
 from .storage import read_json, write_json
 
 VOICINGS = ("jazz", "standard")
-ENGINES = ("muscriptor", "fallback")
+# The main model, the freely downloadable ones, and the lighter size of the main model.
+LARGE, SIMPLE, LIGHTER = ENGINES = ("muscriptor", "fallback", "muscriptor-medium")
 ANEW = ""
 
 
 def every_pass(mode: str, engine: str) -> bool:
     """Whether the recording is transcribed more than once: not in fast mode, nor by the freely
     downloadable models."""
-    return mode == MODES[0] and engine == ENGINES[0]
+    return mode == MODES[0] and engine != SIMPLE
 
 
 class SettingsError(ValueError):
@@ -29,6 +30,8 @@ class Settings:
     mode: str = MODES[0]
     # The freely downloadable models were asked for.
     fallback: bool = False
+    # The lighter main model was asked for: the same instruments, with less memory and time.
+    lighter: bool = False
     # Accept every proposal without asking; None when nobody has said (see song.goes_alone).
     auto: bool | None = None
     # Tell lead and rhythm guitar apart.
@@ -43,7 +46,7 @@ class Settings:
     @property
     def models(self) -> str:
         """The transcription models its results are taken to be made with."""
-        return "fallback" if self.fallback else self.engine or ENGINES[0]
+        return SIMPLE if self.fallback else LIGHTER if self.lighter else self.engine or LARGE
 
 
 def load(project: Project) -> Settings:
@@ -73,8 +76,15 @@ def configure(project: Project, **choices) -> Settings:
     given = {k: v for k, v in choices.items() if v is not None}
     for name in ("mode", "voicing", "engine"):
         check(name, given.get(name))
-    if before.engine == ENGINES[1] and ("mode" in given or given.get("fallback") is False):
+    if given.get("fallback") and given.get("lighter"):
+        raise SettingsError("Choose either the lighter model or the simpler ones, not both.")
+    for one, other in (("fallback", "lighter"), ("lighter", "fallback")):
+        if given.get(one):
+            given[other] = False
+    if before.engine == SIMPLE and ("mode" in given or given.get("fallback") is False):
         given.setdefault("engine", ANEW)  # asked for anew, and the better models may be within reach by now
+    if before.engine == LIGHTER and given.get("lighter") is False:
+        given.setdefault("engine", ANEW)
     chosen = replace(before, **given)
     if chosen != before:
         write_json(project.root / "settings.json", asdict(chosen))

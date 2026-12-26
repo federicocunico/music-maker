@@ -1,6 +1,6 @@
 /** Small things every screen uses: colours, times, and the address of a screen. */
 import { ref } from "vue";
-import type { Checkpoint, Download, Song, Waits } from "./api.ts";
+import type { Checkpoint, Download, Engine, Song, Waits } from "./api.ts";
 
 const COLORS: Record<string, string> = {
     guitar: "#f08a5d",
@@ -28,6 +28,13 @@ export function base64(bytes: Uint8Array): string {
 }
 
 export const colorOf = (kind: string): string => COLORS[kind] ?? "#8fa0b3";
+
+/** The models that transcribe a song, as the user knows them. */
+export const MODELS: Record<Engine, string> = {
+    muscriptor: "MuScriptor large",
+    "muscriptor-medium": "MuScriptor medium, the lighter model",
+    fallback: "the simpler models, which know only guitar, bass, piano and drums",
+};
 
 export function clock(seconds: number): string {
     const whole = Math.max(0, Math.floor(seconds));

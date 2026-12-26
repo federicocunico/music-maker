@@ -347,3 +347,86 @@ def test_every_page_is_told_where_the_guitars_are_heard(project):
     studio.change("parts", f"remove {LEAD}")
     [rhythm] = [t for t in studio.get("/score")["tracks"] if t["kind"] == "guitar"]
     assert (rhythm["id"], rhythm["stem"]) == (RHYTHM, RHYTHM)
+
+
+# --- the lighter model ---------------------------------------------------------
+
+
+@pytest.fixture
+def lighter(monkeypatch):
+    """The lighter model is on this computer. Lists the sizes loaded from here on."""
+    monkeypatch.setattr(registry, "check_medium", lambda: None)
+    monkeypatch.setattr(FakeTranscriber, "engines", [])
+    return FakeTranscriber.engines
+
+
+def test_the_lighter_model_makes_every_pass_of_the_large_one(project, lighter):
+    settings.configure(project, auto=True, lighter=True)
+    ran = song.to_run(project).run(auto=True, until="consensus").ran
+    assert {"notes_mix", "notes_lineup", "notes_shifted", "notes_stems"} <= set(ran)
+    assert set(lighter) == {"muscriptor-medium"} and settings.load(project).models == "muscriptor-medium"
+
+
+def test_changing_size_repeats_the_transcription_and_not_the_separation(project, lighter):
+    settings.configure(project, auto=True)
+    song.to_run(project).run(auto=True, until="consensus")
+    settings.configure(project, lighter=True)
+    ran = song.to_run(project).run(auto=True, until="consensus").ran
+    assert "notes_mix" in ran and "separate" not in ran
+    settings.configure(project, lighter=False)
+    assert settings.load(project).models == "muscriptor"
+
+
+@needs_node
+def test_a_correction_keeps_the_lighter_model(project, lighter):
+    settings.configure(project, auto=True, lighter=True)
+    process(project)
+    lighter.clear()
+    Studio(project).change("rhythm", "shift 1")
+    assert set(lighter) <= {"muscriptor-medium"} and settings.load(project).lighter
+
+
+def test_without_the_lighter_model_nothing_runs_and_nothing_takes_its_place(project, monkeypatch):
+    def refuse():
+        raise registry.NoAccess("Accept its terms.")
+
+    monkeypatch.setattr(registry, "check_medium", refuse)
+    settings.configure(project, auto=True, lighter=True)
+    with pytest.raises(registry.NoAccess):
+        song.to_run(project)
+    assert not any(step.done for step in song.make_pipeline(project).steps())
+    assert settings.load(project).models == "muscriptor-medium"
+
+
+def test_the_lighter_and_the_simpler_models_exclude_each_other(project):
+    with pytest.raises(settings.SettingsError, match="not both"):
+        settings.configure(project, lighter=True, fallback=True)
+    settings.configure(project, fallback=True)
+    assert settings.configure(project, lighter=True).models == "muscriptor-medium"
+    chosen = settings.configure(project, fallback=True)
+    assert chosen.models == "fallback" and not chosen.lighter
+
+
+@needs_node
+def test_the_page_chooses_the_lighter_model_and_shows_which_is_in_use(project, lighter):
+    studio = Studio(project)
+    assert studio.get()["model"] == "muscriptor"
+    assert studio.client.post(f"{studio.url}/run", json={"auto": True, "lighter": True}).status_code == 200
+    assert studio.get()["model"] == "muscriptor-medium" and set(lighter) == {"muscriptor-medium"}
+
+
+@needs_node
+def test_on_a_mac_the_cost_and_the_model_that_suits_it_are_said_first(project, lighter, monkeypatch):
+    from music_maker import cli, doctor
+
+    monkeypatch.setattr(cli, "_announced", set())
+    monkeypatch.setattr(registry, "device", lambda: "mps")
+    monkeypatch.setattr(registry, "lent_memory", lambda: int(5.33 * 2**30))
+    monkeypatch.setattr(doctor, "memory_gb", lambda: 8.0)
+    out = " ".join(call("run", "tune", "--auto", "--lighter").split())
+    assert out.index("on the graphics of this Mac and will take") < out.index("Tab ready")
+    assert out.index("MuScriptor large is suggested") < out.index("Tab ready")
+    assert "This run uses MuScriptor medium" in out and "CPU" not in out
+    # What was heard is kept, so there is nothing to suggest.
+    monkeypatch.setattr(cli, "_announced", set())
+    assert "suggested" not in call("run", "tune", "--auto", "--lighter")

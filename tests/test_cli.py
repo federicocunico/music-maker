@@ -264,8 +264,9 @@ def test_run_goes_back_to_the_most_accurate_mode(project):
 @pytest.mark.parametrize(
     "options, mode, engine, offered",
     [
-        ((), "quality", "muscriptor", ("--mode fast", "--fallback")),
-        (("--mode", "fast"), "fast", "muscriptor", ("--fallback",)),
+        ((), "quality", "muscriptor", ("--mode fast", "--lighter", "--fallback")),
+        (("--mode", "fast"), "fast", "muscriptor", ("--lighter", "--fallback")),
+        (("--lighter",), "quality", "muscriptor-medium", ("--mode fast", "--fallback")),
         (("--fallback",), "quality", "fallback", ()),
     ],
 )
@@ -280,14 +281,45 @@ def test_the_cpu_is_announced_and_changes_nothing_else(project, monkeypatch, opt
         pipeline.Pipeline, "run", lambda self, **o: (used.append(dict(self.settings)), run(self, **o))[1]
     )
     monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "downloaded"))
+    monkeypatch.setattr(registry, "check_medium", lambda: None)
     monkeypatch.setattr(registry, "device", lambda: "cpu")
     out = " ".join(call("run", "tune", "--auto", *options).split())
     assert out.index("runs on the CPU and will take") < out.index("Tab ready")
-    for quicker in ("--mode fast", "--fallback"):
+    for quicker in ("--mode fast", "--lighter", "--fallback"):
         assert (quicker in out) == (quicker in offered)
     assert used == [{"mode": mode, "engine": engine}]
     # Nothing is left to calculate, so there is nothing to warn about.
     assert "runs on the CPU" not in call("run", "tune", "--auto", *options)
+
+
+def test_the_lighter_and_the_simpler_models_are_not_both(project):
+    assert "not both" in call("run", "tune", "--auto", "--lighter", "--fallback", code=1)
+
+
+@pytest.mark.parametrize("problem", ["access", "memory", "unknown"])
+def test_what_stops_a_run_is_said_in_words(project, monkeypatch, problem):
+    from music_maker.models import registry
+    from music_maker.pipeline import Pipeline
+
+    def stop(*args, **kwargs):
+        raise {
+            "access": registry.NoAccess("Accept its terms at PAGE."),
+            "memory": RuntimeError("MPS backend out of memory (MPS allocated: 5 GB)"),
+            "unknown": ZeroDivisionError("a mistake of ours"),
+        }[problem]
+
+    monkeypatch.setattr(registry, "muscriptor_access", lambda: (True, "downloaded"))
+    monkeypatch.setattr(Pipeline, "run", stop)
+    if problem == "unknown":
+        result = CliRunner().invoke(cli.app, ["run", "tune", "--auto"])
+        assert isinstance(result.exception, ZeroDivisionError)  # with all its lines, to find the mistake
+        return
+    monkeypatch.setattr(cli, "_announced", {("tune", "cost")})  # it names the lighter model too
+    out = " ".join(call("run", "tune", "--auto", code=1).split())
+    assert ("PAGE" if problem == "access" else "Close games") in out
+    assert ("--lighter" in out) == (problem == "memory")
+    monkeypatch.setattr(registry, "check_medium", lambda: None)
+    assert "--lighter" not in call("run", "tune", "--auto", "--lighter", code=1)
 
 
 # --- the harmony track ---------------------------------------------------------

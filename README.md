@@ -6,15 +6,18 @@ Expect a good draft, not a finished score: some notes will be wrong or missing, 
 
 ## What you need
 
-- Windows 10/11 or Linux, with an NVIDIA GPU: a GeForce GTX 16, RTX 20 or newer. 8 GB of memory or more is recommended: a song takes about 6.
+- Windows 10/11 or Linux, with an NVIDIA GPU: a GeForce GTX 16, RTX 20 or newer. 8 GB of memory or more is recommended: a song takes about 6. Or [a Mac](#on-a-mac) with Apple silicon and 8 GB of memory or more.
 - About 20 GB of free disk space.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and [ffmpeg](https://ffmpeg.org/download.html). On Windows:
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22+](https://nodejs.org):
 
   ```
-  winget install astral-sh.uv OpenJS.NodeJS.LTS Gyan.FFmpeg
+  winget install astral-sh.uv OpenJS.NodeJS.LTS      on Windows
+  brew install uv node                               on a Mac
   ```
 
-- Optional: `make` (`winget install GnuWin32.Make` on Windows). Every command below also has a version without it.
+- Optional: `make` (`winget install GnuWin32.Make` on Windows; a Mac asks to install it the first time). Every command below also has a version without it.
+
+[ffmpeg](https://ffmpeg.org), which reads the recordings, comes with the project: `make setup` downloads one fixed release into `tools/ffmpeg/`, checks it, and it is used before any other on the computer. Where there is no such release, as on Linux with an ARM processor, install it yourself.
 
 If you prefer not to install these, use [Docker](#with-docker) instead: it brings all of them. Someone who only makes tabs and does not develop can use the [Windows program](#the-windows-program).
 
@@ -42,7 +45,7 @@ To do without it, add `--fallback` to a run. The program then uses simpler model
 make doctor
 ```
 
-**4. Make a tab.** Open the studio and drop a song on it. MP3, WAV, FLAC, OGG and M4A files work:
+**4. Make a tab.** Open the studio and drop a song on it. MP3, WAV, FLAC, OGG and M4A files work, and MP4 videos, of which only the sound is kept:
 
 ```
 make studio
@@ -51,6 +54,12 @@ make studio
 The first run downloads the models (about 7 GB).
 
 A YouTube link works too: paste it in the field under the drop area. The link must be of one video (a video in a playlist counts, a playlist or a live stream does not) of at most 20 minutes. [yt-dlp](https://github.com/yt-dlp/yt-dlp), installed with the other packages, downloads the audio only. Downloading goes against YouTube's terms of service, so use it only for music you have the rights to. YouTube changes often: when downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`. That applies to a source checkout only: with Docker, update `uv.lock` (`uv lock --upgrade-package yt-dlp`, or pull a newer version) and then run `make docker-setup`, and the Windows program needs a new release.
+
+### The lighter model
+
+The main model comes in two sizes. *Large* is the default. *Medium* knows the same instruments, takes about a quarter of the memory and of the time to transcribe, and may hear fewer notes right: nobody has measured that here. Choose it on the home page, under *Transcription model*, or with `--lighter` in the terminal; it is saved with the song, and `--no-lighter` goes back. It comes only from Hugging Face, so accept its terms on [its page](https://huggingface.co/MuScriptor/muscriptor-medium), which are those of the large one, and sign in with `uv run hf auth login`. It is another 1.2 GB; `uv run music-maker models --lighter` downloads it now.
+
+The studio and the terminal say which model suits your computer: the most accurate one that fits in its memory and in that of its graphics card. It is only advice, and nothing is chosen for you. Changing the model of a song repeats its transcription, not its separation.
 
 ### Separate lead and rhythm guitar (experimental)
 
@@ -66,6 +75,23 @@ On the home page, under *Experimental features*, this splits the guitar track in
 ### Add a harmony track (experimental)
 
 Also under *Experimental features*, this adds a *Harmony* track after the other tracks of both tabs, with the name, diagram and fingering of each chord. When it is on, choose the shapes: *Jazz grips* (the default) or *Open and barre chords*. It is off unless you turn it on, and it is saved with the song. For a song already made, turning it on or off or changing the shapes runs only this step, which takes seconds, and saved versions are kept. The editor shows the tab without it, and an edited version you export gets its own chords. How the chords are found, and how often they are right, is under [The chords of a tab](#the-chords-of-a-tab-experimental).
+
+## On a Mac
+
+A Mac with Apple silicon (M1 or newer) runs everything on its own graphics, which share the memory of the computer. A song of 4 minutes and 6 seconds, on an M2 with 8 GB:
+
+| Mode | Large model (default) | [Lighter model](#the-lighter-model) |
+| --- | --- | --- |
+| quality (default) | about 50 minutes | about 22 minutes, worked out from the fast mode |
+| fast | about 23 minutes | about 15 minutes |
+
+It held 5 to 6 GB while separating the instruments, whatever the model, and 4.6 while transcribing with the large one.
+
+- **Close other programs first**, above all browsers and editors, on a Mac with 8 GB. A longer song needs more to separate: half a minute took 3.9 GB, four minutes 4.9 to 5.9, and five 5.4. What does not fit is moved to the disk, and the song takes longer. The program leaves the system a share of the memory: if the models need more, the song stops, says so, and goes on from the same step when you try again.
+- **Keep it awake** during a long song: `caffeinate -i make studio`, with the lid open and the charger connected.
+- `MUSIC_MAKER_DEVICE=cpu make studio` uses the processor instead of the graphics, which is slower.
+- [Docker](#with-docker) on a Mac cannot reach the graphics, so it uses the processor. Install as above instead.
+- Macs with an Intel processor are not supported.
 
 ## With Docker
 
@@ -208,7 +234,7 @@ Everything except listening and editing also works without the studio, on the sa
 make run SONG="path/to/song.mp3"
 ```
 
-A YouTube link can take the place of the file: `make run SONG="https://youtu.be/..."`. As [in the studio](#quickstart), it must be one video of at most 20 minutes, and downloading goes against YouTube's terms, so use it only for music you have the rights to. If downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`.
+An MP4 video works as well. A YouTube link can take the place of the file: `make run SONG="https://youtu.be/..."`. As [in the studio](#quickstart), it must be one video of at most 20 minutes, and downloading goes against YouTube's terms, so use it only for music you have the rights to. If downloads stop working, run `uv lock --upgrade-package yt-dlp && uv sync`.
 
 The program stops three times. Press Enter to accept, or type a change:
 
@@ -260,7 +286,7 @@ On one song checked by hand it found the right root on 86% of the beats with the
 
 | With make | Without make | |
 | --- | --- | --- |
-| `make setup` | `uv sync`, `npm ci --prefix exporter`, `npm ci --prefix web`, `npm run build --prefix web` | Install |
+| `make setup` | `uv sync`, `npm ci --prefix exporter`, `npm ci --prefix web`, `npm run build --prefix web`, `uv run music-maker ffmpeg` | Install |
 | `make doctor` | `uv run music-maker doctor` | Check the computer |
 | `make models` | `uv run music-maker models` | Download all models now |
 | `make studio` | `uv run music-maker studio` | Open the studio |
@@ -277,6 +303,7 @@ On one song checked by hand it found the right root on 86% of the beats with the
 
 Also useful:
 
+- `--lighter` transcribes with [the lighter model](#the-lighter-model).
 - `make run` always uses the most accurate mode. `MODE=fast` (or `--mode fast`) transcribes once instead of four times, for a quick draft; the notes are not cross-checked.
 - Every run writes two tabs: `my-song.gp` with the recording inside and `my-song (no audio).gp` without it, for sharing. `uv run music-maker export my-song` writes them again.
 
@@ -320,4 +347,4 @@ A note is right when its pitch is right and it starts within 50 ms of the real o
 
 The code of this project is open source, under the [MIT licence](LICENSE). That covers neither the models nor the packages it downloads.
 
-The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).
+The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. ffmpeg is downloaded from who builds it, [Martin Riedl](https://ffmpeg.martin-riedl.de) for Mac and Linux and [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) for Windows, under the [GPL](https://www.gnu.org/licenses/gpl-3.0.html); its source is at [ffmpeg.org](https://ffmpeg.org/download.html), and it is not part of this repository. The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).
