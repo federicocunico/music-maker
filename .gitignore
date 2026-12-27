@@ -7,6 +7,8 @@
 /tools/
 /data/**
 !/data/.gitkeep
+# How each sheet of a measured folder was read
+sheet-figures*.json
 *.mp3
 *.wav
 *.flac
@@ -14,6 +16,8 @@
 *.m4a
 *.mp4
 *.gp
+# Invented pieces for the tests
+!/tests/sheets/*.gp
 *.ckpt
 *.pth
 *.safetensors

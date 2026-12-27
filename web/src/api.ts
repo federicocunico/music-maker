@@ -1,6 +1,16 @@
 /** The studio server. Every function fails with a message that can be shown.
  * The types say what it answers; contract.examples.ts holds real answers against them. */
-import type { CHECKPOINTS, ENGINES, JOB_STATES, MODES, OPERATIONS, STEMS, TECHNIQUES, VOICINGS } from "./contract.ts";
+import type {
+    CHECKPOINTS,
+    ENGINES,
+    JOB_STATES,
+    MODES,
+    OPERATIONS,
+    SHEET_CHECKPOINTS,
+    STEMS,
+    TECHNIQUES,
+    VOICINGS,
+} from "./contract.ts";
 import { lost, type Me, me } from "./who.ts";
 
 export type { Me } from "./who.ts";
@@ -49,7 +59,8 @@ export interface Computer {
     suggested: { model: Engine; why: string } | null;
 }
 
-export type Checkpoint = (typeof CHECKPOINTS)[number];
+/** The questions of a recording, then the one of a sheet. */
+export type Checkpoint = (typeof CHECKPOINTS)[number] | (typeof SHEET_CHECKPOINTS)[number];
 export type Mode = (typeof MODES)[number];
 /** The models that transcribe a song. */
 export type Engine = (typeof ENGINES)[number];
@@ -65,12 +76,33 @@ export interface Stem {
     active: boolean;
 }
 
-export interface Song {
+export type Song = SoundSong | SheetSong;
+
+/** A song made from a recording. */
+export interface SoundSong extends AnySong {
+    source: "sound";
+    pages: null;
+    pictures: number;
+    /** Seconds. */
+    duration: number;
+}
+
+/** A song made from a sheet. It has no stems, audio, peaks, downloads, retry or references: those
+ * addresses refuse it. Its ``mode`` and ``model`` mean nothing. */
+export interface SheetSong extends AnySong {
+    source: "sheet";
+    pages: number;
+    /** How many of the pages are pictures, and so read from their pixels. */
+    pictures: number;
+    /** Seconds; null until its bars are read. */
+    duration: number | null;
+}
+
+interface AnySong {
     id: string;
     title: string;
     /** The link the song was added from; null for a song added as a file. */
     url?: string | null;
-    duration: number;
     /** Bytes the song and everything made from it take on the disk. */
     size: number;
     mode: Mode;
@@ -131,6 +163,52 @@ export interface Operation {
 export interface PartsValue {
     parts: Part[];
     operations: Operation[];
+}
+
+/** A track of a sheet, as proposed and as answered. */
+export interface SheetTrack {
+    id: string;
+    name: string;
+    kind: string;
+    /** At most two staves of notes and one tab. A staff in no track is left out. */
+    staves: string[];
+    /** Open strings from the lowest; null for drums and for what has no strings. */
+    strings: number[] | null;
+    capo: number;
+}
+
+export interface TracksValue {
+    /** Quarter notes a minute. */
+    tempo: number;
+    tracks: SheetTrack[];
+}
+
+/** What is not printed on a sheet, and what was taken for it. */
+export interface Assumed {
+    what: string;
+    track: string | null;
+    text: string;
+}
+
+/** The question about the tracks of a sheet. Heights are in points from the top of the page, as
+ * ``sheetUrl`` takes them. */
+export interface TracksQuestion {
+    value: TracksValue;
+    proposal: {
+        value: TracksValue;
+        staves: { id: string; kind: "staff" | "tab" | "drums"; strings: number | null }[];
+        assumed: Assumed[];
+        /** The first system with all tracks, and where each staff is in it. */
+        picture: { page: number; top: number; bottom: number; staves: Record<string, [number, number]> };
+        /** Systems whose staves are a guess. */
+        unsure: number[];
+    };
+    confirmed: boolean;
+    problem: string | null;
+    /** Where those systems are, and which bars they hold, from 0. */
+    systems: { page: number; top: number; bottom: number; first: number; bars: number }[];
+    barTimes: null;
+    notes: null;
 }
 
 export interface Doubt {
@@ -237,7 +315,61 @@ export interface TechniqueSuggestion {
     amount: number;
 }
 
+/** A place of a sheet that was not clear. */
+export interface SheetDoubt {
+    id: string;
+    track: string | null;
+    bar: number;
+    /** Null when the whole bar is meant. */
+    tick: number | null;
+    reason: "length" | "disagree" | "sign" | "drum" | "estimated" | "staves" | "string" | "page" | "bars";
+    text: string;
+}
+
+/** Where a bar is printed, in points from the top left of its page. */
+export interface Place {
+    page: number;
+    /** Those of the whole system, with what is written around its staves. */
+    top: number;
+    bottom: number;
+    x0: number;
+    x1: number;
+    /** The number of the bar on the sheet. */
+    number: number;
+    /** Where each track is in it: the first and the last line of its staves. A hidden one is missing. */
+    tracks: Record<string, [number, number]>;
+}
+
+/** The tab of a sheet. What comes from hearing is there and empty. */
+export interface SheetScoreInfo {
+    source: "sheet";
+    score: string;
+    title: string;
+    /** Quarter notes in the first bar. */
+    beatsPerBar: number;
+    /** From the tempo and the times, every bar once: repeats are not played. */
+    barTimes: number[];
+    /** The time signature of each bar. */
+    times: [number, number][];
+    passes: number;
+    tracks: { id: string; kind: string; name: string; percussion: boolean; strings: number[] | null; stem: null }[];
+    marks: Mark[];
+    candidates: Candidate[];
+    suggestions: Suggestion[];
+    techniques: TechniqueSuggestion[];
+    rejected: string[];
+    doubts: SheetDoubt[];
+    /** Whether the sheet repeats bars, which Guitar Pro plays and the studio does not. */
+    repeats: boolean;
+    assumed: Assumed[];
+    /** The size of each page in points. */
+    pages: { width: number; height: number }[];
+    /** Each bar. */
+    places: Place[];
+}
+
 export interface ScoreInfo {
+    source: "sound";
     score: string;
     title: string;
     beatsPerBar: number;
@@ -266,6 +398,12 @@ export interface Review {
     suggestions?: Suggestion[];
     techniques?: TechniqueSuggestion[];
     rejected?: string[];
+    /** Those still open, for a sheet: one that was accepted, or whose bar was changed, is left out.
+     * Only a sheet has this. */
+    doubts?: SheetDoubt[];
+    /** For a sheet: the printed bar, from 0, that each bar of the tab was read from; null for one that
+     * was added. Missing until a version is saved: then they are the same. */
+    printed?: (number | null)[];
     barTimes: number[];
     tracks: { id: string; kind: string }[];
     passes: number;
@@ -524,7 +662,17 @@ export const api = {
     peaks: (id: string, stem: string, points: number, start = 0, end?: number) =>
         call<number[]>(`${at(id)}/peaks/${stem}?points=${points}&start=${start}${end === undefined ? "" : `&end=${end}`}`),
 
-    question: <V>(id: string, name: Checkpoint) => call<Question<V>>(`${at(id)}/questions/${name}`),
+    /** A page of a sheet, or a strip of it, as a PNG ``width`` pixels wide (100 to 2400). */
+    sheetUrl: (id: string, page: number, strip: { top?: number; bottom?: number; width?: number } = {}) => {
+        const given = Object.entries(strip).filter(([, value]) => value !== undefined);
+        return `/api${at(id)}/sheet/${page}?${new URLSearchParams(given.map(([name, value]) => [name, String(value)]))}`;
+    },
+    /** The first line of a sheet as a PNG, or the top of its first page until its lines are known.
+     * ``known`` only makes another address, so that the browser asks again. */
+    sheetLineUrl: (id: string, known: boolean, width: number) => `/api${at(id)}/sheet/line?width=${width}${known ? "&known" : ""}`,
+    sheetScore: (id: string) => call<SheetScoreInfo>(`${at(id)}/score`),
+
+    question: <V, Q = Question<V>>(id: string, name: Checkpoint) => call<Q>(`${at(id)}/questions/${name}`),
     change: <V>(id: string, name: Checkpoint, value: V, commands: string[] = []) =>
         call<AnswerView<V>>(`${at(id)}/questions/${name}/change`, "POST", { value, commands }),
     consequences: (id: string, name: Checkpoint, value: unknown) =>
@@ -586,11 +734,13 @@ export const api = {
             (last) => last.notes,
         ),
 
-    /** ``progress`` goes from 0 to 1 while the file is sent. */
-    upload(file: File, progress: (fraction: number) => void): Promise<Song> {
+    /** A recording, a sheet, or the pictures of one. ``progress`` goes from 0 to 1 while they are sent. */
+    upload(files: File[], progress: (fraction: number) => void): Promise<Song> {
+        const about = files.map((file) => `filename=${encodeURIComponent(file.name)}`);
+        const sizes = files.length > 1 ? files.map((file) => `size=${file.size}`) : [];
         return new Promise((resolve, reject) => {
             const request = new XMLHttpRequest();
-            request.open("POST", `/api/songs?filename=${encodeURIComponent(file.name)}`);
+            request.open("POST", `/api/songs?${[...about, ...sizes].join("&")}`);
             request.upload.onprogress = (e) => progress(e.loaded / e.total);
             request.onerror = () => reject(new Error(lost()));
             request.onload = () => {
@@ -601,7 +751,7 @@ export const api = {
                     reject(new Error(data?.detail ?? "The file could not be added."));
                 }
             };
-            request.send(file);
+            request.send(files.length > 1 ? new Blob(files) : files[0]);
         });
     },
 };

@@ -1,32 +1,40 @@
 <script setup lang="ts">
-/** The finished tab: hear it against the recording, settle doubts, edit, save and export. */
+/** The finished tab: hear it against the recording, or see it beside its sheet, settle doubts, edit, save and export. */
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
-import { api, type Kinds, type ScoreInfo, type Song, type StemId, type Version } from "../api.ts";
-import { base64, clock, colorOf, count, go, guard, once } from "../common.ts";
+import { api, type Kinds, type ScoreInfo, type SheetScoreInfo, type Song, type StemId, type Version } from "../api.ts";
+import { base64, clock, colorOf, count, once } from "../common.ts";
+import LeaveDialog from "../components/LeaveDialog.vue";
 import ModalDialog from "../components/ModalDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import SongStrip from "../components/SongStrip.vue";
 import { KeyboardController } from "../editor/keyboard-controller.ts";
+import { useLeaving } from "../leaving.ts";
 import { usePlayer } from "../playback/key.ts";
 import { clickTrack } from "../playback/wav.ts";
 import { commands } from "../review/commands.ts";
 import type { Beat, Note } from "../review/notes.ts";
 import { Session } from "../review/session.ts";
 import { synthesize } from "../review/synth.ts";
+import BarBand from "../tab/BarBand.vue";
 import CheckPanel from "../tab/CheckPanel.vue";
 import EditPanel from "../tab/EditPanel.vue";
 import MixerPanel, { type Channel } from "../tab/MixerPanel.vue";
 import ScoreView from "../tab/ScoreView.vue";
 import ReferenceDialog from "../tab/ReferenceDialog.vue";
 import RetryPanel from "../tab/RetryPanel.vue";
+import SheetPanel from "../tab/SheetPanel.vue";
+import SheetView from "../tab/SheetView.vue";
 import TabDialogs, { type DialogName } from "../tab/TabDialogs.vue";
 
 const props = defineProps<{ song: Song }>();
 const player = usePlayer();
 const view = ref<InstanceType<typeof ScoreView>>();
 const session = shallowRef<Session | null>(null);
-const info = shallowRef<ScoreInfo | null>(null);
+const info = shallowRef<ScoreInfo | SheetScoreInfo | null>(null);
+/** The same when there is a sheet and no recording. */
+const sheet = computed(() => (info.value?.source === "sheet" ? info.value : null));
+const describe = (): Promise<ScoreInfo | SheetScoreInfo> => (props.song.source === "sheet" ? api.sheetScore(props.song.id) : api.score(props.song.id));
 /** The generated tab that what is open was made from. It may be written again meanwhile, in another window. */
 let madeFrom = "";
 const kinds = shallowRef<Kinds>({ kinds: [], tunings: [] });
@@ -53,7 +61,7 @@ async function lookForTechniques() {
 
 watch(techniquesDone, async (done) => {
     if (done && session.value) {
-        const fresh = await api.score(props.song.id);
+        const fresh = await describe();
         if (fresh.score !== madeFrom) {
             return; // about another tab than the one shown
         }
@@ -74,7 +82,7 @@ async function load(version: string) {
         const [file, saved, fresh] = await Promise.all([
             api.tab(props.song.id, version),
             version === "generated" ? null : api.version(props.song.id, version),
-            session.value ? api.score(props.song.id).catch((e) => (version === "generated" ? Promise.reject(e) : null)) : null,
+            session.value ? describe().catch((e) => (version === "generated" ? Promise.reject(e) : null)) : null,
         ]);
         if (fresh) {
             info.value = fresh;
@@ -98,7 +106,7 @@ async function load(version: string) {
 
 onMounted(async () => {
     try {
-        const [score, list, all] = await Promise.all([api.score(props.song.id), api.versions(props.song.id), api.kinds()]);
+        const [score, list, all] = await Promise.all([describe(), api.versions(props.song.id), api.kinds()]);
         info.value = score;
         versions.value = list;
         kinds.value = all;
@@ -106,16 +114,16 @@ onMounted(async () => {
         error.value = (e as Error).message;
         return;
     }
-    // The last edited version, unless the tab was written again after it.
+    // The last edited version, unless the tab was written again after it. The newest comes first.
     const edited = versions.value.filter((v) => v.id !== "generated" && !v.outdated);
-    await load(edited.at(-1)?.id ?? "generated");
+    await load(edited[0]?.id ?? "generated");
 });
 
 const outdated = computed(() => versions.value.filter((v) => v.outdated));
 const isOutdated = computed(() => versions.value.find((v) => v.id === open.value)?.outdated ?? false);
 function versionName(v: Version): string {
     if (v.id === "generated") {
-        return "As transcribed";
+        return props.song.source === "sheet" ? "As read" : "As transcribed";
     }
     const when = v.created ? new Date(v.created).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
     return `Version ${v.id}, ${when}${v.outdated ? " (earlier tab)" : ""}`;
@@ -123,35 +131,12 @@ function versionName(v: Version): string {
 
 // --- unsaved changes ---
 
-const leaving = ref<(() => void) | null>(null);
+const { leaving, ask, leave } = useLeaving(() => state.value?.dirty ?? false);
 function chooseVersion(e: Event) {
     const select = e.target as HTMLSelectElement;
     const next = select.value;
     select.value = open.value;
-    if (state.value?.dirty) {
-        leaving.value = () => load(next);
-    } else {
-        void load(next);
-    }
-}
-guard.leave = () => {
-    if (!state.value?.dirty) {
-        return true;
-    }
-    const wanted = location.hash;
-    leaving.value = () => {
-        guard.leave = null;
-        go(wanted);
-    };
-    return false;
-};
-guard.unsaved = () => state.value?.dirty ?? false;
-const warn = (e: BeforeUnloadEvent) => state.value?.dirty && e.preventDefault();
-window.addEventListener("beforeunload", warn);
-function leave() {
-    const next = leaving.value;
-    leaving.value = null;
-    next?.();
+    ask(() => void load(next));
 }
 
 // --- saving and exporting ---
@@ -203,7 +188,8 @@ const tab = computed(() =>
     (state.value?.tracks ?? []).map((t) => {
         const id = `tab:${t.id}`;
         if (!tabChannels.has(id)) {
-            tabChannels.set(id, channel(id, t.name, colorOf(t.kind), 60, true));
+            // Against a recording the tab is asked for; without one it is all there is to hear.
+            tabChannels.set(id, props.song.source === "sheet" ? channel(id, t.name, colorOf(t.kind), 80, false) : channel(id, t.name, colorOf(t.kind), 60, true));
         }
         const c = tabChannels.get(id)!;
         c.name = t.name;
@@ -252,6 +238,15 @@ function refreshSounds() {
     if (!it) {
         return;
     }
+    if (it.sheet) {
+        const end = it.times().at(-1)!;
+        if (end !== player.duration) {
+            player.setDuration(end);
+            if (looping.value) {
+                loop(true); // the same bars, which may be at another time now
+            }
+        }
+    }
     for (const id of it.silent) {
         player.make(`tab:${id}`, () => {
             const index = it.state.tracks.findIndex((t) => t.id === id);
@@ -259,7 +254,7 @@ function refreshSounds() {
         });
     }
     it.silent.clear();
-    const bars = it.score.masterBars.map((b) => b.timeSignatureNumerator).join();
+    const bars = [...it.score.masterBars.map((b) => b.timeSignatureNumerator), ...it.times()].join();
     if (bars !== clicked) {
         clicked = bars;
         player.make("click", async () => {
@@ -305,10 +300,29 @@ const rangeName = computed(() => (range.first === range.last ? `bar ${range.firs
 const doubts = computed(() => {
     const counts = new Array<number>(bars.value).fill(0);
     if (state.value && state.value.revision >= 0) {
-        session.value!.marksHere().forEach((m) => counts[m.bar]++);
+        [...session.value!.marksHere(), ...session.value!.doubtsHere()].forEach((m) => counts[m.bar]++);
     }
     return counts;
 });
+
+/** Seconds in the song, which editing changes when there is no recording. */
+const length = computed(() => (props.song.source === "sheet" ? (times.value?.at(-1) ?? props.song.duration ?? 1) : props.song.duration));
+
+/** The bar that the sheet shows: that of the cursor or that of the sound, whichever moved last. */
+const followed = ref(0);
+watch(
+    () => [state.value?.bar ?? 0, state.value?.beat, state.value?.track] as const,
+    ([bar], [before]) => {
+        if (!player.state.playing || bar !== before) {
+            followed.value = bar;
+        }
+    },
+);
+watch(
+    () => (sheet.value && session.value && player.state.playing ? session.value.placeAt(player.state.position).bar : null),
+    (bar) => (followed.value = bar ?? followed.value),
+);
+const printed = computed(() => (state.value && state.value.revision >= 0 ? session.value!.printedBar(followed.value) : null));
 
 function setRange(first: number, last: number) {
     const top = bars.value - 1;
@@ -318,6 +332,8 @@ function setRange(first: number, last: number) {
         loop(true);
     }
 }
+/** Fewer bars than before: what is repeated stays inside the song. */
+watch(bars, (now) => range.last >= now && now > 0 && setRange(range.first, range.last));
 function loop(on: boolean) {
     const t = times.value!;
     player.setLoop(on ? { start: Math.max(0, t[range.first]), end: t[range.last + 1] } : null);
@@ -352,7 +368,7 @@ function pick(beat: Beat, note: Note | null, string: number | undefined, extend:
         setRange(Math.min(it.state.bar, index), Math.max(it.state.bar, index));
         return;
     }
-    it.goTo(beat, note, string);
+    it.pick(beat, note, string);
     if (!looping.value) {
         setRange(index, index);
     } else if (index < range.first || index > range.last) {
@@ -379,13 +395,14 @@ function hear() {
 
 // --- commands ---
 
-const needsNote = (name: DialogName) => () => {
-    if (session.value!.controller.cursor.resolve()?.note) {
-        dialog.value = name;
-    } else {
-        state.value!.message = "Put the cursor on a note first.";
-    }
-};
+const needsNote = (name: DialogName) => () =>
+    session.value!.here(() => {
+        if (session.value!.controller.cursor.resolve()?.note) {
+            dialog.value = name;
+        } else {
+            state.value!.message = "Put the cursor on a note first.";
+        }
+    });
 const outside = {
     playPause: () => player.toggle(),
     playFromBarStart: () => {
@@ -410,7 +427,10 @@ function key(e: KeyboardEvent) {
     const at = e.target as HTMLElement;
     // Enter belongs to the button that has the focus. Space always plays.
     const taken = !!at.closest?.("button, a") && ["Enter", "NumpadEnter"].includes(e.code);
-    const free = !!session.value && !taken && !dialog.value && !leaving.value && !exported.value;
+    // The arrows scroll the picture of the sheet while it has the focus: only what is no key of the score is taken there.
+    const outside = ["Space", "Escape", "Slash"].includes(e.code) || (e.ctrlKey && ["KeyZ", "KeyY", "KeyS"].includes(e.code));
+    const reading = !!at.closest?.("[data-reading]") && !outside;
+    const free = !!session.value && !taken && !reading && !dialog.value && !leaving.value && !exported.value;
     const handled = free && keyboard.handleKeydown(e);
     if (e.code === "Space") {
         spaceUsed = handled;
@@ -428,9 +448,6 @@ window.addEventListener("keyup", released);
 
 onUnmounted(() => {
     clearTimeout(waiting);
-    guard.leave = null;
-    guard.unsaved = () => false;
-    window.removeEventListener("beforeunload", warn);
     window.removeEventListener("keydown", key);
     window.removeEventListener("keyup", released);
     player.mix({});
@@ -470,18 +487,20 @@ onUnmounted(() => {
                     <button type="button" class="button" :aria-pressed="looping" :aria-label="`Repeat ${rangeName}`" @click="loop(!looping)">Repeat</button>
                 </div>
                 <button type="button" class="button" :aria-pressed="metronome" @click="metronome = !metronome">Metronome</button>
-                <span class="legend small"><span class="hatch" />doubtful notes in each bar</span>
+                <span class="legend small"><span class="hatch" />{{ sheet ? "places to check" : "doubtful notes" }} in each bar</span>
             </div>
             <SongStrip
                 :song="song.id"
-                :duration="song.duration"
+                :duration="length"
                 :position="player.state.position"
                 :bar-times="times"
                 :doubts="doubts"
                 :ranges="looping && times ? [{ start: times[range.first], end: times[range.last + 1], name: rangeName }] : []"
                 seekable
                 @seek="seek"
-            />
+            >
+                <BarBand v-if="song.source === 'sheet'" :session="session" :times="times" />
+            </SongStrip>
             <p v-if="player.state.error" role="alert" class="small">{{ player.state.error }}</p>
         </section>
 
@@ -494,12 +513,23 @@ onUnmounted(() => {
                         :key="t.id"
                         type="button"
                         role="tab"
+                        :title="t.name"
                         :aria-selected="i === state!.track"
                         @click="session!.showTrack(i)"
                     >
                         {{ t.name }}
                     </button>
                 </div>
+                <SheetView
+                    v-if="sheet && shown"
+                    :song="song.id"
+                    :pages="sheet.pages"
+                    :places="sheet.places"
+                    :bar="printed"
+                    :number="followed + 1"
+                    :track="shown.id"
+                    :name="shown.name"
+                />
                 <ScoreView
                     ref="view"
                     :session="session"
@@ -520,8 +550,9 @@ onUnmounted(() => {
                     </span>
                 </div>
                 <p v-if="state.message" role="status" class="small message">{{ state.message }}</p>
+                <SheetPanel v-if="panel === 'check' && sheet" :session="session" :assumed="sheet.assumed" :repeats="sheet.repeats" @hear="hear" />
                 <CheckPanel
-                    v-if="panel === 'check'"
+                    v-else-if="panel === 'check'"
                     :session="session"
                     :passes="info!.passes"
                     :techniques-missing="!techniquesDone"
@@ -531,7 +562,7 @@ onUnmounted(() => {
                 />
                 <template v-else>
                     <EditPanel :session="session" :range="range" @command="(name, arg) => run(name, arg)" />
-                    <RetryPanel :song="song" :session="session" :range="range" :kinds="kinds" :heard="heardOn" />
+                    <RetryPanel v-if="!sheet" :song="song" :session="session" :range="range" :kinds="kinds" :heard="heardOn" />
                 </template>
             </aside>
         </div>
@@ -545,20 +576,15 @@ onUnmounted(() => {
             @close="dialog = null"
         />
         <TabDialogs v-else-if="dialog && dialog !== 'referenceDialog' && session" :name="dialog" :session="session" :kinds="kinds" @close="dialog = null" />
-        <ModalDialog v-if="leaving" title="Leave without saving?" @close="leaving = null">
-            <p>The changes after the last saved version are lost.</p>
-            <template #actions>
-                <button type="button" class="button" @click="leave">Leave</button>
-                <button type="button" class="button primary" @click="leaving = null">Stay here</button>
-            </template>
-        </ModalDialog>
+        <LeaveDialog v-if="leaving" @leave="leave" @stay="leaving = null">The changes after the last saved version are lost.</LeaveDialog>
         <ModalDialog v-if="exported" title="The tab is exported" @close="exported = null">
             <p v-if="exported.folder">The files are in <span class="mono folder">{{ exported.folder }}</span></p>
             <p v-else>Choose what to download:</p>
             <ul class="stack">
                 <li v-for="f in exported.files" :key="f"><a :href="api.exportUrl(song.id, f)" :download="f">{{ f }}</a></li>
             </ul>
-            <p class="small soft">The file with audio plays the recording in Guitar Pro 8. The other one is small and opens in every program that reads .gp files.</p>
+            <p v-if="sheet" class="small soft">It opens in Guitar Pro and in every program that reads .gp files.{{ sheet.repeats ? " Repeats are written in it as on the sheet." : "" }}</p>
+            <p v-else class="small soft">The file with audio plays the recording in Guitar Pro 8. The other one is small and opens in every program that reads .gp files.</p>
             <template #actions><button type="button" class="button primary" @click="exported = null">Done</button></template>
         </ModalDialog>
     </div>
@@ -626,6 +652,7 @@ onUnmounted(() => {
     grid-template-rows: minmax(0, 1fr);
 }
 .score {
+    container-type: size;
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -640,6 +667,10 @@ onUnmounted(() => {
     border-bottom: 1px solid #d7dbe2;
 }
 .parts button {
+    max-width: min(100%, 320px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     min-height: 36px;
     padding: 0 14px;
     border: 0;

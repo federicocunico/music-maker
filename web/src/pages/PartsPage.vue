@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, shallowRef, watch } from "vue";
-import { api, type Doubt, type Kinds, type Operation, type PartsValue, type Song } from "../api.ts";
+import { api, type Doubt, type Kinds, type Operation, type PartsValue, type SoundSong } from "../api.ts";
 import { clock, colorOf, count } from "../common.ts";
 import AnswerBar from "../components/AnswerBar.vue";
 import PlayButton from "../components/PlayButton.vue";
@@ -11,7 +11,7 @@ import { useSolo } from "../playback/solo.ts";
 import { assign, ownerIn } from "./assignment.ts";
 import { useQuestion } from "./useQuestion.ts";
 
-const props = defineProps<{ song: Song }>();
+const props = defineProps<{ song: SoundSong }>();
 const emit = defineEmits<{ answered: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);

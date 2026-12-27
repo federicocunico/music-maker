@@ -9,7 +9,7 @@ export interface Me {
     /** Null for someone not signed in. */
     name: string | null;
     admin: boolean;
-    /** How to start the studio again when it is closed; null for people elsewhere, who cannot. */
+    /** How to start the studio again when it is closed, such as "with make studio"; null for people elsewhere, who cannot. */
     again: string | null;
 }
 
@@ -26,5 +26,5 @@ export function lost(): string {
     if (me.value.remote) {
         return "The server does not answer. Check your connection; if it goes on, ask the admin.";
     }
-    return `The studio is not running. Start it again with ${me.value.again}, then reload this page.`;
+    return `The studio is not running. Start it again ${me.value.again}, then reload this page.`;
 }

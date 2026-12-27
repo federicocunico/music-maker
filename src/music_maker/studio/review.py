@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -12,7 +13,7 @@ import numpy as np
 from .. import checkpoints, quantize
 from ..checkpoints import load_grid
 from ..pipeline import MANIFEST
-from ..project import Project
+from ..project import SHEET, SOUND, Project
 from ..refine import repetition
 from ..stages import export, harmony
 from ..stages.arrange import COPY, DOUBTFUL
@@ -24,6 +25,8 @@ from ..types import PERCUSSION
 # alphaTab counts 960 ticks in a quarter note.
 SCALE = 960 // quantize.TICKS
 GENERATED = "generated"
+# Spaces of a staff. A tempo, a name, chords and high notes fit in it above a line; most of a title does not.
+AROUND = 10
 
 
 class VersionError(Exception):
@@ -39,8 +42,11 @@ def score_id(project: Project) -> str | None:
 
 
 def describe(project: Project) -> dict:
-    """Tracks, bar times, doubtful notes and detections left out of the tab."""
+    """Tracks, bar times, and what to check: doubtful notes and detections left out of the tab, or the
+    places of a sheet that were not clear."""
     score = read_json(project.stage_dir("arrange") / "score.json")
+    if not project.has_sound:
+        return describe_sheet(project, score)
     consensus = read_json(project.stage_dir("consensus") / "notes.json")
     grid = load_grid(project)
     sources = {
@@ -73,6 +79,7 @@ def describe(project: Project) -> dict:
     answer = checkpoints.load(project, "parts").value
     recorded = heard_on(answer["parts"], answer["operations"])
     return {
+        "source": SOUND,
         "score": score_id(project),
         "title": score["title"],
         "beatsPerBar": score["beats_per_bar"],
@@ -97,6 +104,99 @@ def describe(project: Project) -> dict:
         "rejected": [],
         "techniques": techniques(project, score, rejected(project)),
     }
+
+
+def describe_sheet(project: Project, score: dict) -> dict:
+    """The same for a sheet, where nothing was heard: doubts with their reason, and where each bar is printed."""
+    report = read_json(project.stage_dir("arrange") / "report.json")
+    staves = read_json(project.stage_dir("staves") / "staves.json")
+    tracks = checkpoints.load(project, "tracks").value["tracks"]
+    systems = with_surroundings(staves)
+    heights = [track_heights(system, tracks) for system in systems]
+    return {
+        "source": SHEET,
+        "score": score_id(project),
+        "title": score["title"],
+        "beatsPerBar": score["beats_per_bar"],
+        "barTimes": score["bar_times"],
+        "times": score["times"],
+        "passes": 0,
+        "tracks": [
+            {**{k: t[k] for k in ("id", "kind", "name", "percussion", "strings")}, "stem": None}
+            for t in score["tracks"]
+        ],
+        "marks": [],
+        "candidates": [],
+        "suggestions": [],
+        "rejected": [],
+        "techniques": [],
+        "doubts": [
+            {
+                **{k: d.get(k) for k in ("id", "track", "bar", "reason", "text")},
+                "tick": round(d["start"] * SCALE) if "start" in d else None,  # None: the whole bar
+            }
+            for d in report["doubts"]
+        ],
+        "repeats": report["repeats"],
+        "assumed": report["assumed"],
+        "pages": staves["pages"],
+        "places": [
+            {
+                **{k: systems[b["system"]][k] for k in ("page", "top", "bottom")},
+                "x0": b["x0"],
+                "x1": b["x1"],
+                "number": b["number"],
+                "tracks": heights[b["system"]],
+            }
+            for b in staves["bars"]
+        ],
+    }
+
+
+def with_surroundings(staves: dict) -> list[dict]:
+    """The systems with what is written around their staves, such as stems, high and low notes, names and
+    tempos: each up to half way to the next one on its page."""
+    systems = staves["systems"]
+    seen = []
+    for system in systems:
+        spaces = [b - a for staff in system["staves"].values() for a, b in pairwise(staff["lines"])]
+        most = AROUND * min(spaces, default=0)
+        beside = [s for s in systems if s["page"] == system["page"]]
+        over = max((s["bottom"] for s in beside if s["bottom"] <= system["top"]), default=0)
+        under = min((s["top"] for s in beside if s["top"] >= system["bottom"]), default=None)
+        end = staves["pages"][system["page"] - 1]["height"]
+        room_over = (system["top"] - over) / (2 if over else 1)
+        room_under = end - system["bottom"] if under is None else (under - system["bottom"]) / 2
+        top, bottom = system["top"] - min(most, room_over), system["bottom"] + min(most, room_under)
+        seen.append({**system, "top": round(top, 2), "bottom": round(bottom, 2)})
+    return seen
+
+
+def sheet_question(project: Project, proposal: dict) -> dict:
+    """What the page of the tracks question shows of the sheet: the line that has them all, and the lines
+    whose staves are a guess."""
+    systems = with_surroundings(read_json(project.stage_dir("staves") / "staves.json"))
+    keys = ("page", "top", "bottom", "first", "bars")
+    picture = proposal["picture"]
+    if picture:
+        # It has some room around it already, so it holds its line and no other.
+        middle = (picture["top"] + picture["bottom"]) / 2
+        for line in systems:
+            if line["page"] == picture["page"] and line["top"] < middle < line["bottom"]:
+                picture = {**picture, "top": line["top"], "bottom": line["bottom"]}
+    return {
+        "proposal": {**proposal, "picture": picture},
+        "systems": [{k: systems[n][k] for k in keys} for n in proposal["unsure"]],
+    }
+
+
+def track_heights(system: dict, tracks: list[dict]) -> dict[str, list[float]]:
+    """The first and the last line of each track in a system. A track that is hidden there is missing."""
+    lines = {
+        t["id"]: [y for s in t["staves"] if s in system["staves"] for y in system["staves"][s]["lines"]]
+        for t in tracks
+    }
+    return {track: [min(ys), max(ys)] for track, ys in lines.items() if ys}
 
 
 def heard(source: dict) -> list[str]:
@@ -178,22 +278,38 @@ def versions(project: Project) -> list[dict]:
             {
                 "id": file.stem,
                 "created": data["created"],
-                "open": len(data["review"]["marks"]),
+                "open": open_in(data["review"]),
                 "outdated": data["score"] != current,
             }
         )
     found.sort(key=lambda v: -int(v["id"]))
-    if current and (project.stage_dir("export") / "song-no-audio.gp").exists():
+    if current and generated_tab(project).exists():
         found.insert(0, {"id": GENERATED, "created": None, "open": None, "outdated": False})
     return found
 
 
+def still_open(project: Project) -> int | None:
+    """The places to check in the version that the tab opens with; None when nobody changed what was written."""
+    current = score_id(project)
+    saved = [f for f in edits_dir(project).glob("*.json") if f.stem.isdigit()]
+    for file in sorted(saved, key=lambda f: -int(f.stem)):
+        data = read_json(file)
+        if data["score"] == current:
+            return open_in(data["review"])
+    return None
+
+
+def open_in(found: dict) -> int:
+    return len(found["marks"]) + len(found.get("doubts", []))
+
+
+def generated_tab(project: Project) -> Path:
+    """The tab without a recording inside, which a sheet has only."""
+    return project.stage_dir("export") / ("song-no-audio.gp" if project.has_sound else "song.gp")
+
+
 def version_file(project: Project, version: str) -> Path:
-    file = (
-        project.stage_dir("export") / "song-no-audio.gp"
-        if version == GENERATED
-        else edits_dir(project) / f"{version}.gp"
-    )
+    file = generated_tab(project) if version == GENERATED else edits_dir(project) / f"{version}.gp"
     if (version != GENERATED and not version.isdigit()) or not file.exists():
         raise VersionError("This version does not exist.")
     return file
@@ -276,12 +392,20 @@ def remember_rejected(project: Project, names: list[str]) -> None:
 
 
 def export_version(project: Project, version: str) -> list[Path]:
-    """Write the version as Guitar Pro, with and without the recording, and MIDI."""
+    """Write the version as Guitar Pro, with and without the recording if the song has one, and MIDI."""
     source = version_file(project, version)
     if version == GENERATED:
         return export.publish(project)
+    export.check_unpacked(source)
     folder = edits_dir(project) / ".export"
     folder.mkdir(exist_ok=True)
+    label = f" (edit {version})"
+    if not project.has_sound:
+        (folder / "song.gp").write_bytes(source.read_bytes())
+        # The page writes the file with alphaTab, as the export step does.
+        export.write_as_guitar_pro(folder / "song.gp")
+        export.write_midi(export.read_gp(source), folder / "song.mid")
+        return export.publish(project, folder, label)
     results = [folder / name for name in export.FILES]
     with_audio, without_audio, midi = results
     audio = export.embedded_audio(project, folder)
@@ -290,4 +414,4 @@ def export_version(project: Project, version: str) -> list[Path]:
     export.write_midi(export.read_gp(source), midi)
     if harmony.wanted(project):
         harmony.add_to_version(project, [with_audio, without_audio])
-    return export.publish(project, folder, f" (edit {version})")
+    return export.publish(project, folder, label)

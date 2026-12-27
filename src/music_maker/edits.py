@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import math
 
 import numpy as np
 
 from .grid import Grid
 from .stages.lineup import entry
 from .stages.rhythm import scale_tempo
+from .stages.sheet import usual_tuning
 from .types import KINDS, REPEATABLE, TUNINGS
 
 
@@ -39,6 +41,16 @@ HELP = {
         ("rename winds Horns", "change a track name"),
         ("tuning bass bass-5-string", "or open strings as MIDI pitches: tuning bass 23,28,33,38,43"),
     ],
+    "tracks": [
+        ("tempo 120", "quarter notes a minute"),
+        ("rename t1 Lead guitar", "change a track name"),
+        ("kind t1 piano", "what plays it"),
+        ("tuning t1 guitar-drop-d", "or open strings as MIDI pitches: tuning t1 38,45,50,55,59,64"),
+        ("capo t1 2", "fret of the capo, 0 for none"),
+        ("join t1 t2", "one track of both, as the two staves of a piano"),
+        ("split t1", "one track for each of its staves"),
+        ("remove t2", "leave a track out"),
+    ],
 }
 
 
@@ -52,6 +64,8 @@ def edit(checkpoint: str, value: dict, command: str, proposal: dict, grid: Grid 
         return edit_lineup(value, command.strip())
     if checkpoint == "rhythm":
         return edit_rhythm(value, words)
+    if checkpoint == "tracks":
+        return edit_tracks(value, words, proposal)
     return edit_parts(value, words, proposal, grid)
 
 
@@ -96,9 +110,12 @@ def edit_lineup(value: dict, command: str) -> dict:
 
 def number(text: str) -> float:
     try:
-        return float(text.replace(",", "."))
+        found = float(text.replace(",", "."))
     except ValueError:
-        raise EditError(f"{text!r} is not a number.") from None
+        found = math.nan
+    if not math.isfinite(found):  # as "1e999", which Python takes for a number without end
+        raise EditError(f"{text[:20]!r} is not a number.")
+    return found
 
 
 def edit_rhythm(value: dict, words: list[str]) -> dict:
@@ -192,3 +209,81 @@ def edit_parts(value: dict, words: list[str], proposal: dict, grid: Grid | None)
         case _:
             raise EditError("Use: " + ", ".join(command for command, _ in HELP["parts"]) + ".")
     return value
+
+
+def edit_tracks(value: dict, words: list[str], proposal: dict) -> dict:
+    """The tracks of a sheet. What does not go together, as three staves in one track, is refused by the
+    check that follows every edit."""
+    tracks = {t["id"]: t for t in value["tracks"]}
+    sheet = {s["id"]: s for s in proposal["staves"]}
+
+    def track(name: str) -> dict:
+        if name not in tracks:
+            raise EditError(f"There is no track {name!r}. Tracks: {', '.join(tracks)}.")
+        return tracks[name]
+
+    match words:
+        case ["tempo", tempo]:
+            value["tempo"] = number(tempo)
+        case ["rename", name, *title] if title:
+            track(name)["name"] = " ".join(title)
+        case ["kind", name, kind]:
+            if kind not in KINDS:
+                raise EditError(f"Unknown instrument {kind!r}. Use one of: {', '.join(KINDS)}.")
+            if tab_of(track(name), sheet) is None and kind != track(name)["kind"]:
+                track(name)["strings"] = usual_tuning(kind)
+            track(name)["kind"] = kind
+        case ["tuning", name, tuning]:
+            track(name)["strings"] = open_strings(tuning)
+        case ["capo", name, fret]:
+            if not fret.isdecimal() or len(fret) > 3:  # Python refuses to read thousands of digits
+                raise EditError(f"{fret[:20]!r} is not a fret.")
+            track(name)["capo"] = int(fret)
+        case ["join", name, other] if name != other:
+            value["tracks"] = joined(value["tracks"], track(name), track(other), sheet)
+        case ["split", name]:
+            if len(track(name)["staves"]) < 2:
+                raise EditError(f"{name} has one staff only.")
+            value["tracks"] = split(value["tracks"], track(name), sheet)
+        case ["remove", name]:
+            value["tracks"].remove(track(name))
+        case _:
+            raise EditError("Use: " + ", ".join(command for command, _ in HELP["tracks"]) + ".")
+    return value
+
+
+def open_strings(tuning: str) -> list[int]:
+    if tuning[0].isdigit():
+        return [int(number(p)) for p in tuning.split(",")]
+    if tuning not in TUNINGS:
+        raise EditError(f"Unknown tuning {tuning!r}. Use one of: {', '.join(TUNINGS)}.")
+    return list(TUNINGS[tuning][1])
+
+
+def tab_of(track: dict, sheet: dict[str, dict]) -> dict | None:
+    return next((sheet[s] for s in track["staves"] if s in sheet and sheet[s]["kind"] == "tab"), None)
+
+
+def joined(tracks: list[dict], first: dict, second: dict, sheet: dict[str, dict]) -> list[dict]:
+    """The second track put into the first, which keeps its name and kind, with the staves as on the page."""
+    order = list(sheet)
+    if tab_of(first, sheet) is None and tab_of(second, sheet):
+        # The frets come with the tuning they are counted on.
+        first |= {"strings": second["strings"], "capo": second["capo"]}
+    first["staves"] = sorted(first["staves"] + second["staves"], key=order.index)
+    return [t for t in tracks if t is not second]
+
+
+def split(tracks: list[dict], whole: dict, sheet: dict[str, dict]) -> list[dict]:
+    """A track for each staff, in the place of the one they were in."""
+    free = (f"t{n}" for n in range(1, 1000) if f"t{n}" not in {t["id"] for t in tracks})
+    pieces = []
+    for n, staff in enumerate(whole["staves"], 1):
+        piece = {**whole, "staves": [staff]}
+        if n > 1:
+            piece |= {"id": next(free), "name": f"{whole['name']} {n}"}
+        if tab_of(piece, sheet) is None:
+            piece["strings"] = usual_tuning(whole["kind"])
+        pieces.append(piece)
+    at = tracks.index(whole)
+    return [*tracks[:at], *pieces, *tracks[at + 1 :]]

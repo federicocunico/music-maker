@@ -5,7 +5,7 @@ import { playerKey } from "../playback/key.ts";
 import type { Player } from "../playback/player.ts";
 import ListenPage from "./ListenPage.vue";
 
-vi.mock("../api.ts", () => ({ api: { computer: vi.fn(async () => ({ device: "mps", suggested: { model: "muscriptor", why: "Large fits." } })), run: vi.fn(async () => ({})), peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn(), exportUrl: (_: string, file: string) => `/exports/${file}` } }));
+vi.mock("../api.ts", () => ({ api: { computer: vi.fn(async () => ({ device: "mps", suggested: { model: "muscriptor", why: "Large fits." } })), run: vi.fn(async () => ({})), peaks: vi.fn(async () => [0.1, 0.2]), prepareDownload: vi.fn(), exportUrl: (_: string, file: string) => `/exports/${file}`, sheetUrl: (_: string, page: number) => `/sheet/${page}` } }));
 
 const song = {
     id: "tune",
@@ -71,6 +71,21 @@ test("tabs exported before are offered while the song has none to open", async (
     page.mount(box.lastElementChild!);
     expect(box.querySelector(".files a")!.getAttribute("href")).toBe("/exports/Tune.gp");
     expect(box.querySelector("[role=alert]")!.textContent).toBe("The disk is full.");
+});
+
+test("a sheet shows its pages, and nothing of a recording or a model", async () => {
+    page.unmount();
+    vi.clearAllMocks();
+    const stages = [{ name: "pages", title: "Reading the pages", done: true, seconds: 1 }, { name: "staves", title: "Finding staves and tracks", done: true, seconds: 1 }, { name: "notes", title: "Reading the notes", done: false }];
+    page = createApp(ListenPage, { song: { ...song, source: "sheet", pages: 2, duration: null, stems: [], stages, waiting: "tracks", job: { state: "waiting", seconds: {} } } });
+    page.provide(playerKey, shallowRef(player as unknown as Player));
+    page.mount(box.lastElementChild!);
+    await nextTick();
+    expect([...box.querySelectorAll("img")].map((i) => [i.getAttribute("src"), i.alt])).toEqual([["/sheet/1", "Page 1"], ["/sheet/2", "Page 2"]]);
+    expect(box.querySelector(".strip")).toBeNull();
+    expect(box.textContent).not.toMatch(/model|MuScriptor|instrument|Download/);
+    expect(api.computer).not.toHaveBeenCalled();
+    expect(api.peaks).not.toHaveBeenCalled();
 });
 
 const button = (name: string) => [...box.querySelectorAll("button")].find((b) => b.textContent!.trim() === name)!;

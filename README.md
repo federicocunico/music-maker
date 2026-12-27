@@ -1,8 +1,13 @@
 # music-maker
 
-Turns a recording into an editable, multi-track Guitar Pro tab, on your own computer. It separates the instruments, transcribes each one several times, keeps the notes that agree, and asks you about what it is unsure of. The exported `.gp` file contains the original recording, in sync with the tab; a second one leaves the recording out.
+Makes an editable, multi-track Guitar Pro tab on your own computer, in two ways:
 
-Expect a good draft, not a finished score: some notes will be wrong or missing, and you will want to correct it in Guitar Pro.
+- **GP from Sound** hears the notes in a recording.
+- **GP from Sheet** reads them from a PDF of sheet music or of a tab: see [From a sheet](#from-a-sheet).
+
+From a recording, it separates the instruments, transcribes each one several times, keeps the notes that agree, and asks you about what it is unsure of. The exported `.gp` file contains the original recording, in sync with the tab; a second one leaves the recording out.
+
+Expect a good draft of a recording, not a finished score: some notes will be wrong or missing, and you will want to correct it in Guitar Pro.
 
 ## What you need
 
@@ -75,6 +80,33 @@ On the home page, under *Experimental features*, this splits the guitar track in
 ### Add a harmony track (experimental)
 
 Also under *Experimental features*, this adds a *Harmony* track after the other tracks of both tabs, with the name, diagram and fingering of each chord. When it is on, choose the shapes: *Jazz grips* (the default) or *Open and barre chords*. It is off unless you turn it on, and it is saved with the song. For a song already made, turning it on or off or changing the shapes runs only this step, which takes seconds, and saved versions are kept. The editor shows the tab without it, and an edited version you export gets its own chords. How the chords are found, and how often they are right, is under [The chords of a tab](#the-chords-of-a-tab-experimental).
+
+## From a sheet
+
+On the home page choose **GP from Sheet** and drop a PDF, or a PNG or JPEG. In the terminal:
+
+```
+make run SONG="path/to/sheet.pdf"
+```
+
+Several pictures are the pages of one sheet, in the order of their names. Drop them together, or run `uv run music-maker run "page 1.png" "page 2.png"`.
+
+It needs no model to download, no sign-in, no graphics card and no ffmpeg. A PDF with strokes takes a few seconds, a picture about 5 to 10 seconds a page. No note is guessed by a model: the signs are compared with those of the usual music fonts, and fixed rules turn them into notes, so the same sheet always gives the same tab.
+
+**What it reads.** A clean PDF exported from a notation program: standard notation, a tab, or both, one track or more, for guitar, bass, piano, drums and other instruments. To export one:
+
+- **Guitar Pro**: *File*, *Export*, *PDF*. Show standard notation and tablature together if you can: the notation gives the lengths, the tab the strings and frets, and each checks the other.
+- **MuseScore**: *File*, *Export*, format *PDF*.
+
+**Pictures.** A PDF whose pages are pictures, a PNG or a JPEG is read too, also a cutting with a few lines of a sheet, and one long picture of many lines. A PDF with strokes is better when you can get one: what is printed is then known, not recognised. A picture must be a clean export too, with at least 8 pixels between two lines of a staff, better 14, which is 200 dots per inch in print. More than 300 dots per inch only takes longer. A smaller, tilted, shaded or pale one is refused, and so is light print on a dark background; the message says why. A small or blurred one is read, and you are told that signs may be missing: do not make a small picture larger, export it again. A staff that the edge of a cutting goes through is left out, and that is said. The words of a picture (title, tempo, tunings) are read by a small model that comes with the program. No model decides a note.
+
+**What it does not read.** Scans, photographs and handwriting. Lyrics, chord names, fingerings and dynamics are left out.
+
+**It stops once**, to show the tracks that it found: their names, instruments, tunings and the tempo. What is not printed is said, for instance *No tempo is printed, so 120 was taken*. Then it writes the tab, with bars, time changes, repeats, sections, voices and playing signs. There is one `.gp`, without audio, and a MIDI file.
+
+**What it is unsure of is marked.** A bar that does not add up, a note where staff and tab disagree or a sign it does not know is a place to check. The Tab screen goes from one to the next and shows the same bar on the sheet above the tab.
+
+A tab without stems or notation above it does not say how long the notes are. Their lengths are then estimated from the distance between the numbers, and every bar is marked.
 
 ## On a Mac
 
@@ -154,6 +186,8 @@ Good to know:
 - If the black window says that something went wrong, start Music Maker again: most problems are an interrupted connection, and finished files are kept.
 
 ## The studio
+
+This is the way of a recording. [A sheet](#from-a-sheet) has three steps: **Reading**, **Tracks** and **Tab**.
 
 ![The tab screen: volumes of the recording and of the tab, the guitar tab with doubtful notes ringed, and one question about a note](docs/studio.png)
 
@@ -243,6 +277,8 @@ The program stops three times. Press Enter to accept, or type a change:
 | **lineup**: which instruments play | `+trumpet`, `-piano`, `winds=sax` |
 | **rhythm**: tempo and bar lines | `half`, `double`, `bpm 98`, `meter 3`, `shift 1` |
 | **parts**: who plays which notes, tunings | `answer 1 winds`, `move guitar winds 10-14`, `merge winds guitar`, `tuning bass bass-5-string` |
+
+[A sheet](#from-a-sheet) takes the place of the file too: `make run SONG="path/to/sheet.pdf"`. Then the program stops once, for its **tracks**: `tempo 98`, `tuning t1 guitar-drop-d`, `capo t1 2`, `kind t2 piano`, `join t1 t2`, `split t1`, `remove t2`.
 
 Each question names the audio files to listen to; they are in the song's folder in `workspace/`. `q` stops, and the next run continues from the same question.
 
@@ -335,6 +371,8 @@ A note is right when its pitch is right and it starts within 50 ms of the real o
 
 ## Limits
 
+Of a sheet, see [From a sheet](#from-a-sheet). Of a recording:
+
 - A second guitar is not found by itself: add it to the lineup. Its notes are divided from the first one's only when the two sit clearly apart between left and right, and on the real songs tried so far that was never clear enough. Otherwise all the notes stay in one part, and the Parts screen lets you move, swap or merge bars. Several wind instruments are one part unless you name them.
 - Bends, slides, hammer-ons, pull-offs, vibrato and palm mutes are suggested in the Check panel and written only when you accept them. They were measured on synthetic strings, which are easier than real ones.
 - Strings and frets are a playable suggestion, not necessarily the ones used in the recording. When a chord cannot be played by one hand, the notes that do not fit are left out, octaves first.
@@ -347,4 +385,4 @@ A note is right when its pitch is right and it starts within 50 ms of the real o
 
 The code of this project is open source, under the [MIT licence](LICENSE). That covers neither the models nor the packages it downloads.
 
-The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. ffmpeg is downloaded from who builds it, [Martin Riedl](https://ffmpeg.martin-riedl.de) for Mac and Linux and [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) for Windows, under the [GPL](https://www.gnu.org/licenses/gpl-3.0.html); its source is at [ffmpeg.org](https://ffmpeg.org/download.html), and it is not part of this repository. The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).
+The models are downloaded from their authors and keep their own terms. MuScriptor's weights are for **non-commercial use only**, and some of the others do not state a licence, so use this project for personal and research purposes. Songs, results and models stay on your computer and out of git. ffmpeg is downloaded from who builds it, [Martin Riedl](https://ffmpeg.martin-riedl.de) for Mac and Linux and [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) for Windows, under the [GPL](https://www.gnu.org/licenses/gpl-3.0.html); its source is at [ffmpeg.org](https://ffmpeg.org/download.html), and it is not part of this repository. Sheets are read with [pdfplumber](https://github.com/jsvine/pdfplumber), under the MIT licence, and [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), under Apache 2.0 or BSD 3-Clause. The words of a picture are read with the model in [RapidOCR](https://github.com/RapidAI/RapidOCR), under Apache 2.0, made by [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), also under Apache 2.0. The shapes of the signs in `src/music_maker/sheet/symbols.json` and `picture/outlines.json` were drawn from the fonts Bravura, Gootville, Leipzig, Leland and Petaluma, under the [SIL Open Font License](src/music_maker/sheet/OFL.txt), and those of the figures of a tab from the fonts of Foxit in PDFium, DejaVu, Roboto and STIX, under [their own open licences](src/music_maker/sheet/picture/LETTERS.txt). The studio contains code from its-mytabs; see [web/THIRD_PARTY.md](web/THIRD_PARTY.md).

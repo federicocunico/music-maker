@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..audio import read_audio, write_audio
-from ..project import Project
+from ..project import Project, shortened
 from ..stems import STEMS
 from ..storage import remove_tree
 from . import songs
@@ -42,7 +42,7 @@ def make(
     if unknown := set(stems) - STEMS.keys():
         raise Failed(f"There is no instrument called {', '.join(sorted(unknown))}.")
     stems = [name for name in STEMS if name in stems]  # in the order of the screen
-    title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", project.info["title"])[:100]
+    title = shortened(re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", project.info["title"])[:100], 140)
     sources = [songs.audio_file(project, name) for name in stems]
     seconds = project.info["duration"]
     for name, source in zip(stems, sources, strict=True):

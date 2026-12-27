@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, NonNegativeInt
 from starlette.background import BackgroundTask
 
 from .. import checkpoints, doctor, settings, song, stems, suggest, timing, youtube
@@ -33,16 +33,20 @@ from ..project import (
     InUse,
     Project,
     file_name,
+    import_sheet,
     import_song,
+    is_picture_file,
+    is_sheet_file,
     list_projects,
     remove_deleted,
+    supported,
 )
 from ..refine import retry
 from ..stages.export import ExportFailed
 from ..stages.lineup import NAMES
-from ..storage import remove_tree
+from ..storage import fingerprint, remove_tree
 from ..types import KINDS, TUNINGS
-from . import bundle, computer, listening, review, songs
+from . import bundle, computer, listening, review, songs, strip
 from .account_routes import about, account_routes
 from .accounts import Refused
 from .admin_routes import admin_routes
@@ -54,7 +58,10 @@ WORKER = (sys.executable, "-m", "music_maker.studio.worker")
 PAGES = REPO / "web" / "dist"
 PAGES_OPEN = 6  # pages of one user that may listen for changes
 BARS_AGAIN = 2  # requests to transcribe bars again that one user may have open
-Seconds = Annotated[float, Query(allow_inf_nan=False)]
+SHEET_PAGES = 100  # of a sheet that comes from elsewhere
+MOST_PICTURES = 500  # sent together as one sheet
+NO_PAGE = "This song has no such page."
+Finite = Annotated[float, Query(allow_inf_nan=False)]
 FETCH_WITHIN = 15 * 60  # seconds a prepared download is kept
 UNEXPECTED = "Something went wrong. The admin can read the details."
 log = logging.getLogger(__name__)
@@ -125,6 +132,22 @@ class Listener:
         self.wake.clear()
         songs, self.songs = self.songs, set()
         return songs
+
+
+async def receive(request: Request, files: Sequence[Path], sizes: Sequence[int] | None) -> None:
+    """Write the body into these files: so many bytes into each, or everything into the only one."""
+    body, rest = request.stream(), b""
+    for number, file in enumerate(files):
+        file.parent.mkdir(parents=True)
+        left = sizes[number] if sizes else sys.maxsize
+        with file.open("wb") as f:
+            while left:
+                if not rest and (rest := await anext(body, None)) is None:
+                    if sizes:
+                        raise HTTPException(400, "The pictures did not arrive whole. Add them again.")
+                    return
+                f.write(rest[:left])
+                rest, left = rest[left:], left - min(left, len(rest))
 
 
 def answer_in_lines(
@@ -210,6 +233,8 @@ def create_app(
     app.add_middleware(Guard, workspace=workspace, server=server)
 
     def refused(request: Request, error: Exception) -> JSONResponse:
+        if error.__cause__:  # what the message leaves out, because it says nothing to a user
+            log.warning("%s", error, exc_info=error)
         said = without_folders(str(error)) if is_remote(request) else str(error)
         return JSONResponse({"detail": said}, status_code=getattr(error, "status", 422))
 
@@ -222,6 +247,7 @@ def create_app(
         references.ReferenceProblem,
         retry.RetryProblem,
         settings.SettingsError,
+        strip.NotDrawn,
         Refused,
     ):
         app.add_exception_handler(kind, refused)
@@ -235,6 +261,14 @@ def create_app(
         return Project(who.library / name)
 
     Song = Annotated[Project, Depends(open_song)]
+
+    def open_recording(project: Song) -> Project:
+        if not project.has_sound:
+            raise HTTPException(409, "This song was made from a sheet, so it has no recording.")
+        return project
+
+    # For what is heard, or measured against what is heard.
+    Recording = Annotated[Project, Depends(open_recording)]
 
     def show(project: Project, who: Viewer, turns: dict[Job, Turn] | None = None) -> dict:
         found, job = songs.summary(project, queue, turns), queue.of(project)
@@ -291,7 +325,8 @@ def create_app(
         return about(request, server)
 
     def question(project: Project, checkpoint: str) -> checkpoints.Question:
-        found = checkpoints.load(project, checkpoint) if checkpoint in song.CHECKPOINTS else None
+        asks = checkpoint in song.checkpoints_of(project)
+        found = checkpoints.load(project, checkpoint) if asks else None
         if found is None:
             raise HTTPException(404, "This question has not been reached yet.")
         return found
@@ -337,23 +372,34 @@ def create_app(
         }
 
     @app.post("/api/songs", dependencies=[Space])
-    async def add_song(request: Request, who: Who, filename: str) -> dict:
-        """The body is the file itself. Its name only gives the title."""
-        name = file_name(filename)
-        if Path(name).suffix.lower() not in AUDIO_SUFFIXES:
-            raise ImportFailed(
-                f"{name} is not a supported recording. Use {', '.join(sorted(AUDIO_SUFFIXES))}."
-            )
+    async def add_song(
+        request: Request,
+        who: Who,
+        filename: Annotated[list[str], Query(min_length=1, max_length=MOST_PICTURES)],
+        size: Annotated[list[NonNegativeInt] | None, Query()] = None,
+    ) -> dict:
+        """The body is the file itself, a recording or a sheet. Its name says which, and gives the title.
+
+        The pictures of one sheet come one after the other, each with its ``filename`` and its ``size``.
+        """
+        names = [file_name(name) for name in filename]
+        sheet = is_sheet_file(names[0])
+        if not sheet and Path(names[0]).suffix.lower() not in AUDIO_SUFFIXES:
+            raise ImportFailed(f"{names[0]} is not a supported recording. Use {supported()}.")
+        if len(names) > 1 and not all(map(is_picture_file, names)):
+            raise ImportFailed("Only PNG and JPEG pictures, the pages of one sheet, are added together.")
+        if len(names) > 1 and len(size or []) != len(names):
+            raise HTTPException(422, "Each picture needs its size.")
         folder = who.library / f".upload-{uuid.uuid4().hex}"
-        folder.mkdir(parents=True)
+        # Each in a folder of its own, because two may have the same name.
+        files = [folder / str(number) / name for number, name in enumerate(names)]
         try:
-            with (folder / name).open("wb") as f:
-                async for chunk in request.stream():
-                    f.write(chunk)
+            await receive(request, files, size if len(names) > 1 else None)
             leave = await begin_long(who)
             try:
-                longest = youtube.MAX_SECONDS if who.remote else None
-                project = await asyncio.to_thread(import_song, folder / name, who.library, longest)
+                make, most = (import_sheet, SHEET_PAGES) if sheet else (import_song, youtube.MAX_SECONDS)
+                given = files if len(files) > 1 else files[0]
+                project = await asyncio.to_thread(make, given, who.library, most if who.remote else None)
             finally:
                 leave()
         finally:
@@ -397,7 +443,7 @@ def create_app(
         return answer_in_lines(lines, "song")
 
     @app.post("/api/songs/{name}/downloads", dependencies=[Space])
-    async def prepare_download(project: Song, who: Who, body: Download) -> StreamingResponse:
+    async def prepare_download(project: Recording, who: Who, body: Download) -> StreamingResponse:
         """Makes the file: lines of JSON with the progress, then where to fetch it or why not."""
         heard = {s["id"] for s in songs.stems(project) if s["active"]}
         if not body.stems or not set(body.stems) <= heard:
@@ -444,7 +490,7 @@ def create_app(
             threading.Thread(target=remove_tree, args=(path.parent,), daemon=True).start()
 
     @app.get("/api/songs/{name}/downloads/{token}")
-    def fetch_download(project: Song, token: str) -> FileResponse:
+    def fetch_download(project: Recording, token: str) -> FileResponse:
         path = made.get(token)
         mine = path is not None and path.parent.parent == project.root.parent
         if not mine or made.pop(token, None) is None:
@@ -506,14 +552,51 @@ def create_app(
             stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
         )
 
+    # --- the sheet ---
+
+    # Before the next one, which would take "line" for a page.
+    @app.get("/api/songs/{name}/sheet/line", dependencies=[Short])
+    def first_line(request: Request, project: Song, width: int = 1400) -> Response:
+        """The first line of the sheet, for the list of songs."""
+        if project.has_sound:
+            raise HTTPException(404, NO_PAGE)
+        return picture(request, project, *songs.first_line(project), width)
+
+    @app.get("/api/songs/{name}/sheet/{page}", dependencies=[Short])
+    def sheet_strip(
+        request: Request,
+        project: Song,
+        page: int,
+        top: Finite = 0,
+        bottom: Finite | None = None,
+        width: int = 1400,
+    ) -> Response:
+        """A page of the sheet, or what is between two heights of it, in points from its top, as a PNG."""
+        if project.has_sound or not 1 <= page <= project.info["pages"]:
+            raise HTTPException(404, NO_PAGE)
+        if bottom is not None and bottom <= top:
+            raise HTTPException(422, "The strip must end below where it starts.")
+        return picture(request, project, page, top, bottom, width)
+
+    def picture(
+        request: Request, project: Project, page: int, top: float, bottom: float | None, width: int
+    ) -> Response:
+        # Kept by the browser, which asks every time whether it still may: another sheet can have the same name.
+        tag = f'"{fingerprint([project.info["sha256"], page, top, bottom, width])[:32]}"'
+        kept = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers=kept)
+        drawn = strip.draw(project.sheet, page, top, bottom, width)
+        return Response(drawn, media_type=strip.KIND, headers=kept)
+
     # --- sound ---
 
     @app.get("/api/songs/{name}/audio/{stem}")
-    def audio(request: Request, project: Song, who: Who, stem: str) -> Response:
+    def audio(request: Request, project: Recording, who: Who, stem: str) -> Response:
         return recording(request, who, songs.audio_file(project, stem), "audio/wav")
 
     @app.get("/api/songs/{name}/listen/{stem}", dependencies=[Depends(sound_work)])
-    def compressed(request: Request, project: Song, who: Who, stem: str) -> Response:
+    def compressed(request: Request, project: Recording, who: Who, stem: str) -> Response:
         """The same recording, small enough to be sent far."""
         try:
             return recording(request, who, listening.compressed(project, stem), listening.KIND)
@@ -549,7 +632,7 @@ def create_app(
         return {"deleted": project.name}
 
     @app.post("/api/songs/{name}/retry")
-    async def transcribe_again(project: Song, who: Who, body: Retry) -> StreamingResponse:
+    async def transcribe_again(project: Recording, who: Who, body: Retry) -> StreamingResponse:
         """Lines of JSON with the progress, then the notes or why not. Gives up when the page does."""
         has_tab(project)
         if songs.audio_file(project, body.source) is None:
@@ -585,7 +668,7 @@ def create_app(
         return answer_in_lines(lines, "notes", gone)
 
     @app.get("/api/songs/{name}/peaks/{stem}", dependencies=[Short])
-    def peaks(project: Song, stem: str, start: Seconds = 0, end: Seconds | None = None, points: int = 800):
+    def peaks(project: Recording, stem: str, start: Finite = 0, end: Finite | None = None, points: int = 800):
         file = songs.audio_file(project, stem)
         if file is None:
             raise HTTPException(404, "This recording does not exist.")
@@ -597,7 +680,7 @@ def create_app(
         view = {"value": value}
         if checkpoint == "rhythm":
             view["beats"] = [round(float(b), 4) for b in checkpoints.rhythm_grid(project, value).beats]
-        else:
+        elif checkpoint != "tracks":
             view["heard"] = stems.heard_on(value["parts"], value.get("operations", ()))
         if checkpoint == "parts":
             view["owners"] = songs.owners(project, value)
@@ -607,6 +690,7 @@ def create_app(
     def get_question(project: Song, checkpoint: str) -> dict:
         found = question(project, checkpoint)
         grid = checkpoints.load_grid(project) if checkpoint == "parts" else None
+        look_at = review.sheet_question(project, found.proposal) if checkpoint == "tracks" else {}
         return {
             **answer_view(project, checkpoint, found.value),
             "proposal": found.proposal,
@@ -614,6 +698,7 @@ def create_app(
             "problem": found.problem,
             "barTimes": [round(float(t), 4) for t in grid.bar_times] if grid else None,
             "notes": songs.accepted_notes(project) if checkpoint == "parts" else None,
+            **look_at,
         }
 
     @app.post("/api/songs/{name}/questions/{checkpoint}/change")
@@ -639,7 +724,8 @@ def create_app(
         steps, after = pipeline.steps(), pipeline.steps(answers)
         alone = song.goes_alone(chosen, steps)
         until, _ = pipeline.ahead(alone, after)
-        seconds = queue.times.left(way_of(chosen, None), project.info["duration"], until)
+        way = way_of(chosen, None, not project.has_sound, project.pictures)
+        seconds = queue.times.left(way, project.length, until)
         return {
             "stages": [
                 {
@@ -704,11 +790,11 @@ def create_app(
         return {"folder": None if who.remote else shown(project.exports), "files": [f.name for f in files]}
 
     @app.get("/api/songs/{name}/references")
-    def list_references(project: Song) -> list[dict]:
+    def list_references(project: Recording) -> list[dict]:
         return [references.summary(r) for r in references.references(project)]
 
     @app.post("/api/songs/{name}/references", dependencies=[Space, Short])
-    def mark_reference(project: Song, body: Mark) -> dict:
+    def mark_reference(project: Recording, body: Mark) -> dict:
         """Bars of the tab open in the studio, saved or not, kept as right."""
         made = references.mark_upload(
             project, body.gp, body.barTimes, body.kinds, body.first, body.last, body.tracks
@@ -717,7 +803,7 @@ def create_app(
 
     @app.post("/api/songs/{name}/references/import", dependencies=[Space])
     async def import_reference(
-        project: Song, who: Who, request: Request, filename: str, first_bar: int = 1
+        project: Recording, who: Who, request: Request, filename: str, first_bar: int = 1
     ) -> dict:
         """The body is a Guitar Pro file of the song."""
         folder = who.library / f".upload-{uuid.uuid4().hex}"
@@ -737,7 +823,7 @@ def create_app(
         return references.summary(made)
 
     @app.delete("/api/songs/{name}/references/{number}")
-    def remove_reference(project: Song, number: str) -> dict:
+    def remove_reference(project: Recording, number: str) -> dict:
         references.remove(project, number)
         return {"removed": number}
 

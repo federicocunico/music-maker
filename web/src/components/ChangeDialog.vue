@@ -13,6 +13,7 @@ const note = (s: Consequences["stages"][number]) => (!s.again ? "kept" : s.asks 
 <template>
     <ModalDialog :title="`Change the ${checkpoint}?`" @close="emit('close')">
         <p v-if="listens">The song is transcribed again for these instruments. This takes {{ roughly(result.seconds) }}.</p>
+        <p v-else-if="checkpoint === 'tracks'">The tab is written again. The pages are not read again, so this takes {{ roughly(result.seconds) }}.</p>
         <p v-else>The tab is written again. The recording is not transcribed again, so this takes {{ roughly(result.seconds) }}.</p>
         <ul>
             <li v-for="s in result.stages" :key="s.name" :class="{ again: s.again }">

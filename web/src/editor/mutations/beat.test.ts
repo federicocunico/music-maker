@@ -87,6 +87,46 @@ describe("serializeBeat / applyBeatData", () => {
         expect(target.notes[0].vibrato).toBe(alphaTab.model.VibratoType.Wide);
     });
 
+    it("takes along every property that alphaTab has, save those that follow from the place", async () => {
+        const { serializeBeat, applyBeatData } = await import("./beat.ts");
+        const { score } = loadTex(TEX_TWO_BARS);
+        const source = voice0(score, 0).beats[0];
+        /** Give everything plain another value, and return the names. */
+        const change = (of: object, derived: string[]) =>
+            Object.entries(of).flatMap(([key, value]) => {
+                const other = { number: Number(value) + 1, boolean: !value }[typeof value as string] ?? (value === null || value === undefined ? undefined : null);
+                if (derived.includes(key) || other === undefined || other === null) {
+                    return [];
+                }
+                (of as Record<string, unknown>)[key] = other;
+                return [key];
+            });
+        const places = ["id", "index", "displayStart", "playbackStart", "displayDuration", "playbackDuration", "graceIndex", "isEmpty"];
+        const ofBeat = change(source, [...places, "isEffectSlurOrigin", "isLetRing", "isPalmMute"]);
+        const ofNote = change(source.notes[0], [...places, "isEffectSlurOrigin", "hasEffectSlur", "isSlurDestination"]);
+        expect(ofBeat.length).toBeGreaterThan(25);
+        expect(ofNote.length).toBeGreaterThan(25);
+        source.text = "text";
+        source.lyrics = ["la", "li"];
+        source.timer = 3;
+        source.addWhammyBarPoint(new alphaTab.model.BendPoint(30, 4));
+        source.tremoloPicking = Object.assign(new alphaTab.model.TremoloPickingEffect(), { marks: 2 });
+        source.notes[0].addBendPoint(new alphaTab.model.BendPoint(60, 2));
+
+        const data = serializeBeat(source);
+        expect(JSON.parse(JSON.stringify(data))).toEqual(data);
+        const target = voice0(score, 1).beats[1];
+        applyBeatData(target, data);
+
+        const plain = (of: object, keys: string[]) => Object.fromEntries(Object.entries(of).filter(([key]) => keys.includes(key)));
+        expect(plain(target, [...ofBeat, "text", "lyrics", "timer", "whammyBarPoints", "tremoloPicking"])).toEqual(
+            plain(source, [...ofBeat, "text", "lyrics", "timer", "whammyBarPoints", "tremoloPicking"]),
+        );
+        expect(target.notes).toHaveLength(1);
+        expect(plain(target.notes[0], [...ofNote, "bendPoints"])).toEqual(plain(source.notes[0], [...ofNote, "bendPoints"]));
+        expect(target.notes[0].bendPoints).not.toBe(source.notes[0].bendPoints);
+    });
+
     it("pasting a rest clears the target's notes", async () => {
         const { serializeBeat, applyBeatData } = await import("./beat.ts");
         const { score, settings } = loadTex(`\\ts 4 4 3.3.4 r.4 r.2`);

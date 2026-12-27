@@ -6,7 +6,7 @@
 import * as alphaTab from "@coderline/alphatab";
 import { computed, ref } from "vue";
 import { keyLabelFor } from "../editor/keymap.ts";
-import { noteName, pitchOf } from "../review/notes.ts";
+import { drumsOf, noteName, pitchOf } from "../review/notes.ts";
 import type { Session } from "../review/session.ts";
 import { placeText } from "./words.ts";
 
@@ -107,11 +107,7 @@ function moveBars() {
 
 // --- parts without strings ---
 
-const pieces = computed(() =>
-    track.value.percussion
-        ? [...new Set(props.session.score.tracks[props.session.state.track].percussionArticulations.map((a) => a.outputMidiNumber))].map((p) => ({ pitch: p, name: noteName(p, true) }))
-        : [],
-);
+const drums = computed(() => drumsOf(props.session.score.tracks[props.session.state.track]));
 const added = ref(60);
 const pitches = Array.from({ length: 61 }, (_, i) => 36 + i);
 </script>
@@ -148,8 +144,14 @@ const pitches = Array.from({ length: 61 }, (_, i) => 36 + i);
         <section v-else-if="track.percussion">
             <h3>Add to this beat</h3>
             <div class="row">
-                <button v-for="p in pieces" :key="p.pitch" type="button" class="chip" @click="session.addPitch(p.pitch)">{{ p.name }}</button>
+                <button v-for="p in drums.kit" :key="p" type="button" class="chip" @click="session.addPitch(p)">{{ noteName(p, true) }}</button>
             </div>
+            <details v-if="drums.more.length">
+                <summary>More sounds</summary>
+                <div class="row">
+                    <button v-for="p in drums.more" :key="p" type="button" class="chip" @click="session.addPitch(p)">{{ noteName(p, true) }}</button>
+                </div>
+            </details>
         </section>
         <section v-else>
             <h3>Pitch</h3>
@@ -190,7 +192,7 @@ const pitches = Array.from({ length: 61 }, (_, i) => 36 + i);
             <div class="row">
                 <button type="button" class="chip" @click="emit('command', 'tracksDialog')">Parts and tunings…</button>
                 <button type="button" class="chip" @click="emit('command', 'help')">Keyboard…</button>
-                <button type="button" class="chip" @click="emit('command', 'referenceDialog')">Notes known to be right…</button>
+                <button v-if="!session.sheet" type="button" class="chip" @click="emit('command', 'referenceDialog')">Notes known to be right…</button>
             </div>
         </section>
     </div>
@@ -234,6 +236,17 @@ h3 {
 }
 .warn {
     color: var(--doubt);
+}
+details {
+    margin-top: 10px;
+}
+summary {
+    font-size: 13px;
+    color: var(--link);
+    cursor: pointer;
+}
+summary + .row {
+    margin-top: 8px;
 }
 section > p + .row,
 section > .row + p {

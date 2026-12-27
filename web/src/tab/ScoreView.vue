@@ -6,6 +6,7 @@
 import * as alphaTab from "@coderline/alphatab";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { caretYOnLines } from "../editor/caret-geometry.ts";
+import type { SheetDoubt } from "../api.ts";
 import { type Beat, type Note, type Score, staffOf } from "../review/notes.ts";
 import type { Session } from "../review/session.ts";
 
@@ -75,17 +76,30 @@ function noteBox(note: Note): Box | null {
     return head ? { x: head.x - 4, y: head.y - 2, w: head.w + 8, h: head.h + 4 } : null;
 }
 
+/** Where a doubt about a sheet is: its beat, or the whole bar. */
+function doubtBox({ bar, tick }: SheetDoubt): Box | null {
+    const places = lookup()?.findMasterBarByIndex(bar);
+    const there = tick !== null && places?.bars.flatMap((b) => b.beats).find((b) => Math.abs(b.beat.playbackStart - tick) < 2);
+    if (!there) {
+        return places?.realBounds ?? null;
+    }
+    const { y, h } = places!.lineAlignedBounds;
+    return { x: there.onNotesX - 13, y: y - 14, w: 26, h: h + 28 };
+}
+
 const marks = computed(() => {
     void drawn.value;
     const { session } = props;
     if (!session || !lookup()) {
         return [];
     }
-    return session.marksHere().flatMap((mark) => {
+    const { selected } = session.state;
+    const notes = session.marksHere().map((mark) => {
         const note = session.noteOf(mark);
-        const box = note && noteBox(note);
-        return box ? [{ id: mark.id, box, selected: mark.id === session.state.selected }] : [];
+        return { id: mark.id, box: note && noteBox(note), whole: false };
     });
+    const places = session.doubtsHere().map((doubt) => ({ id: doubt.id, box: doubtBox(doubt), whole: doubt.tick === null }));
+    return [...notes, ...places].flatMap(({ id, box, whole }) => (box ? [{ id, box, whole, selected: id === selected }] : []));
 });
 
 /** Bars of the range, one box per line of the page. */
@@ -138,7 +152,14 @@ const track = computed(() => {
         if (!b) {
             return null;
         }
-        const stops = (b.bars[0]?.beats ?? []).map((x) => [x.beat.playbackStart, x.onNotesX] as const);
+        // Of every voice and staff, in time: each moment once, and never back towards the left.
+        const stops: (readonly [number, number])[] = [];
+        for (const { beat, onNotesX } of b.bars.flatMap((x) => x.beats).sort((x, y) => x.beat.playbackStart - y.beat.playbackStart)) {
+            const last = stops[stops.length - 1];
+            if (!last || (beat.playbackStart > last[0] && onNotesX > last[1])) {
+                stops.push([beat.playbackStart, onNotesX]);
+            }
+        }
         const end = bar.masterBar.calculateDuration();
         return { box: b.realBounds, stops: [...(stops.length ? stops : [[0, b.realBounds.x] as const]), [end, b.realBounds.x + b.realBounds.w] as const] };
     });
@@ -188,10 +209,24 @@ function click(e: MouseEvent): void {
     }
     const at = sheet.value.getBoundingClientRect();
     const [x, y] = [e.clientX - at.x, e.clientY - at.y];
-    const beat = places.getBeatAtPos(x, y);
-    if (!beat) {
+    const near = places.getBeatAtPos(x, y);
+    if (!near) {
         return;
     }
+    // Voices and staves that are only read here can be clicked too: the page then says why nothing changes them.
+    const beats = places.findBeat(near)!.barBounds.masterBarBounds.bars.flatMap((bar) => bar.beats);
+    const hit = (first: boolean, around: number) =>
+        beats.find(
+            (b) =>
+                (b.beat === session.inFirstVoice(b.beat)) === first &&
+                b.notes?.some(({ noteHeadBounds: head }) => Math.abs(x - head.x - head.w / 2) < head.w / 2 + around && Math.abs(y - head.y - head.h / 2) < head.h / 2 + around),
+        );
+    const read = !hit(true, 0) && hit(false, 5);
+    if (read) {
+        emit("pick", read.beat, null, undefined, e.shiftKey);
+        return;
+    }
+    const beat = session.inFirstVoice(near);
     const strings = beat.voice.bar.staff.tuning.length;
     const lines = places.findBeat(beat)?.barBounds.masterBarBounds.lineAlignedBounds;
     let note = places.getNoteAtPos(beat, x, y);
@@ -214,7 +249,7 @@ function click(e: MouseEvent): void {
         <div ref="sheet" class="sheet" @click="click" @mousedown.shift.prevent>
             <div class="layer">
                 <div v-for="b in bands" :key="b.y" class="band" :style="style(b)" />
-                <div v-for="m in marks" :key="m.id" class="doubt" :class="{ selected: m.selected }" :style="style(m.box)" />
+                <div v-for="m in marks" :key="m.id" class="doubt" :class="{ selected: m.selected, whole: m.whole }" :style="style(m.box)" />
             </div>
             <div ref="target" class="notes" />
             <div class="layer">
@@ -227,6 +262,7 @@ function click(e: MouseEvent): void {
 
 <style scoped>
 .paper {
+    position: relative; /* the places of what is in it are counted from here, to scroll to them */
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -261,6 +297,10 @@ function click(e: MouseEvent): void {
     background: #fff3bf;
     border: 1.5px dashed #7a4b00;
     border-radius: 8px;
+}
+/* A whole bar has notes to be read inside it. */
+.doubt.whole {
+    background: rgba(255, 243, 191, 0.5);
 }
 .doubt.selected {
     border: 2.5px solid var(--primary);

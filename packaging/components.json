@@ -37,6 +37,20 @@
       "notice": "app/web/dist/font/Bravura-OFL.txt"
     },
     {
+      "name": "Shapes of signs from Bravura, Gootville, Leipzig, Leland and Petaluma",
+      "licence": "OFL-1.1",
+      "source": "https://github.com/steinbergmedia/bravura, and the others named in the file",
+      "files": ["app/src/music_maker/sheet/symbols.json", "app/src/music_maker/sheet/picture/outlines.json"],
+      "notice": "app/src/music_maker/sheet/OFL.txt"
+    },
+    {
+      "name": "Shapes of figures and letters from the fonts of Foxit in PDFium, DejaVu, Roboto and STIX",
+      "licence": "BSD-3-Clause, Bitstream-Vera, Apache-2.0 and OFL-1.1, each font its own",
+      "source": "https://pdfium.googlesource.com/pdfium, and the others named in the file",
+      "files": ["app/src/music_maker/sheet/picture/outlines.json"],
+      "notice": "app/src/music_maker/sheet/picture/LETTERS.txt"
+    },
+    {
       "name": "SONiVOX sound bank",
       "licence": "Apache-2.0",
       "source": "https://github.com/pedrolcl/sonivox",

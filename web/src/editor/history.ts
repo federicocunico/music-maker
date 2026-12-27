@@ -66,6 +66,11 @@ export class SnapshotHistory {
         }
     }
 
+    /** Studio change: go back to the most recent checkpoint, as if what came after it had never been. */
+    takeBack(settings: Settings): Score {
+        return this.bringBack(this.undoStack.pop()!, settings);
+    }
+
     undo(current: Score, settings: Settings): Score | null {
         const snapshot = this.undoStack.pop();
         if (snapshot === undefined) {

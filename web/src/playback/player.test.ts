@@ -23,6 +23,16 @@ test("the original is asked for only when compressed sound cannot be had", async
     expect(await small("/listen/mix")).toBeNull();
 });
 
+test("a tab without a recording can become longer or shorter", () => {
+    const player = new Player(10);
+    player.seek(9);
+    player.setDuration(12);
+    player.seek(11);
+    expect([player.duration, player.state.position]).toEqual([12, 11]);
+    player.setDuration(8);
+    expect([player.duration, player.state.position]).toEqual([8, 8]);
+});
+
 test("a song's recordings are asked for compressed where that is offered", async () => {
     answer(501);
     const player = new Player(1);

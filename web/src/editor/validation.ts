@@ -34,6 +34,23 @@ export function assertString(staff: Staff, string: number): void {
 }
 
 /**
+ * How often a string is struck twice at one moment, by two voices. Only the first voice is
+ * edited, so an edit there must not add one; what a file came with stays.
+ */
+export function struckTwice(score: alphaTab.model.Score): number {
+    let count = 0;
+    for (const bar of score.tracks.flatMap((t) => t.staves).flatMap((s) => (s.tuning.length ? s.bars : []))) {
+        const voices = bar.voices.filter((v) => v.beats.some((b) => b.notes.length));
+        if (voices.length < 2) {
+            continue;
+        }
+        const struck = voices.flatMap((v) => v.beats).flatMap((b) => b.notes.map((n) => `${Math.round(b.playbackStart)}:${n.string}`));
+        count += struck.length - new Set(struck).size;
+    }
+    return count;
+}
+
+/**
  * Find the note a tie on `string` would connect back to: the nearest previous
  * beat (walking the song-wide beat chain, across bars) with a note on that string.
  */

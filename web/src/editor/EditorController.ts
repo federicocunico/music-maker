@@ -10,9 +10,9 @@ import * as alphaTab from "@coderline/alphatab";
 import { EditorCursor } from "./EditorCursor.ts";
 import { type SideData, SnapshotHistory } from "./history.ts";
 import { type BarFillState, beatTicks, checkBarFill, isBarRestOnly, isRedundantTrailingRest, normalizeScore, rebuildScore } from "./normalize.ts";
-import { EditorValidationError } from "./validation.ts";
+import { EditorValidationError, struckTwice } from "./validation.ts";
 import { setNoteFret, toggleTie } from "./mutations/note.ts";
-import { applyBeatData, type BeatData, deleteBeat, insertBeatAt, makeRest, serializeBeat, setBeatDots, setBeatDuration } from "./mutations/beat.ts";
+import { applyBeatData, deleteBeat, insertBeatAt, makeRest, setBeatDots, setBeatDuration } from "./mutations/beat.ts";
 import { appendBar, deleteBar, insertBar } from "./mutations/bar.ts";
 import { type BeatEffect, type NoteEffect, setBeatEffect, setNoteEffect } from "./mutations/effects.ts";
 import {
@@ -30,6 +30,7 @@ import {
     setTripletFeel,
     type TrackTemplate,
 } from "./mutations/structure.ts";
+import { type Copied, copyBeat, fitted } from "../review/place.ts";
 
 type Score = alphaTab.model.Score;
 type Settings = alphaTab.Settings;
@@ -47,8 +48,9 @@ export interface EditorHost {
     onStateChanged(): void;
     /** Studio change: data beside the score that is undone with it. */
     side?: SideData;
-    /** Studio change: an edit has been applied, before anything is drawn. */
-    onEdited?(opts: { structural: boolean }): void;
+    /** Studio change: an edit has been applied, before anything is drawn. ``touched`` are the bars it
+     * changed; after a structural one they are no longer those of the score. */
+    onEdited?(opts: { structural: boolean; touched: ReadonlySet<Bar> }): void;
 }
 
 export interface CommandResult {
@@ -126,6 +128,7 @@ export class EditorController {
         }
 
         this.history.checkpoint(this.score);
+        const before = struckTwice(this.score);
         const touched = new Set<Bar>();
         try {
             fn(touched);
@@ -138,19 +141,25 @@ export class EditorController {
         }
 
         if (!opts.skipNormalize) {
-            normalizeScore(this.score, this.settings, touched);
+            normalizeScore(this.score, this.settings, touched, opts.structural);
+        }
+        // Studio change: only now is it known when each note starts, as every beat after a changed one moves.
+        if (!opts.structural && struckTwice(this.score) > before) {
+            this.replaceScore(this.history.takeBack(this.settings));
+            this.host.onStateChanged();
+            return { ok: false, message: "The second voice has a note on that string at the same moment, and a string plays one at a time. Nothing was changed." };
         }
 
         if (opts.structural) {
             this.score = rebuildScore(this.score, this.settings);
-            this.host.onEdited?.({ structural: true });
+            this.host.onEdited?.({ structural: true, touched });
             this.replaceScore(this.score);
         } else {
             // The mutation may have removed the beat under the cursor; clamp
             // before any host callback can observe an unresolvable cursor.
             this.cursor.clamp();
             this.refreshValidation();
-            this.host.onEdited?.({ structural: false });
+            this.host.onEdited?.({ structural: false, touched });
             this.host.requestRender();
         }
 
@@ -573,7 +582,7 @@ export class EditorController {
 
     // ---- clipboard (single beat) ---------------------------------------------
 
-    private clipboard: BeatData | null = null;
+    private clipboard: Copied | null = null;
 
     get hasClipboard(): boolean {
         return this.clipboard !== null;
@@ -584,7 +593,7 @@ export class EditorController {
         if (!r) {
             return { ok: false, message: "No beat at cursor" };
         }
-        this.clipboard = serializeBeat(r.beat);
+        this.clipboard = copyBeat(r.beat);
         this.host.onStateChanged();
         return OK;
     }
@@ -604,7 +613,7 @@ export class EditorController {
         }
         return this.transact((touched) => {
             const r = this.requireCursor();
-            applyBeatData(r.beat, data);
+            applyBeatData(r.beat, fitted(data, r.beat));
             touched.add(r.bar);
         });
     }
@@ -679,6 +688,7 @@ export class EditorController {
         for (const beat of r.voice.beats) {
             used += beatTicks(beat);
         }
+        used = Math.round(used); // as when the bar is filled
         return { used, capacity: r.bar.masterBar.calculateDuration() };
     }
 

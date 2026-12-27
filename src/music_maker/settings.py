@@ -74,6 +74,8 @@ def configure(project: Project, **choices) -> Settings:
     """
     before = load(project)
     given = {k: v for k, v in choices.items() if v is not None}
+    if given.keys() - {"auto"} and not project.has_sound:
+        raise SettingsError("A sheet is read, not heard: there is no mode, model or extra track to choose.")
     for name in ("mode", "voicing", "engine"):
         check(name, given.get(name))
     if given.get("fallback") and given.get("lighter"):

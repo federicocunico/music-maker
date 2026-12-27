@@ -4,13 +4,14 @@ A step takes a fixed time, mostly loading its model, and a time that grows with
 the song. Both are fitted to the latest times it really took. What was learned is
 kept in one file beside the songs, apart for whatever changes the time: the
 device, whether another run shared the graphics card and, for the transcription,
-the mode and the models.
+the mode and the models. The steps of a sheet grow with its pages, and are kept
+apart from those of a recording.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import median
 
@@ -60,6 +61,12 @@ ON_MAC = ON_GPU | {
     "notes_stems": 2.02,
 }
 RATES = {"cuda": ON_GPU, "mps": ON_MAC, "cpu": ON_CPU}
+# Seconds for each page of a sheet, before one was read here. Set high: a sheet takes seconds, and one
+# that is ready before its time troubles nobody.
+A_PAGE = {"pages": 1.0, "staves": 0.3, "notes": 0.7, "arrange": 0.1, "export": 0.4}
+# The same for the first step of a page that is a picture, on the processor of a Mac. The other steps do not
+# notice.
+A_PICTURE = 9.0
 # The one pass of the freely downloadable models. On a Mac they run on the processor.
 FALLBACK = {"cuda": 0.1, "mps": 0.42, "cpu": 0.42}
 # The time of the lighter main model, as a share of that of the large one. Measured on a Mac only.
@@ -88,6 +95,9 @@ class Way:
     mode: str = MODES[0]
     models: str = LARGE
     device: str = "cuda"
+    # Read from a sheet: its length is in pages, and nothing of the above matters.
+    sheet: bool = False
+    pictures: float = 0.0  # which share of those pages are pictures
 
     def skips(self, step: str) -> bool:
         """The step only writes that there is nothing."""
@@ -107,6 +117,8 @@ class Now:
 
 def before_running(step: str, way: Way, length: float) -> float:
     """Expected seconds of a step that never ran here."""
+    if way.sheet:
+        return (A_PICTURE if step == "pages" and way.pictures else A_PAGE.get(step, 0.0)) * length
     rate = RATES[way.device].get("notes_lineup" if step == RETRY else step, 0.0)
     if way.models == LIGHTER and (step == RETRY or step in TRANSCRIPTION):
         rate *= LIGHTER_TAKES[way.device]
@@ -127,16 +139,24 @@ class Times:
 
     @staticmethod
     def _key(step: str, way: Way, shared: bool) -> str:
+        if way.sheet:
+            # "arrange" and "export" are steps of a recording too.
+            return "sheet pictures" if step == "pages" and way.pictures else f"sheet {step}"
         made = [way.mode, way.models] if step in TRANSCRIPTION else []
         return " ".join([step, way.device, *made, *(["shared"] if shared else [])])
 
     def learn(self, step: str, way: Way, length: float, seconds: float, shared: bool = False) -> None:
+        if step == "pages" and 0 < way.pictures < 1:
+            return  # nobody knows which pages took how long
         key = self._key(step, way, shared)
         with self._known.changing() as known:
             known[key] = [*known.get(key, []), [round(length, 1), round(seconds, 2)]][-LATEST:]
 
     def expected(self, step: str, way: Way, length: float) -> float:
         """Seconds a step takes when nothing else uses the graphics card."""
+        if step == "pages" and 0 < way.pictures < 1:
+            kinds = {0.0: 1 - way.pictures, 1.0: way.pictures}
+            return sum(self.expected(step, replace(way, pictures=k), length * s) for k, s in kinds.items())
         found = self._known.data.get(self._key(step, way, False))
         return line(found)(length) if found else before_running(step, way, length)
 

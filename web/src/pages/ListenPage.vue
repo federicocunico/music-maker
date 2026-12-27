@@ -1,10 +1,12 @@
 <script setup lang="ts">
+/** A song at work: how far it is, and what there is already. For a sheet, this is the step "Reading". */
 import { computed, onMounted, ref } from "vue";
-import { api, type Computer, type RunOptions, type Song } from "../api.ts";
-import { clock, colorOf, MODELS, downloadState, once, roughly, songHref, stepFor, timesOf, waitsFor } from "../common.ts";
+import { api, type Checkpoint, type Computer, type RunOptions, type Song } from "../api.ts";
+import { clock, colorOf, MODELS, downloadState, once, roughly, songHref, stageOf, stepFor, timesOf, waitsFor } from "../common.ts";
 import DownloadDialog from "../components/DownloadDialog.vue";
 import PlayButton from "../components/PlayButton.vue";
 import ProgressBar from "../components/ProgressBar.vue";
+import SheetPages from "../components/SheetPages.vue";
 import SongStrip from "../components/SongStrip.vue";
 import StemWave from "../components/StemWave.vue";
 import { askToTell, notices } from "../notice.ts";
@@ -49,19 +51,22 @@ const run = computed(() =>
         : null,
 );
 
-const ASKED: Record<string, string> = { lineup: "Your lineup", rhythm: "Your rhythm", parts: "Your parts" };
+const ASKED: Record<Checkpoint, string> = { lineup: "Your lineup", rhythm: "Your rhythm", parts: "Your parts", tracks: "Your tracks" };
+/** The question that follows each step which asks one. */
+const asking = new Map((Object.keys(ASKED) as Checkpoint[]).map((name) => [stageOf(name), name]));
 const rows = computed(() =>
     props.song.stages.flatMap((s) => {
         const seconds = job.value?.seconds[s.name];
         const now = active.value && stage.value?.name === s.name;
         const note = now ? `${Math.round(100 * job.value!.fraction)}%` : seconds === undefined ? "" : clock(seconds);
         const rows = [{ key: s.name, title: s.title, state: now ? "now" : s.done ? "done" : "next", note }];
-        if (s.name in ASKED) {
-            const confirmed = props.song.confirmed.includes(s.name as never);
-            const asks = props.song.waiting === s.name;
+        const question = asking.get(s.name);
+        if (question) {
+            const confirmed = props.song.confirmed.includes(question);
+            const asks = props.song.waiting === question;
             rows.push({
                 key: `${s.name}?`,
-                title: ASKED[s.name],
+                title: ASKED[question],
                 state: asks ? "now" : s.done ? "done" : "next",
                 note: asks ? "waiting for you" : confirmed ? "confirmed" : s.done || props.song.auto ? "decided alone" : "you will be asked",
             });
@@ -83,6 +88,9 @@ const start = (options: RunOptions = {}) => act(() => api.run(props.song.id, opt
 
 const computer = ref<Computer | null>(null);
 onMounted(() => {
+    if (props.song.source === "sheet") {
+        return; // no model reads it
+    }
     // Known after some seconds, and the page is complete without it.
     api.computer().then((c) => (computer.value = c), () => {});
 });
@@ -108,7 +116,7 @@ const stop = () => act(() => api.stop(props.song.id));
             <p>{{ job.error }}</p>
             <div class="row">
                 <button type="button" class="button primary" @click="start()">Continue from here</button>
-                <button v-if="song.model === 'muscriptor'" type="button" class="button" @click="start({ lighter: true })">Continue with the lighter model</button>
+                <button v-if="song.source !== 'sheet' && song.model === 'muscriptor'" type="button" class="button" @click="start({ lighter: true })">Continue with the lighter model</button>
             </div>
         </section>
         <section v-else class="stack">
@@ -119,6 +127,7 @@ const stop = () => act(() => api.stop(props.song.id));
             <ProgressBar v-if="download" :label="download.label" :value="download.value" :note="download.note" />
             <ProgressBar v-if="run" label="The whole run" :value="run.value" :note="run.note" />
             <SongStrip
+                v-if="song.source !== 'sheet'"
                 :song="song.id"
                 :duration="song.duration"
                 :done="active && stage ? job!.fraction : undefined"
@@ -139,7 +148,7 @@ const stop = () => act(() => api.stop(props.song.id));
                 <button v-else type="button" class="button primary" @click="start()">Continue</button>
             </div>
         </section>
-        <p class="small model">
+        <p v-if="song.source !== 'sheet'" class="small model">
             Transcribed with {{ MODELS[song.model] }}. {{ suggested }}
         </p>
         <section v-if="!song.ready && song.exports?.length" class="stack">
@@ -162,7 +171,11 @@ const stop = () => act(() => api.stop(props.song.id));
                     </li>
                 </ol>
             </section>
-            <section class="stems">
+            <section v-if="song.source === 'sheet'" class="stems">
+                <h3>{{ song.pages === 1 ? "The page" : `The ${song.pages} pages` }}</h3>
+                <SheetPages :song="song.id" :pages="song.pages" />
+            </section>
+            <section v-else class="stems">
                 <div class="row title">
                     <h3>{{ stems.length ? "Already separated: listen to each one" : "The instruments will appear here once they are separated" }}</h3>
                     <button v-if="stems.length" type="button" class="button" @click="downloading = true">Download</button>
@@ -255,6 +268,7 @@ h3 {
     border-color: var(--bright);
 }
 .stems {
+    min-width: 0;
     flex: 1.6 1 520px;
 }
 .stems li {

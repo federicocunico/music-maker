@@ -122,6 +122,8 @@ export function moment(seconds: number): string {
 
 const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 export const pitchName = (pitch: number): string => NAMES[pitch % 12];
+/** Open strings by their names, from the lowest: "D A D G A D". */
+export const stringNames = (strings: number[]): string => strings.map(pitchName).join(" ");
 
 // --- address ---
 
@@ -167,6 +169,9 @@ export function go(href: string): void {
     location.hash = href;
 }
 
+/** The name of a tuning, for a list of those of one instrument. */
+export const tuningName = (name: string): string => name.replace(/^(guitar|bass)-/, "").replaceAll("-", " ");
+
 /** The screen that matters now for a song. */
 export function stepFor(song: Song): Step {
     if (song.job?.active) {
@@ -175,12 +180,15 @@ export function stepFor(song: Song): Step {
     return song.waiting ?? (song.ready ? "tab" : "listen");
 }
 
+/** The stage that proposes the answer of a question: of the same name, but for the tracks of a sheet. */
+export const stageOf = (question: string): string => (question === "tracks" ? "staves" : question);
+
 /** A question can be opened once its stage has proposed an answer. */
 export function reached(song: Song, step: Step): boolean {
     if (step === "listen") {
         return true;
     }
-    return step === "tab" ? song.ready : song.stages.some((s) => s.name === step && s.done);
+    return step === "tab" ? song.ready : song.stages.some((s) => s.name === stageOf(step) && s.done);
 }
 
 /** A split instrument once: its parts when more than one is there, else the whole. */

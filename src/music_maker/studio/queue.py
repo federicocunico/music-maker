@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import song
-from ..config import shown
+from ..config import PAGE_SECONDS, SHEET_SECONDS, shown
 from ..project import Project
 from ..settings import Settings, load
+from ..sheet import limits
 from ..storage import read_json, write_json
 from ..timing import RETRY, Now, Times, Way
 from . import computer
@@ -30,6 +31,13 @@ from .accounts import ADMIN
 DAY = 24 * 60 * 60
 STATES = ("queued", "running", "waiting", "finished", "failed", "stopped")
 STOP_FIRST = "Stop the run before changing this song."
+# Sheets read at once. They wait for no graphics card, but each is a process, and people drop a whole folder.
+SHEETS = 2
+# Why a run of a sheet ended itself, by its exit code.
+TOO_MUCH = {
+    limits.NO_MEMORY: limits.TOO_MUCH_MEMORY,
+    limits.NO_TIME: "This sheet takes longer to read than this server allows.",
+}
 # Ctrl+C reaches every process of the terminal. A worker that died of it before the queue was
 # closed would count as a run that failed, and not go on at the next start.
 APART = (
@@ -46,7 +54,9 @@ class Job:
     owner: str = ADMIN
     # Bars to transcribe again (source, first, last, kinds); None for a run of the song.
     bars: dict | None = None
-    length: float = 0.0  # seconds of music
+    length: float = 0.0  # seconds of music, or pages of a sheet
+    sheet: bool = False
+    pictures: float = 0.0  # which share of its pages are pictures
     # What the song is made with, as last read: see ``chosen_for``.
     chosen: Settings = field(default_factory=Settings)
     number: int = 0  # grows with every job
@@ -123,6 +133,10 @@ class Rules:
     paused = False
     # Where the queue is kept, to be taken up again after a restart.
     file: Path | None = None
+    # The longest a page of a sheet may take, and a whole run of one, in seconds.
+    page_seconds: float | None = None
+    sheet_seconds: float | None = None
+    picture_seconds: float = 0.0  # more for each page that is a picture
 
     def takes_place(self, job: Job) -> bool:
         return job.place and job.bars is None
@@ -164,12 +178,29 @@ class Turn:
 def next_start(
     waiting: list[Job], busy: int, places: int, used: dict[str, float], takes_place: Callable[[Job], bool]
 ) -> Job | None:
-    """The job that starts now, if any: one that needs no place or, while one is free, that of the
-    user who has used the graphics card least; then the one queued first."""
-    free = next((j for j in waiting if not takes_place(j)), None)
+    """The job that starts now, if any: one that needs no place or, while one is free, one that does.
+    Of several it is that of the user who has used the least; then the one queued first."""
+
+    def turn(job: Job) -> tuple:
+        return not job.resumed, used.get(account(job), 0.0), job.number
+
+    free = [j for j in waiting if not takes_place(j)]
     if free or busy >= places:
-        return free
-    return min(waiting, key=lambda j: (not j.resumed, used.get(j.owner, 0.0), j.number), default=None)
+        # What is no sheet starts at once anyway, whoever asks.
+        return min(free, key=lambda j: (j.sheet, *turn(j)), default=None)
+    return min(waiting, key=turn, default=None)
+
+
+def account(job: Job) -> str:
+    """Where the time of a job is counted. Sheets have their own: they wait only for each other, so hours
+    of the graphics card are no reason to wait longer for one, nor the other way round."""
+    return f"{job.owner} (sheets)" if job.sheet else job.owner
+
+
+def startable(waiting: list[Job], running: list[Job]) -> list[Job]:
+    """Those waiting, without the sheets while enough of them are being read."""
+    full = sum(j.sheet for j in running) >= SHEETS
+    return [j for j in waiting if not (full and j.sheet)]
 
 
 def forecast(
@@ -182,13 +213,14 @@ def forecast(
     while going or left:
         while True:
             busy = sum(g[0].place for g in going)
-            job = next_start(list(left), busy, max(places, 1), used, lambda j: left[j].place)
+            ready = startable(list(left), [g[0].job for g in going])
+            job = next_start(ready, busy, max(places, 1), used, lambda j: left[j].place)
             if job is None:
                 break
             load = left.pop(job)
             going.append([load, load.seconds, now])
-            if load.place:
-                used[job.owner] = used.get(job.owner, 0.0) + load.seconds
+            if load.place or job.sheet:
+                used[account(job)] = used.get(account(job), 0.0) + load.seconds
         crowded = sum(g[0].place for g in going) > 1
 
         def pace(g, crowded=crowded) -> float:
@@ -224,7 +256,7 @@ class Queue:
         self._runs: dict[Path, Job] = {}
         self._waiting: list[Job] = []
         self._running: list[Job] = []
-        # When each job that took a place ended, and for how many seconds it had it, by user.
+        # When each job that waits for a turn ended, and the seconds it took, by ``account``.
         self._used: dict[str, list[list[float]]] = {}
         self._number = 0
         # The graphics card when it was last looked at, and when that was.
@@ -258,7 +290,9 @@ class Queue:
         chosen = chosen_for(job)
         ahead = [RETRY] if job.bars is not None else steps_ahead(job.project, chosen)
         steps = [s for s in ahead if s not in job.alone]
-        return self.times.left(way_of(chosen, job.device), job.length, steps, self._now(job))
+        return self.times.left(
+            way_of(chosen, job.device, job.sheet, job.pictures), job.length, steps, self._now(job)
+        )
 
     def _now(self, job: Job) -> Now:
         """How far a job is, in seconds it would have taken alone."""
@@ -397,9 +431,13 @@ class Queue:
         # With what the running ones have used so far: they may not end before the server does.
         used = {owner: list(ends) for owner, ends in self._used.items()}
         for job in self._running:
-            if self.rules.takes_place(job):
-                used.setdefault(job.owner, []).append(self._share(job))
+            if self._counts(job):
+                used.setdefault(account(job), []).append(self._share(job))
         anyhow(write_json, self.rules.file, {"used": used, "jobs": kept})
+
+    def _counts(self, job: Job) -> bool:
+        """Whether what it takes puts its owner behind others."""
+        return job.sheet or self.rules.takes_place(job)
 
     def _share(self, job: Job) -> list[float]:
         """When it had its place until now, and for how many seconds, beside nobody."""
@@ -427,21 +465,21 @@ class Queue:
                 self._waiting.append(job)
                 self._runs[project.root] = job
 
-    def _today(self, owner: str) -> list[list[float]]:
-        """What a user had of the card in the last day."""
+    def _today(self, whose: str) -> list[list[float]]:
+        """What an account had in the last day."""
         now = time.time()
-        return [e for e in self._used.get(owner, []) if now - e[0] < DAY]
+        return [e for e in self._used.get(whose, []) if now - e[0] < DAY]
 
     def _shares(self, running: list[Job]) -> dict[str, float]:
-        """Seconds each user had the card in the last day, a running job with all it is expected to take."""
-        used = {owner: sum(seconds for _, seconds in self._today(owner)) for owner in self._used}
+        """Seconds each account had in the last day, a running job with all it is expected to take."""
+        used = {whose: sum(seconds for _, seconds in self._today(whose)) for whose in self._used}
         for job in running:
-            if self.rules.takes_place(job):
-                used[job.owner] = used.get(job.owner, 0.0) + max(self._share(job)[1], job.whole)
+            if self._counts(job):
+                used[account(job)] = used.get(account(job), 0.0) + max(self._share(job)[1], job.whole)
         return used
 
     def _charge(self, job: Job) -> None:
-        self._used[job.owner] = [*self._today(job.owner), self._share(job)]
+        self._used[account(job)] = [*self._today(account(job)), self._share(job)]
 
     # --- doing ---
 
@@ -501,7 +539,8 @@ class Queue:
         busy = [j for j in self._running if rules.takes_place(j)]
         if not rules.paused:
             used = self._shares(self._running)
-            chosen = next_start(self._waiting, len(busy), rules.places, used, rules.takes_place)
+            ready = startable(self._waiting, self._running)
+            chosen = next_start(ready, len(busy), rules.places, used, rules.takes_place)
             if chosen and rules.takes_place(chosen) and not chosen.anyway:
                 short = rules.room(chosen, busy, card)
         for job in self._waiting:
@@ -519,6 +558,10 @@ class Queue:
         self._note_company()
         self._keep()
         arguments = [str(job.project.root)] + ([] if job.bars is None else [json.dumps(job.bars)])
+        whole = self.rules.sheet_seconds
+        if whole and job.sheet:
+            whole += self.rules.picture_seconds * job.length * job.pictures
+        most = {PAGE_SECONDS: self.rules.page_seconds, SHEET_SECONDS: whole}
         with job.log.open("w", encoding="utf-8") as errors:
             job.process = subprocess.Popen(
                 [*self._command, *arguments],
@@ -526,6 +569,7 @@ class Queue:
                 stdout=subprocess.PIPE,
                 stderr=errors,
                 encoding="utf-8",
+                env={**os.environ, **{name: str(limit) for name, limit in most.items() if limit}},
                 **APART,
             )
         job.expected = self.turns()[job].ends
@@ -550,12 +594,13 @@ class Queue:
         finally:
             end(job.process)
         if job.state == "running":
-            job.unexpected = True
+            known = TOO_MUCH.get(job.process.returncode)
+            job.unexpected = known is None
             job.state = "failed"
-            job.error = f"The run ended unexpectedly. The details are in {shown(job.log)}."
+            job.error = known or f"The run ended unexpectedly. The details are in {shown(job.log)}."
         job.took = time.monotonic() - job.started
         with self._wake:
-            if self.rules.takes_place(job):
+            if self._counts(job):
                 self._charge(job)
             self._running.remove(job)
             self._note_company()
@@ -620,7 +665,7 @@ class Queue:
         if took > 0 and 0.1 < beside / took < 0.9:
             return  # neither alone nor beside another
         shared = took > 0 and beside / took >= 0.9
-        way = way_of(chosen_for(job), job.device)
+        way = way_of(chosen_for(job), job.device, job.sheet, job.pictures)
         anyhow(self.times.learn, step, way, job.length, took, shared)
 
 
@@ -641,8 +686,17 @@ def anyhow(what: Callable, *args) -> None:
 def run_of(project: Project, owner: str, resumed: bool = False) -> Job:
     chosen = load(project)
     place = any(song.KNOWN_STAGES[name].gpu for name in steps_ahead(project, chosen))
-    length = project.info["duration"]
-    return Job(project, owner, length=length, chosen=chosen, place=place, resumed=resumed)
+    sheet = not project.has_sound
+    return Job(
+        project,
+        owner,
+        length=project.length,
+        sheet=sheet,
+        pictures=project.pictures,
+        chosen=chosen,
+        place=place,
+        resumed=resumed,
+    )
 
 
 def chosen_for(job: Job) -> Settings:
@@ -658,8 +712,10 @@ def chosen_for(job: Job) -> Settings:
     return job.chosen
 
 
-def way_of(chosen: Settings, device: str | None) -> Way:
-    """``device`` is None until the worker has told it."""
+def way_of(chosen: Settings, device: str | None, sheet: bool = False, pictures: float = 0.0) -> Way:
+    """``device`` is None until the worker has told it. For a sheet it is never asked."""
+    if sheet:
+        return Way(sheet=True, pictures=pictures)
     return Way(chosen.mode, chosen.models, device or computer.device(wait=False) or "cuda")
 
 

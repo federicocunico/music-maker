@@ -11,6 +11,8 @@ vi.mock("../api.ts", () => ({
         peaks: vi.fn(async () => []),
         remove: vi.fn(async () => {}),
         run: vi.fn(async () => {}),
+        upload: vi.fn(async () => ({ id: "a-song" })),
+        sheetLineUrl: (id: string, known: boolean) => `/line/${id}/${known}`,
     },
     watch: () => () => {},
 }));
@@ -21,6 +23,7 @@ let box: HTMLElement;
 
 beforeEach(async () => {
     location.hash = "#/";
+    localStorage.clear();
     vi.mocked(api.run).mockClear();
     vi.mocked(api.link).mockClear();
     vi.mocked(api.link).mockImplementation(() => new Promise((done) => (finish = () => done({ id: "a-song" } as Song))));
@@ -269,6 +272,138 @@ describe("the transcription model", () => {
         finish();
         await settled();
         expect(vi.mocked(api.run).mock.lastCall![1]).toMatchObject({ mode: "quality", lighter: true });
+        page.unmount();
+    });
+});
+
+describe("the two ways to make a tab", () => {
+    const way = () => box.querySelector('.way[aria-pressed="true"] strong')!.textContent;
+    const press = (name: string) => [...box.querySelectorAll<HTMLButtonElement>(".way")].find((b) => b.textContent!.includes(name))!.click();
+    /** Files dropped on the page, by their names. */
+    async function drop(...names: string[]) {
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.assign(event, { dataTransfer: { files: names.map((n) => new File(["x"], n)) } });
+        box.querySelector(".drop")!.dispatchEvent(event);
+        await settled();
+    }
+    /** The names of what was sent, each time. */
+    const sent = () => vi.mocked(api.upload).mock.calls.map(([files]) => files.map((f) => f.name));
+    const headings = () => [...box.querySelectorAll(".new h2, .new h3")].map((h) => h.textContent);
+
+    test("sound comes first, and each has only its own choices", async () => {
+        expect(way()).toBe("GP from Sound");
+        const sound = headings();
+        press("GP from Sheet");
+        await settled();
+        expect(way()).toBe("GP from Sheet");
+        expect(headings()).toEqual(["When it is unsure"]);
+        expect(sound.length).toBeGreaterThan(1);
+        expect(box.querySelector('input[type="url"]')).toBeNull();
+        expect(box.querySelector<HTMLInputElement>('input[type="file"]')!.accept).toBe(".pdf,.png,.jpg,.jpeg");
+        expect(box.querySelector(".drop")!.textContent).toContain("Drop a sheet here");
+        expect(said()).toBe("Still to choose: a sheet, what to do when it is unsure.");
+        page.unmount();
+    });
+
+    test("the one used last is there the next time", async () => {
+        press("GP from Sheet");
+        await settled();
+        page.unmount();
+        page = createApp(SongsPage);
+        page.mount(box);
+        expect(way()).toBe("GP from Sheet");
+        page.unmount();
+    });
+
+    test("a sheet dropped on the side of sound changes the way and starts nothing", async () => {
+        await choose("Best", "Ask me");
+        await drop("Tune.PDF");
+        expect(way()).toBe("GP from Sheet");
+        expect(box.querySelector(".drop")!.textContent).toContain("Tune.PDF");
+        expect(api.upload).not.toHaveBeenCalled();
+        await drop("Tune.mp3");
+        expect(way()).toBe("GP from Sound");
+        // What was given to the other way waits there.
+        press("GP from Sheet");
+        await settled();
+        expect(box.querySelector(".drop")!.textContent).toContain("Tune.PDF");
+        page.unmount();
+    });
+
+    test("both kinds together are refused, and nothing changes", async () => {
+        await drop("Tune.mp3", "Tune.pdf");
+        expect(box.querySelector('[role="alert"]')!.textContent).toBe("These are recordings and sheets together. Add them one kind at a time.");
+        expect(way()).toBe("GP from Sound");
+        expect(box.querySelector(".drop")!.textContent).toContain("Drop a song here");
+        page.unmount();
+    });
+
+    test("a sheet starts without the choices of sound", async () => {
+        await drop("Tune.pdf");
+        await choose("Decide alone");
+        make().click();
+        await settled();
+        expect(sent()).toEqual([["Tune.pdf"]]);
+        expect(api.link).not.toHaveBeenCalled(); // the link waits on the other side
+        expect(api.run).toHaveBeenCalledWith("a-song", { auto: true });
+        page.unmount();
+    });
+
+    test("pictures together are the pages of one sheet, and every PDF is a song of its own", async () => {
+        await drop("Page 1.png", "Tune.pdf", "Page 2.JPG", "Other.pdf");
+        expect(way()).toBe("GP from Sheet");
+        await choose("Decide alone");
+        make().click();
+        await settled();
+        expect(sent()).toEqual([["Tune.pdf"], ["Other.pdf"], ["Page 1.png", "Page 2.JPG"]]);
+        expect(api.run).toHaveBeenCalledTimes(3);
+        page.unmount();
+    });
+});
+
+describe("a sheet in the list", () => {
+    async function list(more: object) {
+        page.unmount();
+        const sheet = { id: "tune", title: "Tune", source: "sheet", pages: 3, duration: null, size: 200_000, stages: [], ready: false, waiting: null, job: null };
+        vi.mocked(api.songs).mockResolvedValueOnce([{ ...sheet, ...more } as unknown as Song]);
+        page = createApp(SongsPage);
+        page.mount(box);
+        await settled();
+    }
+
+    test("says that it is one and its pages, and shows its first line instead of a waveform", async () => {
+        await list({});
+        const song = box.querySelector(".title")!.closest("li")!;
+        expect(song.textContent).toContain("Sheet, 3 pages");
+        expect(song.textContent).not.toContain("0:00");
+        expect(song.querySelector("img")!.getAttribute("src")).toBe("/line/tune/false");
+        expect(api.peaks).not.toHaveBeenCalled();
+        page.unmount();
+    });
+
+    test("has a length once its bars are read, and places to check instead of notes", async () => {
+        await list({ pages: 1, duration: 75, ready: true, doubtful: 1, stages: [{ name: "staves", done: true }] });
+        const song = box.querySelector(".title")!.closest("li")!;
+        expect(song.textContent).toContain("Sheet, 1 page · 1:15");
+        expect(song.textContent).toContain("Tab ready, 1 place to check");
+        expect(song.querySelector("img")!.getAttribute("src")).toBe("/line/tune/true");
+        page.unmount();
+    });
+
+    test.each([
+        [1, 1, "Sheet, 1 page read as a picture"],
+        [3, 3, "Sheet, 3 pages read as pictures"],
+        [3, 1, "Sheet, 3 pages, 1 of them read as a picture"],
+        [3, 2, "Sheet, 3 pages, 2 of them read as pictures"],
+    ])("of %i pages says that %i were read from their pixels", async (pages, pictures, text) => {
+        await list({ pages, pictures });
+        expect(box.querySelector(".title")!.closest("li")!.textContent).toContain(text);
+        page.unmount();
+    });
+
+    test("the question of its tracks is named", async () => {
+        await list({ waiting: "tracks", job: { state: "waiting" } });
+        expect(box.textContent).toContain("Question: which tracks are these?");
         page.unmount();
     });
 });

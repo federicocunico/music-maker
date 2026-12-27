@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** One open song: its name, the five steps, and the screen of the current one. */
+/** One open song: its name, its steps, and the screen of the current one. */
 import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, shallowRef, watch as follow } from "vue";
 import { api, type Song, watch } from "../api.ts";
 import { go, guard, reached, songHref, type Step, stepFor } from "../common.ts";
@@ -9,20 +9,31 @@ import LineupPage from "./LineupPage.vue";
 import ListenPage from "./ListenPage.vue";
 import PartsPage from "./PartsPage.vue";
 import RhythmPage from "./RhythmPage.vue";
+import TracksPage from "./TracksPage.vue";
 import { tellAbout } from "../notice.ts";
 import { me } from "../who.ts";
 
 const TabPage = defineAsyncComponent(() => import("./TabPage.vue"));
-const STEPS: { id: Step; name: string }[] = [
+interface Named {
+    id: Step;
+    name: string;
+}
+const SOUND: Named[] = [
     { id: "lineup", name: "Lineup" },
     { id: "rhythm", name: "Rhythm" },
     { id: "listen", name: "Listen" },
     { id: "parts", name: "Parts" },
     { id: "tab", name: "Tab" },
 ];
+const SHEET: Named[] = [
+    { id: "listen", name: "Reading" },
+    { id: "tracks", name: "Tracks" },
+    { id: "tab", name: "Tab" },
+];
 
 const props = defineProps<{ id: string; step: Step | null }>();
 const song = ref<Song | null>(null);
+const steps = computed(() => (song.value?.source === "sheet" ? SHEET : SOUND));
 const error = ref("");
 /** Why a run did not go on after an answer. */
 const refusal = ref("");
@@ -37,8 +48,9 @@ function take(next: Song) {
     if (next.job?.active) {
         refusal.value = "";
     }
-    player.value ??= new Player(next.duration);
-    for (const stem of ["mix", ...(next.stems ?? []).map((s) => s.id)]) {
+    // A sheet is as long as its tab, which the page of the tab says.
+    player.value ??= new Player(next.duration ?? 0);
+    for (const stem of next.source === "sheet" ? [] : ["mix", ...(next.stems ?? []).map((s) => s.id)]) {
         player.value.file(stem, api.audioUrl(next.id, stem), me.value.remote ? api.listenUrl(next.id, stem) : undefined);
     }
     // The run just stopped for a question or finished: show it. A quick one may go from one question
@@ -87,7 +99,7 @@ follow(step, () => {
 });
 follow([song, step], () => {
     if (song.value) {
-        document.title = `${song.value.title} · ${STEPS.find((s) => s.id === step.value)!.name}`;
+        document.title = `${song.value.title} · ${steps.value.find((s) => s.id === step.value)!.name}`;
     }
 });
 
@@ -118,7 +130,7 @@ async function answered() {
                 <!-- Selected or not, a step has the same content, so choosing one moves none of the others. -->
                 <component
                     :is="s.id !== step && reached(song, s.id) ? 'a' : 'span'"
-                    v-for="s in STEPS"
+                    v-for="s in steps"
                     :key="s.id"
                     :href="s.id !== step && reached(song, s.id) ? songHref(id, s.id) : undefined"
                     :aria-current="s.id === step ? 'step' : undefined"
@@ -136,8 +148,9 @@ async function answered() {
         <template v-else-if="song && player">
             <ListenPage v-if="step === 'listen'" :song="song" :refusal="refusal" @refresh="refresh" />
             <LineupPage v-else-if="step === 'lineup'" :song="song" @answered="answered" />
-            <RhythmPage v-else-if="step === 'rhythm'" :song="song" @answered="answered" />
-            <PartsPage v-else-if="step === 'parts'" :song="song" @answered="answered" />
+            <TracksPage v-else-if="step === 'tracks' && song.source === 'sheet'" :song="song" @answered="answered" />
+            <RhythmPage v-else-if="step === 'rhythm' && song.source !== 'sheet'" :song="song" @answered="answered" />
+            <PartsPage v-else-if="step === 'parts' && song.source !== 'sheet'" :song="song" @answered="answered" />
             <TabPage v-else :song="song" />
         </template>
     </div>

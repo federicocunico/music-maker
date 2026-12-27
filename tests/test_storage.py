@@ -2,7 +2,18 @@
 
 import threading
 
-from music_maker.storage import Kept, read_json
+import pytest
+
+from music_maker.storage import Kept, read_json, write_json
+
+
+def test_what_cannot_be_written_leaves_the_file_as_it_was_and_nothing_beside_it(tmp_path):
+    file = tmp_path / "answers.json"
+    write_json(file, {"name": "Lead ♪"})
+    for wrong in ("half an emoji \ud83c", object()):
+        with pytest.raises((UnicodeEncodeError, TypeError)):
+            write_json(file, {"name": wrong})
+    assert read_json(file) == {"name": "Lead ♪"} and list(tmp_path.iterdir()) == [file]
 
 
 def test_a_kept_file_survives_many_threads(tmp_path):

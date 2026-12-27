@@ -13,7 +13,7 @@ type Beat = alphaTab.model.Beat;
 type Voice = alphaTab.model.Voice;
 type Settings = alphaTab.Settings;
 
-const { Duration } = alphaTab.model;
+const { Duration, GraceType } = alphaTab.model;
 
 export interface BarWarning {
     trackIndex: number;
@@ -40,8 +40,14 @@ export function durationTicks(duration: alphaTab.model.Duration): number {
     return duration > 0 ? WHOLE_TICKS / duration : WHOLE_TICKS * -duration;
 }
 
-/** Display ticks of a beat from its own fields (independent of finish() state). */
+/**
+ * Display ticks of a beat from its own fields (independent of finish() state).
+ * Studio change: a grace note takes its time from its neighbour, and none from the bar.
+ */
 export function beatTicks(beat: Beat): number {
+    if (beat.graceType !== GraceType.None) {
+        return 0;
+    }
     let ticks = durationTicks(beat.duration);
 
     // Each dot extends by half of the previous value: x1.5, x1.75
@@ -68,7 +74,30 @@ function usedTicks(voice: Voice): number {
     for (const beat of voice.beats) {
         total += beatTicks(beat);
     }
-    return total;
+    return Math.round(total); // seven notes in the time of four do not add up to a whole number
+}
+
+const REST_LENGTHS: [ticks: number, duration: alphaTab.model.Duration, dots: number][] = PAD_DURATIONS.flatMap((duration) => [
+    [durationTicks(duration) * 1.5, duration, 1],
+    [durationTicks(duration), duration, 0],
+]);
+
+/**
+ * Studio change: rests for an empty bar, a single one where that is enough. A whole rest
+ * stands for any bar on paper, but Guitar Pro counts four quarters for it.
+ */
+export function restsFor(ticks: number): Beat[] {
+    const rests: Beat[] = [];
+    for (const [length, duration, dots] of REST_LENGTHS) {
+        while (length <= ticks && (length <= WHOLE_TICKS || !dots)) {
+            const rest = new alphaTab.model.Beat();
+            rest.duration = duration;
+            rest.dots = dots;
+            rests.push(rest);
+            ticks -= length;
+        }
+    }
+    return rests;
 }
 
 function padVoiceWithRests(voice: Voice, missing: number): void {
@@ -169,15 +198,17 @@ export function rebuildScore(score: Score, settings: Settings): Score {
 /**
  * Re-establish invariants after a transaction's mutations.
  * @param touchedBars bars whose voices may be under/over-full
+ * @param everyVoice Studio change: also fill the further voices. Only a new time signature
+ *   asks for it: an edit is one of the first voice, and the others stay as they are.
  * @returns overflow warnings (over-full voices are kept as-is)
  */
-export function normalizeScore(score: Score, settings: Settings, touchedBars: Iterable<Bar>): BarWarning[] {
+export function normalizeScore(score: Score, settings: Settings, touchedBars: Iterable<Bar>, everyVoice = false): BarWarning[] {
     const warnings: BarWarning[] = [];
 
     for (const bar of touchedBars) {
         const capacity = bar.masterBar.calculateDuration();
 
-        for (const voice of bar.voices) {
+        for (const voice of everyVoice ? bar.voices : bar.voices.slice(0, 1)) {
             if (isPlaceholderVoice(voice)) {
                 continue;
             }

@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+import fake_sheets
 from fakes import CARD, RATE, FakeTranscriber, doubtful_song, install
 
 WORKER = (sys.executable, str(Path(__file__).resolve()), "work")
@@ -25,6 +26,7 @@ def work() -> None:
     registry.device = lambda: "cuda"
     root = Path(sys.argv[1])
     install(setattr, doubtful_song())
+    fake_sheets.install(setattr)
     hear = FakeTranscriber.notes
 
     def notes(self, audio, rate, labels, report, lead=0.0):
@@ -49,7 +51,7 @@ def work() -> None:
 
 
 def songs_to_add(workspace: Path) -> None:
-    """Recordings beside the workspace, for the tests to add."""
+    """Recordings and a sheet beside the workspace, for the tests to add."""
     from music_maker.audio import write_audio
     from music_maker.studio import computer
     from music_maker.timing import Times
@@ -64,6 +66,9 @@ def songs_to_add(workspace: Path) -> None:
     workspace.mkdir(parents=True, exist_ok=True)
     for name in ("Tune", "Slow", "Broken", "Download"):
         write_audio(workspace.parent / f"{name}.wav", doubtful_song().mix, RATE)
+    fake_sheets.write_pdf(workspace.parent / "Sheet.pdf", 2)
+    for number in (1, 2):
+        fake_sheets.write_picture(workspace.parent / f"Cutting {number}.png", 1600 + number)
 
 
 def serve(workspace: Path, port: int) -> None:

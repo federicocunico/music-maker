@@ -31,6 +31,12 @@ class Space:
 
 
 class ServerRules(Rules):
+    # A page takes about one, and all steps of a sheet of 200 pages a minute. Who sends another kind keeps
+    # the server busy.
+    page_seconds, sheet_seconds = 60, 15 * 60
+    # What a page that is a picture gets besides: it takes up to ten.
+    picture_seconds = 30
+
     def __init__(self, folder: Path):
         self.file = folder / "queue.json"
         self._kept = Kept(folder / "rules.json", {"places": PLACES[0], "paused": False, "peaks": {}})

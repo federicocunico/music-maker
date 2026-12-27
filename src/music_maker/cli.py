@@ -16,18 +16,32 @@ from rich.progress import BarColumn, Progress, TextColumn, TimeElapsedColumn, Ti
 from rich.table import Table
 
 from .config import MODES, in_container, keep_no_memory, shown, workspace_dir
-from .project import ImportFailed, Project, find_project, list_projects
+from .project import (
+    ImportFailed,
+    Project,
+    find_project,
+    import_sheet,
+    is_picture_file,
+    is_sheet_file,
+    known_project,
+    list_projects,
+)
 from .storage import read_json, remove_tree
 
 app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
-    help="Turn a recording into a Guitar Pro tab.",
+    help="Turn a recording or a sheet into a Guitar Pro tab.",
 )
 console = Console(highlight=False)
+DOUBTS_SHOWN = 20  # of a sheet, in the terminal
+WRONG_SHOWN = 40  # bars of a folder of sheets that is measured
 
-Song = Annotated[str, typer.Argument(help="An audio file, or the name of a song already imported.")]
+Song = Annotated[
+    str,
+    typer.Argument(help="An audio file, a sheet as PDF or picture, or the name of a song already imported."),
+]
 
 
 def main() -> None:
@@ -48,9 +62,12 @@ def fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
-def open_song(song: str) -> Project:
+def open_song(*song: str) -> Project:
+    """The song of a name or a file, or that of several pictures."""
     try:
-        return find_project(song, workspace_dir())
+        if len(song) > 1:
+            return import_sheet([Path(picture) for picture in song], workspace_dir())
+        return find_project(song[0], workspace_dir())
     except ImportFailed as e:
         raise fail(str(e)) from None
 
@@ -72,10 +89,12 @@ def download(url: str) -> Project:
 
 @app.command()
 def run(
-    song: Annotated[
-        str,
+    songs: Annotated[
+        list[str],
         typer.Argument(
-            help="An audio file, an MP4 video, a YouTube link, or the name of a song already imported."
+            metavar="SONG",
+            help="An audio file, an MP4 video, a YouTube link, a sheet as PDF, PNG or JPEG, or the name of a "
+            "song already imported. Several pictures are the pages of one sheet.",
         ),
     ],
     auto: Annotated[bool, typer.Option("--auto", help="Accept every proposal without asking.")] = False,
@@ -115,13 +134,25 @@ def run(
         settings.check("voicing", voicing)
     except settings.SettingsError as e:
         raise fail(str(e)) from None
-    for check in (doctor.check_ffmpeg(), doctor.check_node()):
-        if check.state == "problem":
-            raise fail(f"{check.name}: {check.detail}. {check.fix}")
+    song = songs[0]
+    if len(songs) > 1 and not all(map(is_picture_file, songs)):
+        raise fail("One song at a time. Only PNG and JPEG pictures, the pages of one sheet, go together.")
+    sheet = from_sheet(song)
+    for check in [doctor.check_node] if sheet else [doctor.check_ffmpeg, doctor.check_node]:
+        if (found := check()).state == "problem":
+            raise fail(f"{found.name}: {found.detail}. {found.fix}")
     if fallback and lighter:
         raise fail("Choose either --lighter or --fallback, not both.")
-    project = download(song) if youtube.is_link(song) else open_song(song)
+    if sheet and any(choice is not None for choice in (mode, fallback, lighter, harmony, voicing)):
+        raise fail("A sheet is read, not heard: of the options only --auto is for it.")
+    project = download(song) if youtube.is_link(song) else open_song(*songs)
     console.print(f"[bold]{escape(project.info['title'])}[/]  {shown(project.root)}", soft_wrap=True)
+    if sheet:
+        if pictures := project.info.get("pictures"):
+            console.print(f"Read as pictures: {len(pictures)} of {project.info['pages']} pages.")
+        settings.configure(project, auto=auto)
+        advance(project, auto)
+        return
     # Always the most accurate way unless this run asks otherwise.
     settings.configure(
         project,
@@ -133,6 +164,12 @@ def run(
         voicing=voicing,
     )
     advance(project, auto)
+
+
+def from_sheet(song: str) -> bool:
+    """Whether this song is made from a sheet, or would be: asked before it is imported."""
+    known = known_project(song, workspace_dir())
+    return not known.has_sound if known else is_sheet_file(song)
 
 
 def run_again(project: Project) -> str:
@@ -158,16 +195,17 @@ def advance(project: Project, auto: bool = False) -> None:
     while True:
         try:
             pipeline = to_run(project)
-            if pipeline.settings["engine"] == "fallback":
-                announce_fallback(project)
-            announce_cost(project, pipeline)
+            if project.has_sound:
+                if pipeline.settings["engine"] == "fallback":
+                    announce_fallback(project)
+                announce_cost(project, pipeline)
             with progress() as on_event:
                 pipeline.on_event = on_event
                 outcome = pipeline.run(auto=auto)
         except Exception as e:
             if (known := explain(e)) is None:
                 raise
-            if out_of_memory(e) and settings.load(project).models == settings.LARGE:
+            if out_of_memory(e) and project.has_sound and settings.load(project).models == settings.LARGE:
                 known += " If it happens again, add --lighter for a model that needs less."
             raise fail(known) from None
         if outcome.waiting_for is None:
@@ -303,10 +341,47 @@ def clock(seconds: float) -> str:
     return f"{int(seconds // 60)}:{seconds % 60:04.1f}"
 
 
+def settled(proposal: dict) -> dict:
+    """The proposal once it was seen: what is uncertain about it is not said again after every change."""
+    return {**proposal, "uncertain": [], "assumed": [], "unsure": []}
+
+
+def show_tracks(value: dict, proposal: dict) -> None:
+    """The tracks of a sheet, and what was assumed where nothing is printed."""
+    from .stages.sheet import tuning_name
+
+    table = Table("track", "name", "kind", "staves", "tuning", "capo", box=None, header_style="dim")
+    kinds = {s["id"]: s["kind"] for s in proposal["staves"]}
+    for track in value["tracks"]:
+        strings = track["strings"]
+        table.add_row(
+            track["id"],
+            escape(track["name"]),
+            track["kind"],
+            ", ".join(f"{s} ({kinds.get(s, '?')})" for s in track["staves"]),
+            tuning_name(strings) or ",".join(map(str, strings)) if strings else "",
+            str(track["capo"] or ""),
+        )
+    console.print(table)
+    console.print(f"Tempo: {value['tempo']:g} quarter notes a minute")
+    if proposal["assumed"] or proposal["unsure"]:
+        console.print("[yellow]Worth checking:[/]")
+    for item in proposal["assumed"]:
+        console.print(f"  - {escape(item['text'])}", soft_wrap=True)
+    if proposal["unsure"]:
+        listed = ", ".join(str(n + 1) for n in proposal["unsure"][:8])
+        more = ", ..." if len(proposal["unsure"]) > 8 else ""
+        console.print(
+            f"  - Some staves are hidden, and which ones is a guess in the rows of staves {listed}{more}."
+        )
+
+
 def show(project: Project, checkpoint: str, value: dict, proposal: dict, problem: str | None = None) -> None:
     """The current value, what is uncertain about it and what to listen to."""
     if problem:
         console.print(f"[yellow]Your earlier choice no longer applies: {escape(problem)}[/]")
+    if checkpoint == "tracks":
+        return show_tracks(value, proposal)
     if checkpoint == "lineup":
         console.print("Instruments: " + ", ".join(p["id"] for p in value["parts"]))
     elif checkpoint == "rhythm":
@@ -388,7 +463,7 @@ def ask(
         except EditError as e:
             console.print(f"[red]{escape(str(e))}[/]")
             continue
-        show(project, checkpoint, value, {**proposal, "uncertain": []})
+        show(project, checkpoint, value, settled(proposal))
         if checkpoint == "rhythm":
             console.print(f"[dim]With your change: {preview(project, value)}[/]")
 
@@ -406,9 +481,10 @@ def preview(project: Project, value: dict) -> Path:
 @app.command()
 def decide(
     song: Song,
-    checkpoint: Annotated[str, typer.Argument(help="lineup, rhythm or parts.")],
+    checkpoint: Annotated[str, typer.Argument(help="lineup, rhythm or parts; for a sheet, tracks.")],
     commands: Annotated[
-        list[str] | None, typer.Argument(help='Changes such as "winds=sax" or "bpm 98"; "ok" accepts.')
+        list[str] | None,
+        typer.Argument(help='Changes such as "winds=sax", "bpm 98" or "capo t1 2"; "ok" accepts.'),
     ] = None,
     reset: Annotated[
         bool, typer.Option("--reset", help="Forget your choice and use the proposal again.")
@@ -418,11 +494,15 @@ def decide(
     from .checkpoints import change, load
     from .edits import EditError
     from .pipeline import Decisions
-    from .song import CHECKPOINTS, before_a_change
+    from .song import CHECKPOINTS, SHEET_CHECKPOINTS, before_a_change, checkpoints_of
 
-    if checkpoint not in CHECKPOINTS:
-        raise fail(f"Unknown checkpoint {checkpoint!r}. Use {', '.join(CHECKPOINTS)}.")
+    if checkpoint not in (*CHECKPOINTS, *SHEET_CHECKPOINTS):
+        raise fail(f"Unknown checkpoint {checkpoint!r}. Use {', '.join([*CHECKPOINTS, *SHEET_CHECKPOINTS])}.")
     project = open_song(song)
+    if checkpoint not in checkpoints_of(project):
+        raise fail(
+            f"This song does not ask about the {checkpoint}. Use {', '.join(checkpoints_of(project))}."
+        )
     decisions = Decisions(project)
     if reset:
         console.print("Choice removed." if decisions.reset(checkpoint) else "There was no saved choice.")
@@ -438,7 +518,7 @@ def decide(
                     value = change(project, checkpoint, value, command, proposal)
         except EditError as e:
             raise fail(str(e)) from None
-        show(project, checkpoint, value, {**proposal, "uncertain": []})
+        show(project, checkpoint, value, settled(proposal))
     elif interactive():
         value = ask(project, checkpoint, value, proposal, problem)
         if value is None:
@@ -457,6 +537,8 @@ def summary(project: Project, files: list[Path], accepted: dict, seconds: float)
     console.rule("Tab ready")
     for file in files:
         console.print(f"  {shown(file)}", soft_wrap=True)
+    if not project.has_sound:
+        return sheet_summary(project, report)
     console.print(
         f"{report['notes']} notes, {report['doubtful']} of them doubtful; {report['candidates']} weaker detections left out."
     )
@@ -482,6 +564,33 @@ def summary(project: Project, files: list[Path], accepted: dict, seconds: float)
             show(project, checkpoint, proposal["value"], proposal, proposal["problem"])
             console.print(f"  [dim]change it with: music-maker decide {project.name} {checkpoint}[/]")
     console.print(f"[dim]{seconds / 60:.1f} minutes[/]")
+
+
+def counted(number: int, what: str) -> str:
+    return f"{number} {what}{'' if number == 1 else 's'}"
+
+
+def sheet_summary(project: Project, report: dict) -> None:
+    """What was read of a sheet, and every place that was not clear."""
+    names = {t["id"]: t["name"] for t in read_json(project.stage_dir("arrange") / "score.json")["tracks"]}
+    counts = ", ".join(counted(report[f"{what}s"], what) for what in ("track", "bar", "note"))
+    console.print(f"{counts}.")
+    if not report["doubts"]:
+        console.print("[green]Nothing to check: every bar adds up and every sign is known.[/]")
+    else:
+        console.print(f"[yellow]{counted(len(report['doubts']), 'place')} to check:[/]")
+    for doubt in report["doubts"][:DOUBTS_SHOWN]:
+        where = f"{names.get(doubt.get('track'), 'All tracks')}, bar {doubt['bar'] + 1}"
+        console.print(f"  - {escape(where)}: {escape(doubt['text'])}", soft_wrap=True)
+    if len(report["doubts"]) > DOUBTS_SHOWN:
+        console.print(
+            f"  and {len(report['doubts']) - DOUBTS_SHOWN} more, which the studio shows one by one."
+        )
+    if report["assumed"]:
+        console.print("[yellow]Assumed, because it is not printed:[/]")
+        for item in report["assumed"]:
+            console.print(f"  - {escape(item['text'])}", soft_wrap=True)
+        console.print(f"  [dim]change it with: music-maker decide {project.name} tracks[/]")
 
 
 @app.command()
@@ -676,6 +785,8 @@ def reference(
     from .evaluation import reference as references
 
     project = open_song(song)
+    if not project.has_sound:
+        raise fail("This song was made from a sheet, so there is no recording to measure against.")
     names = [t.strip() for t in tracks.split(",")] if tracks else None
     try:
         if remove:
@@ -718,8 +829,31 @@ def evaluate(
     guitars: Annotated[
         bool, typer.Option("--guitars", help="Measure how two guitars are divided, on synthetic mixes.")
     ] = False,
+    sheets: Annotated[
+        Path | None,
+        typer.Option(help="Measure how a folder of sheets is read; docs/evaluation.md says what it holds."),
+    ] = None,
+    number: Annotated[
+        int, typer.Option(min=1, help="With --sheets: this many, from all over the folder.")
+    ] = 100,
+    everything: Annotated[bool, typer.Option("--all", help="With --sheets: every sheet.")] = False,
+    record: Annotated[
+        bool,
+        typer.Option("--record", help="With --sheets: keep the figures in the folder, to compare later."),
+    ] = False,
+    pictures: Annotated[
+        int,
+        typer.Option(
+            min=0, max=600, help="With --sheets: read pictures of the pages, with so many dots to an inch."
+        ),
+    ] = 0,
+    jpeg: Annotated[
+        int, typer.Option(min=0, max=95, help="With --pictures: JPEG pictures of this quality.")
+    ] = 0,
 ) -> None:
     """Measure how many notes are right, and compare configurations."""
+    if sheets:
+        return sheet_tables(sheets, None if everything else number, record, report, pictures, jpeg)
     if techniques:
         return technique_table(report)
     if guitars:
@@ -814,6 +948,62 @@ def evaluate(
     if report:
         report.write_text(comparing.markdown(rows) + "\n", encoding="utf-8")
         console.print(f"Tables written to {report}", soft_wrap=True)
+
+
+def sheet_tables(
+    folder: Path, number: int | None, record: bool, report: Path | None, dpi: int = 0, quality: int = 0
+) -> None:
+    from .evaluation import sheet_figures as figures
+    from .evaluation.sheets import As, SheetProblem, measure, sheets_in, spread
+
+    if quality and not dpi:
+        raise fail("--jpeg goes with --pictures.")
+    how = As(dpi, quality)
+    try:
+        found, others = sheets_in(folder)
+    except SheetProblem as e:
+        raise fail(str(e)) from None
+    if not found:
+        raise fail(f"No PDF in {folder} has its content beside it. docs/evaluation.md says how to add it.")
+    chosen = spread(found, number or len(found))
+    console.print(
+        f"{len(chosen)} of {len(found)} sheets." + (f" {others} have no content." if others else "")
+    )
+    with Progress(console=console, transient=True) as progress:
+        outcomes = list(progress.track(measure(chosen, how=how), total=len(chosen), description="Reading"))
+    for title, columns, rows in figures.tables(outcomes):
+        table = Table(title=title, title_justify="left", padding=(0, 0, 0, 1))
+        for i, column in enumerate(columns):
+            table.add_column(column, no_wrap=i == 0, overflow="fold")
+        for row in rows:
+            table.add_row(*row)
+        console.print(table)
+    console.print(
+        "Bars: right means every note with its place, length, tie, voice and pitch, string and fret or drum. "
+        "Elements: how many are right, then how many were missed (-) and invented (+). "
+        "The lengths of a tab alone are not on the page, so there only the order counts."
+    )
+    if moved := sum(outcome.in_own_key for outcome in outcomes):
+        console.print(f"Compared as they sound, because they are written in another key: {moved} staves.")
+    for marked, title in ((False, "Wrong, and not marked"), (True, "Wrong, and marked")):
+        lines = figures.wrong_bars(outcomes, marked)
+        for line in [f"{title}:", *lines[:WRONG_SHOWN]] if lines else []:
+            console.print(escape(line), soft_wrap=True)
+        if len(lines) > WRONG_SHOWN:
+            console.print(f"and {len(lines) - WRONG_SHOWN} more")
+    if report:
+        report.write_text(figures.markdown(outcomes), encoding="utf-8")
+        console.print(f"Tables written to {report}", soft_wrap=True)
+    before = figures.recorded(folder, how)
+    worse = figures.worse(before, outcomes)
+    if record:
+        console.print(f"Recorded in {figures.record(folder, outcomes, how)}", soft_wrap=True)
+    elif not before:
+        console.print("No figures are recorded for this folder yet: --record keeps these.")
+    elif worse:
+        raise fail("Worse than recorded:\n" + "\n".join(worse))
+    else:
+        console.print("Nothing is worse than recorded.")
 
 
 def guitar_table(report: Path | None) -> None:

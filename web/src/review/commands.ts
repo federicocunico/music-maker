@@ -9,7 +9,8 @@ export interface Outside {
 export function commands(session: Session, outside: Outside): (command: string, arg?: number) => void {
     const c = session.controller;
     const move = (go: () => void) => () => session.move(go);
-    const edit = (change: () => ReturnType<typeof c.undo>) => () => session.run(change);
+    const here = (change: () => ReturnType<typeof c.undo>) => session.here(() => session.run(change));
+    const edit = (change: () => ReturnType<typeof c.undo>) => () => here(change);
     const markHere = () => session.state.marks.find((m) => m.id === session.state.selected);
 
     const table: Record<string, (arg: number) => void> = {
@@ -28,8 +29,11 @@ export function commands(session: Session, outside: Outside): (command: string, 
         previousDoubt: () => session.step(-1),
         keepNote: () => {
             const mark = markHere();
+            const doubt = session.state.doubts.find((d) => d.id === session.state.selected);
             if (mark) {
                 session.accept(mark);
+            } else if (doubt) {
+                session.acceptDoubt(doubt);
             }
         },
         deleteNote: () => {
@@ -37,12 +41,12 @@ export function commands(session: Session, outside: Outside): (command: string, 
             if (mark) {
                 session.reject(mark);
             } else {
-                session.run(() => c.deleteNoteAtCursor());
+                here(() => c.deleteNoteAtCursor());
             }
         },
 
-        setFret: (fret) => session.run(() => c.setFretAtCursor(fret)),
-        setDuration: (value) => session.run(() => c.setDurationAtCursor(value)),
+        setFret: (fret) => here(() => c.setFretAtCursor(fret)),
+        setDuration: (value) => here(() => c.setDurationAtCursor(value)),
         durationLonger: edit(() => c.stepDurationAtCursor(1)),
         durationShorter: edit(() => c.stepDurationAtCursor(-1)),
         toggleDot: edit(() => c.toggleDotAtCursor()),
@@ -51,7 +55,7 @@ export function commands(session: Session, outside: Outside): (command: string, 
         insertBeat: edit(() => c.insertBeatAtCursor()),
         deleteBeat: edit(() => c.deleteBeatAtCursor()),
         insertBar: () => session.insertBar(),
-        appendBar: edit(() => c.appendBarAtEnd()),
+        appendBar: () => session.run(() => c.appendBarAtEnd()),
         deleteBar: () => session.deleteBar(),
 
         toggleHammer: edit(() => c.toggleNoteEffectAtCursor("hammerPull")),

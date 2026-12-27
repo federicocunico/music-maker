@@ -1,11 +1,14 @@
 // Written by `python tests/test_contract.py` from the server's code. Do not edit.
 
-import type { Accuracy, AdminState, AnswerView, Computer, Consequences, Invited, Kinds, LineupValue, LogEntry, Me, PartsValue, People, Question, ReferenceInfo, RhythmValue, RunLog, ScoreInfo, Song, Version } from "./api.ts";
+import type { Accuracy, AdminState, AnswerView, Computer, Consequences, Invited, Kinds, LineupValue, LogEntry, Me, PartsValue, People, Question, ReferenceInfo, RhythmValue, RunLog, ScoreInfo, SheetScoreInfo, Song, TracksQuestion, Version } from "./api.ts";
 
 export const newSong = {
     "id": "tune",
     "title": "Tune",
     "url": null,
+    "source": "sound",
+    "pages": null,
+    "pictures": 0,
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
@@ -104,6 +107,9 @@ export const askedSong = {
     "id": "tune",
     "title": "Tune",
     "url": null,
+    "source": "sound",
+    "pages": null,
+    "pictures": 0,
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
@@ -272,6 +278,9 @@ export const song = {
     "id": "tune",
     "title": "Tune",
     "url": null,
+    "source": "sound",
+    "pages": null,
+    "pictures": 0,
     "duration": 16.0,
     "size": 1,
     "mode": "quality",
@@ -472,6 +481,9 @@ export const songs = [
         "id": "tune",
         "title": "Tune",
         "url": null,
+        "source": "sound",
+        "pages": null,
+        "pictures": 0,
         "duration": 16.0,
         "size": 1,
         "mode": "quality",
@@ -1260,6 +1272,7 @@ export const consequences = {
 } satisfies Consequences;
 
 export const score = {
+    "source": "sound",
     "score": "0000000000000000",
     "title": "Tune",
     "beatsPerBar": 4,
@@ -1429,6 +1442,450 @@ export const references = [
         "count": 182
     }
 ] satisfies ReferenceInfo[];
+
+export const newSheet = {
+    "id": "sheet",
+    "title": "Sheet",
+    "url": null,
+    "source": "sheet",
+    "pages": 2,
+    "pictures": 0,
+    "duration": null,
+    "size": 1,
+    "mode": "quality",
+    "model": "muscriptor",
+    "auto": false,
+    "stages": [
+        {
+            "name": "pages",
+            "title": "Reading the pages",
+            "done": false
+        },
+        {
+            "name": "staves",
+            "title": "Finding staves and tracks",
+            "done": false
+        },
+        {
+            "name": "notes",
+            "title": "Reading the notes",
+            "done": false
+        },
+        {
+            "name": "arrange",
+            "title": "Writing the tab",
+            "done": false
+        },
+        {
+            "name": "export",
+            "title": "Exporting",
+            "done": false
+        }
+    ],
+    "ready": false,
+    "waiting": null,
+    "confirmed": [],
+    "notes": null,
+    "doubtful": null,
+    "job": null,
+    "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": "tracks",
+    "secondsLeft": 1,
+    "runProgress": null,
+    "stems": [],
+    "exports": []
+} satisfies Song;
+
+export const askedSheet = {
+    "id": "sheet",
+    "title": "Printed Title",
+    "url": null,
+    "source": "sheet",
+    "pages": 2,
+    "pictures": 0,
+    "duration": null,
+    "size": 1,
+    "mode": "quality",
+    "model": "muscriptor",
+    "auto": false,
+    "stages": [
+        {
+            "name": "pages",
+            "title": "Reading the pages",
+            "done": true
+        },
+        {
+            "name": "staves",
+            "title": "Finding staves and tracks",
+            "done": true
+        },
+        {
+            "name": "notes",
+            "title": "Reading the notes",
+            "done": false
+        },
+        {
+            "name": "arrange",
+            "title": "Writing the tab",
+            "done": false
+        },
+        {
+            "name": "export",
+            "title": "Exporting",
+            "done": false
+        }
+    ],
+    "ready": false,
+    "waiting": "tracks",
+    "confirmed": [],
+    "notes": null,
+    "doubtful": null,
+    "job": null,
+    "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": "tracks",
+    "secondsLeft": 1,
+    "runProgress": null,
+    "stems": [],
+    "exports": []
+} satisfies Song;
+
+export const tracksQuestion = {
+    "value": {
+        "tempo": 120,
+        "tracks": [
+            {
+                "id": "t1",
+                "name": "Guitar",
+                "kind": "guitar",
+                "staves": [
+                    "s1",
+                    "s2"
+                ],
+                "strings": [
+                    40,
+                    45,
+                    50,
+                    55,
+                    59,
+                    64
+                ],
+                "capo": 0
+            },
+            {
+                "id": "t2",
+                "name": "Piano",
+                "kind": "piano",
+                "staves": [
+                    "s3",
+                    "s4"
+                ],
+                "strings": null,
+                "capo": 0
+            },
+            {
+                "id": "t3",
+                "name": "Drums",
+                "kind": "drums",
+                "staves": [
+                    "s5"
+                ],
+                "strings": null,
+                "capo": 0
+            }
+        ]
+    },
+    "proposal": {
+        "value": {
+            "tempo": 120,
+            "tracks": [
+                {
+                    "id": "t1",
+                    "name": "Guitar",
+                    "kind": "guitar",
+                    "staves": [
+                        "s1",
+                        "s2"
+                    ],
+                    "strings": [
+                        40,
+                        45,
+                        50,
+                        55,
+                        59,
+                        64
+                    ],
+                    "capo": 0
+                },
+                {
+                    "id": "t2",
+                    "name": "Piano",
+                    "kind": "piano",
+                    "staves": [
+                        "s3",
+                        "s4"
+                    ],
+                    "strings": null,
+                    "capo": 0
+                },
+                {
+                    "id": "t3",
+                    "name": "Drums",
+                    "kind": "drums",
+                    "staves": [
+                        "s5"
+                    ],
+                    "strings": null,
+                    "capo": 0
+                }
+            ]
+        },
+        "staves": [
+            {
+                "id": "s1",
+                "kind": "staff",
+                "strings": null
+            },
+            {
+                "id": "s2",
+                "kind": "tab",
+                "strings": 6
+            },
+            {
+                "id": "s3",
+                "kind": "staff",
+                "strings": null
+            },
+            {
+                "id": "s4",
+                "kind": "staff",
+                "strings": null
+            },
+            {
+                "id": "s5",
+                "kind": "drums",
+                "strings": null
+            }
+        ],
+        "assumed": [
+            {
+                "what": "tempo",
+                "track": null,
+                "text": "No tempo is printed, so 120 was taken."
+            }
+        ],
+        "picture": {
+            "page": 1,
+            "top": 30,
+            "bottom": 400,
+            "staves": {
+                "s1": [
+                    114,
+                    142
+                ],
+                "s2": [
+                    214,
+                    242
+                ]
+            }
+        },
+        "unsure": [
+            0
+        ]
+    },
+    "confirmed": false,
+    "problem": null,
+    "barTimes": null,
+    "notes": null,
+    "systems": [
+        {
+            "page": 1,
+            "top": 30,
+            "bottom": 400,
+            "first": 0,
+            "bars": 2
+        }
+    ]
+} satisfies TracksQuestion;
+
+export const sheet = {
+    "id": "sheet",
+    "title": "Printed Title",
+    "url": null,
+    "source": "sheet",
+    "pages": 2,
+    "pictures": 0,
+    "duration": 3.0,
+    "size": 1,
+    "mode": "quality",
+    "model": "muscriptor",
+    "auto": true,
+    "stages": [
+        {
+            "name": "pages",
+            "title": "Reading the pages",
+            "done": true
+        },
+        {
+            "name": "staves",
+            "title": "Finding staves and tracks",
+            "done": true
+        },
+        {
+            "name": "notes",
+            "title": "Reading the notes",
+            "done": true
+        },
+        {
+            "name": "arrange",
+            "title": "Writing the tab",
+            "done": true
+        },
+        {
+            "name": "export",
+            "title": "Exporting",
+            "done": true
+        }
+    ],
+    "ready": true,
+    "waiting": null,
+    "confirmed": [],
+    "notes": 18,
+    "doubtful": 1,
+    "job": null,
+    "after": null,
+    "before": 0,
+    "startsAt": null,
+    "endsAt": null,
+    "stopsAt": null,
+    "secondsLeft": 1,
+    "runProgress": null,
+    "stems": [],
+    "exports": []
+} satisfies Song;
+
+export const sheetScore = {
+    "source": "sheet",
+    "score": "0000000000000000",
+    "title": "Printed Title",
+    "beatsPerBar": 4,
+    "barTimes": [
+        0,
+        2.0
+    ],
+    "times": [
+        [
+            4,
+            4
+        ],
+        [
+            2,
+            4
+        ]
+    ],
+    "passes": 0,
+    "tracks": [
+        {
+            "id": "t1",
+            "kind": "guitar",
+            "name": "Guitar",
+            "percussion": false,
+            "strings": [
+                40,
+                45,
+                50,
+                55,
+                59,
+                64
+            ],
+            "stem": null
+        },
+        {
+            "id": "t2",
+            "kind": "piano",
+            "name": "Piano",
+            "percussion": false,
+            "strings": null,
+            "stem": null
+        },
+        {
+            "id": "t3",
+            "kind": "drums",
+            "name": "Drums",
+            "percussion": true,
+            "strings": null,
+            "stem": null
+        }
+    ],
+    "marks": [],
+    "candidates": [],
+    "suggestions": [],
+    "rejected": [],
+    "techniques": [],
+    "doubts": [
+        {
+            "id": "d1",
+            "track": "t1",
+            "bar": 1,
+            "reason": "sign",
+            "text": "An unknown sign.",
+            "tick": 960
+        }
+    ],
+    "repeats": true,
+    "assumed": [
+        {
+            "what": "tempo",
+            "track": null,
+            "text": "No tempo is printed, so 120 was taken."
+        }
+    ],
+    "pages": [
+        {
+            "width": 595.0,
+            "height": 842.0
+        },
+        {
+            "width": 595.0,
+            "height": 842.0
+        }
+    ],
+    "places": [
+        {
+            "page": 1,
+            "top": 30,
+            "bottom": 400,
+            "x0": 60,
+            "x1": 300,
+            "number": 1,
+            "tracks": {
+                "t1": [
+                    214,
+                    342
+                ]
+            }
+        },
+        {
+            "page": 1,
+            "top": 30,
+            "bottom": 400,
+            "x0": 300,
+            "x1": 540,
+            "number": 2,
+            "tracks": {
+                "t1": [
+                    214,
+                    342
+                ]
+            }
+        }
+    ]
+} satisfies SheetScoreInfo;
 
 export const nobody = {
     "server": true,

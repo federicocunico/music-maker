@@ -340,6 +340,31 @@ def test_terminal_and_browser_share_their_answers(studio, tmp_path, workspace):
 
 
 @needs_node
+def test_an_answer_of_another_form_is_refused_with_a_sentence(studio, tmp_path):
+    song = add(studio, tmp_path)
+    run(studio, song)
+    parts = studio.get(f"/api/songs/{song}/questions/parts").json()["value"]
+    rhythm = studio.get(f"/api/songs/{song}/questions/rhythm").json()["value"]
+    before = Decisions(Project(tmp_path / "workspace" / song)).all()
+    for checkpoint, value, command in (
+        ("lineup", {}, "+organ"),
+        ("lineup", {"parts": "abc"}, None),
+        ("lineup", {"parts": [{"id": [], "kind": "bass"}]}, None),
+        ("rhythm", {}, "shift 1"),
+        ("rhythm", rhythm, "meter 1e999"),
+        ("rhythm", {**rhythm, "beats_per_bar": 10**400}, None),
+        ("parts", {**parts, "operations": ["remove"]}, None),
+        ("parts", {"parts": [1]}, "remove bass"),
+    ):
+        url = f"/api/songs/{song}/questions/{checkpoint}"
+        said = studio.post(f"{url}/change", json={"value": value, "commands": [command] if command else []})
+        assert said.status_code == 422 and said.json()["detail"].endswith("."), (checkpoint, value, command)
+        if not command:
+            assert studio.put(url, json={"value": value}).status_code == 422
+    assert Decisions(Project(tmp_path / "workspace" / song)).all() == before
+
+
+@needs_node
 def test_changing_an_answer_says_what_runs_again_and_changes_nothing_yet(studio, tmp_path):
     song = add(studio, tmp_path)
     run(studio, song)

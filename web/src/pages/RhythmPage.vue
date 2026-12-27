@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from "vue";
-import { type RhythmValue, type Song } from "../api.ts";
+import type { RhythmValue, SoundSong } from "../api.ts";
 import { clock } from "../common.ts";
 import AnswerBar from "../components/AnswerBar.vue";
 import PlayButton from "../components/PlayButton.vue";
@@ -15,7 +15,7 @@ import { useQuestion } from "./useQuestion.ts";
 /** Seconds shown in the close-up of the drums. */
 const SPAN = 8;
 
-const props = defineProps<{ song: Song }>();
+const props = defineProps<{ song: SoundSong }>();
 const emit = defineEmits<{ answered: [] }>();
 const player = usePlayer();
 const solo = useSolo(player);

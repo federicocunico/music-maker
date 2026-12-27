@@ -1,0 +1,999 @@
+{
+ "source": "sheet",
+ "title": "Changing times",
+ "beats_per_bar": 3,
+ "times": [
+  [
+   3,
+   4
+  ],
+  [
+   3,
+   4
+  ],
+  [
+   5,
+   4
+  ],
+  [
+   6,
+   8
+  ],
+  [
+   6,
+   8
+  ],
+  [
+   12,
+   8
+  ],
+  [
+   7,
+   8
+  ],
+  [
+   9,
+   8
+  ],
+  [
+   2,
+   4
+  ],
+  [
+   2,
+   4
+  ],
+  [
+   2,
+   2
+  ],
+  [
+   4,
+   4
+  ]
+ ],
+ "tempos": [
+  100,
+  100,
+  100,
+  72,
+  72,
+  72,
+  72,
+  72,
+  160.5,
+  160.5,
+  160.5,
+  160.5
+ ],
+ "keys": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "bar_times": [
+  0,
+  1.8,
+  3.6,
+  6.6,
+  9.1,
+  11.6,
+  16.6,
+  19.516667,
+  23.266667,
+  24.01433,
+  24.761994,
+  26.257321,
+  27.752648
+ ],
+ "marks": [],
+ "tracks": [
+  {
+   "id": "t1",
+   "kind": "guitar",
+   "name": "Guitar",
+   "program": 27,
+   "percussion": false,
+   "strings": [
+    40,
+    45,
+    50,
+    55,
+    59,
+    64
+   ],
+   "capo": 0,
+   "bars": [
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 0
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 1
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 2
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 1,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 36,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 3
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 4
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 5
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 1,
+        "pitch": 60,
+        "id": 6
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 48,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 0,
+        "pitch": 64,
+        "id": 7
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 8
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 9
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 10
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 11
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 12
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 13
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 1,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 18,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 14
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": []
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 15
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 16
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 17
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 18
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 19
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 20
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 21
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 0,
+        "pitch": 64,
+        "id": 22
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 0,
+        "pitch": 64,
+        "id": 23
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 24
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 48,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 25
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 54,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 26
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 60,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 27
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 66,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 28
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 29
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 30
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 31
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 1,
+        "pitch": 60,
+        "id": 32
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 1,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 18,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 0,
+        "pitch": 64,
+        "id": 33
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 34
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 35
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 36
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 1,
+        "pitch": 60,
+        "id": 37
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 38
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 39
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 40
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 41
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 48,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 2,
+        "pitch": 57,
+        "id": 42
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 0,
+        "pitch": 45,
+        "id": 43
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 44
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 1,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 24,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 24,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 45
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 46
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 1,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 48,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 47
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 48
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 49
+       }
+      ]
+     }
+    ]
+   ]
+  }
+ ]
+}

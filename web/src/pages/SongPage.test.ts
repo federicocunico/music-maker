@@ -18,6 +18,7 @@ vi.mock("../playback/player.ts", () => ({
 }));
 vi.mock("./ListenPage.vue", () => ({ default: { props: ["refusal"], render: (it: { refusal: string }) => `listen: ${it.refusal}` } }));
 vi.mock("./LineupPage.vue", () => ({ default: { emits: ["answered"], render: (it: { $emit: (what: string) => void }) => h("button", { onClick: () => it.$emit("answered") }, "Answer") } }));
+vi.mock("./TracksPage.vue", () => ({ default: { render: () => "the tracks" } }));
 vi.mock("./TabPage.vue", () => ({ __esModule: true, default: { render: () => "the editor" } }));
 
 let app: ReturnType<typeof createApp> | null = null;
@@ -66,6 +67,23 @@ describe("the steps of a song", () => {
         await open(null, "lineup", true);
         expect(steps()).toEqual(before);
         expect(box.querySelector("[aria-current]")!.textContent!.trim()).toBe("Lineup");
+    });
+});
+
+describe("a song made from a sheet", () => {
+    const sheet = { id: "tune", title: "Tune", source: "sheet", pages: 2, url: null, duration: null, ready: false, waiting: "tracks", confirmed: [], stages: [{ name: "staves", done: true }], job: { state: "waiting" } };
+
+    test("has its own steps, no recording, and asks about its tracks", async () => {
+        asked.mockClear();
+        vi.mocked(api.song).mockResolvedValue(sheet as unknown as Song);
+        app = createApp(SongPage, { id: "tune", step: null });
+        app.mount(box.appendChild(document.createElement("div")));
+        await new Promise((done) => setTimeout(done));
+        expect([...box.querySelectorAll("nav > *")].map((s) => s.textContent!.trim())).toEqual(["Reading", "Tracks", "Tab"]);
+        expect(box.querySelector("[aria-current]")!.textContent!.trim()).toBe("Tracks");
+        expect(box.textContent).toContain("the tracks");
+        expect(document.title).toBe("Tune · Tracks");
+        expect(asked).not.toHaveBeenCalled();
     });
 });
 

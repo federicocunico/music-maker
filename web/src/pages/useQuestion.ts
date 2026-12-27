@@ -2,8 +2,9 @@
 import { computed, type Ref, ref, shallowRef } from "vue";
 import { type AnswerView, api, type Checkpoint, type Consequences, type Question, type Song } from "../api.ts";
 
-export function useQuestion<V>(song: Song, checkpoint: Checkpoint, answered: () => void) {
-    const question = shallowRef<Question<V> | null>(null);
+/** ``Q`` is for a question that is not like the others: the one about a sheet. */
+export function useQuestion<V, Q extends AnswerView<V> = Question<V>>(song: Song, checkpoint: Checkpoint, answered: () => void) {
+    const question = shallowRef<Q | null>(null);
     const value = shallowRef<V | null>(null) as Ref<V | null>;
     const view = shallowRef<AnswerView<V> | null>(null);
     const error = ref("");
@@ -14,7 +15,7 @@ export function useQuestion<V>(song: Song, checkpoint: Checkpoint, answered: () 
 
     async function load() {
         try {
-            question.value = await api.question<V>(song.id, checkpoint);
+            question.value = await api.question<V, Q>(song.id, checkpoint);
             value.value = question.value.value;
             view.value = question.value;
         } catch (e) {
@@ -64,6 +65,7 @@ export function useQuestion<V>(song: Song, checkpoint: Checkpoint, answered: () 
         consequences.value = null;
         try {
             await api.answer(song.id, checkpoint, value.value);
+            question.value = { ...question.value!, value: value.value! }; // no change is left that could be lost
             answered();
         } catch (e) {
             error.value = (e as Error).message;

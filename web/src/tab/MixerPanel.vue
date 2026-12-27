@@ -1,5 +1,7 @@
 <script setup lang="ts">
-/** Volumes of the recording and of the tab, side by side. Solo works across both. */
+/** Volumes of the recording and of the tab, side by side. Solo works across both. A sheet has only the tab. */
+import { computed } from "vue";
+
 export interface Channel {
     id: string;
     name: string;
@@ -9,7 +11,7 @@ export interface Channel {
     mute: boolean;
 }
 
-defineProps<{
+const props = defineProps<{
     recording: Channel[];
     tab: Channel[];
     loading: string[];
@@ -19,18 +21,28 @@ defineProps<{
 }>();
 const emit = defineEmits<{ only: [on: boolean] }>();
 
+const groups = computed(() =>
+    props.recording.length
+        ? [
+              { name: "Recording", list: props.recording },
+              { name: "Tab, played by the computer", list: props.tab },
+          ]
+        : [{ name: "Played by the computer", list: props.tab }],
+);
 const silent = (c: Channel, all: Channel[]) => c.mute || (!c.solo && all.some((x) => x.solo));
 </script>
 
 <template>
     <aside aria-label="Mixer">
-        <button type="button" class="button" :aria-pressed="only" @click="emit('only', !only)">Compare {{ part }} only</button>
-        <template v-for="group in [{ name: 'Recording', list: recording }, { name: 'Tab, played by the computer', list: tab }]" :key="group.name">
+        <button type="button" class="button only" :aria-pressed="only" :title="part" @click="emit('only', !only)">
+            {{ recording.length ? "Compare" : "Play" }} <span class="part">{{ part }}</span> only
+        </button>
+        <template v-for="group in groups" :key="group.name">
             <h3>{{ group.name }}</h3>
             <ul>
                 <li v-for="c in group.list" :key="c.id" :class="{ dim: silent(c, [...recording, ...tab]) }">
                     <span class="color" :style="{ background: c.color }" />
-                    <span class="name" :aria-busy="loading.includes(c.id)">{{ c.name }}{{ loading.includes(c.id) ? " …" : "" }}</span>
+                    <span class="name" :title="c.name" :aria-busy="loading.includes(c.id)">{{ c.name }}{{ loading.includes(c.id) ? " …" : "" }}</span>
                     <button type="button" :aria-pressed="c.solo" :aria-label="`Solo ${c.name}, ${group.name}`" title="Hear only this" @click="c.solo = !c.solo">S</button>
                     <button type="button" :aria-pressed="c.mute" :aria-label="`Mute ${c.name}, ${group.name}`" title="Silence this" @click="c.mute = !c.mute">M</button>
                     <input v-model.number="c.volume" type="range" min="0" max="100" :aria-label="`Volume of ${c.name}, ${group.name}`" />
@@ -59,7 +71,7 @@ ul {
 }
 li {
     display: grid;
-    grid-template-columns: 10px 1fr auto auto;
+    grid-template-columns: 10px minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 2px 8px;
 }
@@ -68,9 +80,22 @@ li {
     height: 10px;
     border-radius: 2px;
 }
+/* A name can be as long as the sheet has it; the whole of it is in the title. */
+.name,
+.part {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .name {
     font-size: 14px;
     color: var(--bright);
+}
+.only {
+    display: flex;
+    justify-content: center;
+    gap: 0.3em;
 }
 .dim .name {
     color: var(--soft);

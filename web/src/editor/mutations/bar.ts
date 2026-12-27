@@ -5,9 +5,11 @@
  * recompute masterbar linking, indices and start ticks.
  */
 import * as alphaTab from "@coderline/alphatab";
+import { restsFor } from "../normalize.ts";
 import { EditorValidationError } from "../validation.ts";
 
 type Score = alphaTab.model.Score;
+type MasterBar = alphaTab.model.MasterBar;
 
 /** Create a rest-only bar in every staff at masterbar position `index` (before the current occupant). */
 export function insertBar(score: Score, index: number): void {
@@ -48,16 +50,15 @@ export function insertBar(score: Score, index: number): void {
             bar.keySignatureType = refBar.keySignatureType;
 
             // Mirror the reference bar's voice layout: voice 0 becomes a real
-            // rest voice (padded by normalization), extra GP voice slots stay
-            // placeholder-empty.
+            // rest voice, as long as the bar (Studio change), extra GP voice
+            // slots stay placeholder-empty.
             for (let v = 0; v < refBar.voices.length; v++) {
                 const voice = new alphaTab.model.Voice();
-                const beat = new alphaTab.model.Beat();
-                beat.duration = alphaTab.model.Duration.Whole;
-                if (v > 0) {
-                    beat.isEmpty = true;
+                const beats = v ? [new alphaTab.model.Beat()] : restsFor(masterBar.calculateDuration());
+                for (const beat of beats) {
+                    beat.isEmpty = v > 0;
+                    voice.addBeat(beat);
                 }
-                voice.addBeat(beat);
                 bar.addVoice(voice);
             }
 
@@ -72,7 +73,77 @@ export function appendBar(score: Score): void {
     insertBar(score, score.masterBars.length);
 }
 
-/** Delete the bar at `index` from the masterbars and every staff. */
+const { Direction } = alphaTab.model;
+
+/** Where a jump goes to. These stand at the start of a bar; the jumps, and the end of the song, at its end. */
+const TARGETS: ReadonlySet<alphaTab.model.Direction> = new Set([Direction.TargetSegno, Direction.TargetSegnoSegno, Direction.TargetCoda, Direction.TargetDoubleCoda]);
+
+/** What is written at the start of a bar that goes, for the one after it. */
+function giveToNext(removed: MasterBar, next: MasterBar): void {
+    // The tempo there is the last one before it, unless it has its own.
+    const tempo = removed.tempoAutomations.at(-1);
+    if (tempo && !next.tempoAutomations.some((a) => a.ratioPosition === 0)) {
+        next.tempoAutomations.unshift(Object.assign(new alphaTab.model.Automation(), tempo, { ratioPosition: 0 }));
+    }
+    next.section ??= removed.section;
+    removed.directions?.forEach((d) => TARGETS.has(d) && next.addDirection(d));
+    if (removed.isRepeatStart && !removed.isRepeatEnd) {
+        next.isRepeatStart = true;
+    }
+}
+
+/**
+ * The end of a repeat and its endings, without the bar at `index`. An ending of
+ * several bars loses one of them. One of a single bar goes, and those after it count
+ * from there; when none is left before the end of the repeat, all of it is repeated.
+ */
+function closeRepeat(bars: MasterBar[], index: number): void {
+    const removed = bars[index];
+    if (removed.isRepeatStart && removed.isRepeatEnd) {
+        return; // it was the whole repeat
+    }
+    const opening = bars.slice(0, index + 1).findLastIndex((b) => b.isRepeatStart);
+    const following = bars.findIndex((b, i) => i > index && b.isRepeatStart);
+    const before = bars.slice(Math.max(opening, 0), index);
+    const after = bars.slice(index + 1, following < 0 ? bars.length : following);
+    const previous = before.at(-1);
+    const next = after.at(0);
+
+    // Some programs name an ending in its first bar only.
+    const end = after.findIndex((b) => b.isRepeatEnd || b.alternateEndings);
+    if (removed.alternateEndings && !removed.isRepeatEnd && next && !next.alternateEndings && after[end]?.isRepeatEnd && !after[end].alternateEndings) {
+        next.alternateEndings = removed.alternateEndings;
+    }
+    const rest = [...before, ...after];
+    const gone = removed.alternateEndings & ~rest.reduce((all, b) => all | b.alternateEndings, 0);
+    const shift = (endings: number) => {
+        let result = 0;
+        for (let bit = 0, to = 0; bit < alphaTab.model.MasterBar.MaxAlternateEndings; bit++) {
+            if (!(gone & (1 << bit))) {
+                result |= endings & (1 << bit) ? 1 << to : 0;
+                to++;
+            }
+        }
+        return result;
+    };
+    const later = gone ? rest.filter((b) => shift(b.alternateEndings) !== b.alternateEndings) : [];
+    later.forEach((b) => (b.alternateEndings = shift(b.alternateEndings)));
+
+    if (removed.isRepeatEnd && !rest.some((b) => b.isRepeatEnd)) {
+        if (previous) {
+            previous.repeatCount = removed.repeatCount;
+        }
+        later.forEach((b) => (b.alternateEndings = 0));
+    } else if (later.length) {
+        const fewer = [...gone.toString(2)].filter((digit) => digit === "1").length;
+        rest.filter((b) => b.isRepeatEnd).forEach((b) => (b.repeatCount = Math.max(2, b.repeatCount - fewer)));
+    }
+}
+
+/**
+ * Delete the bar at `index` from the masterbars and every staff. What is written in it
+ * for the bars around, such as a tempo or one side of a repeat, goes to its neighbours.
+ */
 export function deleteBar(score: Score, index: number): void {
     if (score.masterBars.length <= 1) {
         throw new EditorValidationError("Cannot delete the only bar of the score");
@@ -81,16 +152,15 @@ export function deleteBar(score: Score, index: number): void {
         throw new EditorValidationError(`Invalid bar index ${index}`);
     }
 
-    // Deleting bar 0: carry its song-start tempo over to the next bar unless
-    // that bar already sets its own tempo (an explicit change takes over).
-    if (index === 0) {
-        const removed = score.masterBars[0];
-        const next = score.masterBars[1];
-        const startTempo = removed.tempoAutomations.find((a) => a.ratioPosition === 0);
-        const nextHasOwn = next.tempoAutomations.some((a) => a.ratioPosition === 0);
-        if (startTempo && !nextHasOwn) {
-            next.tempoAutomations.unshift(startTempo);
-        }
+    const removed = score.masterBars[index];
+    const previous = index > 0 ? score.masterBars[index - 1] : null;
+    closeRepeat(score.masterBars, index);
+    if (index + 1 < score.masterBars.length) {
+        giveToNext(removed, score.masterBars[index + 1]);
+    }
+    if (previous) {
+        removed.directions?.forEach((d) => !TARGETS.has(d) && previous.addDirection(d));
+        previous.isDoubleBar ||= removed.isDoubleBar;
     }
 
     score.masterBars.splice(index, 1);

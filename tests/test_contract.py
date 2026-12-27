@@ -18,12 +18,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import fake_sheets
 from fakes import RATE, doubtful_song, install
 from music_maker import doctor, settings, song
 from music_maker.audio import write_audio
 from music_maker.config import MODES, REPO
 from music_maker.models import registry
-from music_maker.project import AUDIO_SUFFIXES, import_song
+from music_maker.project import AUDIO_SUFFIXES, PICTURE_SUFFIXES, SHEET_SUFFIXES, import_sheet, import_song
 from music_maker.refine.techniques import TECHNIQUES
 from music_maker.stages.parts import OPERATIONS
 from music_maker.stems import STEMS
@@ -48,6 +49,9 @@ LISTS = {
     "JOB_STATES": STATES,
     "MODES": MODES,
     "OPERATIONS": OPERATIONS,
+    "PICTURE_SUFFIXES": PICTURE_SUFFIXES,
+    "SHEET_CHECKPOINTS": song.SHEET_CHECKPOINTS,
+    "SHEET_SUFFIXES": SHEET_SUFFIXES,
     "STEMS": STEMS,
     "TECHNIQUES": TECHNIQUES,
     "VOICINGS": settings.VOICINGS,
@@ -162,7 +166,24 @@ def answers(folder: Path, patch) -> dict[str, tuple[str, object]]:
     )
     assert marked.status_code == 200, marked.text
     found["references"] = ("ReferenceInfo[]", ask(f"{here}/references"))
-    return found | of_the_server(folder / "server", folder / "Tune.wav", patch)
+    return (
+        found | of_a_sheet(folder, ask, patch) | of_the_server(folder / "server", folder / "Tune.wav", patch)
+    )
+
+
+def of_a_sheet(folder: Path, ask, patch) -> dict[str, tuple[str, object]]:
+    """What is answered about a song made from a sheet."""
+    fake_sheets.install(patch)
+    project = import_sheet(fake_sheets.write_pdf(folder / "Sheet.pdf", 2), folder / "workspace")
+    here = f"/api/songs/{project.name}"
+    found = {"newSheet": ("Song", ask(here))}
+    song.to_run(project).run()
+    found["askedSheet"] = ("Song", ask(here))
+    found["tracksQuestion"] = ("TracksQuestion", ask(f"{here}/questions/tracks"))
+    song.to_run(project, auto=True).run(auto=True)
+    found["sheet"] = ("Song", ask(here))
+    found["sheetScore"] = ("SheetScoreInfo", ask(f"{here}/score"))
+    return found
 
 
 def of_the_server(workspace: Path, file: Path, patch) -> dict[str, tuple[str, object]]:

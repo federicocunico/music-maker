@@ -1,0 +1,746 @@
+{
+ "source": "sheet",
+ "title": "Signs of the hand",
+ "beats_per_bar": 4,
+ "times": [
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ]
+ ],
+ "tempos": [
+  100,
+  100,
+  100,
+  100,
+  100,
+  100,
+  100
+ ],
+ "keys": [
+  1,
+  1,
+  1,
+  1,
+  1,
+  1,
+  1
+ ],
+ "bar_times": [
+  0,
+  2.4,
+  4.8,
+  7.2,
+  9.6,
+  12.0,
+  14.4,
+  16.8
+ ],
+ "marks": [],
+ "tracks": [
+  {
+   "id": "t1",
+   "kind": "guitar",
+   "name": "Guitar",
+   "program": 27,
+   "percussion": false,
+   "strings": [
+    40,
+    45,
+    50,
+    55,
+    59,
+    64
+   ],
+   "capo": 0,
+   "bars": [
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "stroke": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 5,
+        "pitch": 60,
+        "id": 0
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "stroke": "up",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 5,
+        "pitch": 60,
+        "id": 1
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "stroke": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 2
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "stroke": "up",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 3
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "stroke": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 5,
+        "pitch": 64,
+        "id": 4
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "stroke": "up",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 5,
+        "pitch": 64,
+        "id": 5
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "stroke": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 8,
+        "pitch": 67,
+        "id": 6
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "brush": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 3,
+        "pitch": 43,
+        "id": 7
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 8
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 0,
+        "pitch": 50,
+        "id": 9
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 10
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 11
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 3,
+        "pitch": 67,
+        "id": 12
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "brush": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 3,
+        "pitch": 43,
+        "id": 13
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 14
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 0,
+        "pitch": 50,
+        "id": 15
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 16
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 17
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 3,
+        "pitch": 67,
+        "id": 18
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "brush": "up",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 3,
+        "pitch": 43,
+        "id": 19
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 20
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 0,
+        "pitch": 50,
+        "id": 21
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 22
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 23
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 3,
+        "pitch": 67,
+        "id": 24
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "brush": "down",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 0,
+        "pitch": 40,
+        "id": 25
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 26
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 2,
+        "pitch": 52,
+        "id": 27
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 28
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 29
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 0,
+        "pitch": 64,
+        "id": 30
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "tremolo": 8,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 5,
+        "pitch": 69,
+        "id": 31
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "tremolo": 16,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 7,
+        "pitch": 71,
+        "id": 32
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "tremolo": 32,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 8,
+        "pitch": 72,
+        "id": 33
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "fade": "in",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 34
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "fade": "out",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 35
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "fade": "swell",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 5,
+        "pitch": 64,
+        "id": 36
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 24,
+      "bar": [
+       [
+        0,
+        0
+       ],
+       [
+        30,
+        -4
+       ]
+      ],
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 37
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "bar": [
+       [
+        0,
+        0
+       ],
+       [
+        30,
+        -4
+       ],
+       [
+        60,
+        0
+       ]
+      ],
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 7,
+        "pitch": 62,
+        "id": 38
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 24,
+      "bar": [
+       [
+        0,
+        -2
+       ],
+       [
+        60,
+        -2
+       ]
+      ],
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 5,
+        "pitch": 64,
+        "id": 39
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "bar": [
+       [
+        0,
+        0
+       ],
+       [
+        20,
+        4
+       ],
+       [
+        40,
+        0
+       ]
+      ],
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 12,
+        "pitch": 76,
+        "id": 40
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 1,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 48,
+      "brush": "up",
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 0,
+        "fret": 3,
+        "pitch": 43,
+        "id": 41
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 1,
+        "fret": 2,
+        "pitch": 47,
+        "id": 42
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 2,
+        "fret": 0,
+        "pitch": 50,
+        "id": 43
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 3,
+        "fret": 0,
+        "pitch": 55,
+        "id": 44
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 4,
+        "fret": 0,
+        "pitch": 59,
+        "id": 45
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "string": 5,
+        "fret": 3,
+        "pitch": 67,
+        "id": 46
+       }
+      ]
+     }
+    ]
+   ]
+  }
+ ]
+}

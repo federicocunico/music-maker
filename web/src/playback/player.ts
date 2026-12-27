@@ -59,7 +59,23 @@ export class Player {
     private frame = 0;
     private closed = false;
 
-    constructor(readonly duration: number) {}
+    constructor(private seconds: number) {}
+
+    get duration(): number {
+        return this.seconds;
+    }
+
+    /** A tab without a recording is as long as what is written in it, which editing changes. */
+    setDuration(seconds: number): void {
+        if (seconds === this.seconds) {
+            return;
+        }
+        this.seconds = seconds;
+        this.send({ type: "length", value: Math.round(seconds * RATE) });
+        if (this.state.position > seconds) {
+            this.seek(seconds);
+        }
+    }
 
     /** The sound card starts at the first click, as browsers require. */
     private start(): Promise<AudioWorkletNode> {

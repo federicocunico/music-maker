@@ -33,7 +33,11 @@ def main() -> None:
         messages.write(json.dumps({"kind": kind, **data, **card_memory()}) + "\n")
 
     try:
-        run(root, send) if bars is None else transcribe(root, bars, send)
+        if bars is None:
+            limit_sheet(root)
+            run(root, send)
+        else:
+            transcribe(root, bars, send)
     except Exception as e:
         traceback.print_exc()
         known = explain(e)
@@ -47,6 +51,17 @@ def end_with_server(server: int) -> None:
     os._exit(3)
 
 
+def limit_sheet(root: Path) -> None:
+    """End this process when a sheet takes more than one should: the queue tells why by its code."""
+    from ..config import sheet_memory, sheet_seconds
+    from ..project import Project
+    from ..sheet import limits
+
+    if not Project(root).has_sound:
+        # The PDF is opened by yet another process. What was read of all its pages is here, together.
+        limits.Watch(2 * sheet_memory(), sheet_seconds())
+
+
 def run(root: Path, send) -> None:
     """What to do was saved with the song when the run was asked for."""
     from .. import doctor, downloads, settings
@@ -55,13 +70,16 @@ def run(root: Path, send) -> None:
     from ..song import goes_alone, to_run
     from ..stages.export import publish
 
-    for check in (doctor.check_ffmpeg(), doctor.check_node()):
+    project = Project(root)
+    # A sheet needs no ffmpeg, no model and no graphics card, so nothing is asked about them.
+    checks = [doctor.check_ffmpeg, doctor.check_node] if project.has_sound else [doctor.check_node]
+    for check in (ask() for ask in checks):
         if check.state == "problem":
             send("error", message=f"{check.name}: {check.detail}. {check.fix}")
             return
-    project = Project(root)
-    downloads.follow(lambda download: send("download", download=download))
-    send("device", device=device())
+    if project.has_sound:
+        downloads.follow(lambda download: send("download", download=download))
+        send("device", device=device())
     pipeline = to_run(
         project, on_event=lambda e: send(e.kind, stage=e.stage, fraction=e.fraction, message=e.message)
     )
@@ -126,13 +144,14 @@ def explain(error: Exception) -> str | None:
     from ..models.registry import NoAccess
     from ..refine.retry import RetryProblem
     from ..stages.export import ExportFailed
+    from ..stages.sheet import SheetProblem
 
     if out_of_memory(error):
         return (
             "The graphics card, or the computer, ran out of memory. Close games and other AI programs, "
             "then continue. Finished steps are kept."
         )
-    if isinstance(error, (ExportFailed, NoAccess, RetryProblem)):
+    if isinstance(error, (ExportFailed, NoAccess, RetryProblem, SheetProblem)):
         return str(error)
     if isinstance(error, OSError) and error.errno == 28:
         return "The disk is full. Free some space, then continue. Finished steps are kept."

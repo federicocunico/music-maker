@@ -109,6 +109,21 @@ describe("placing a note", () => {
 });
 
 describe("removing a note", () => {
+    test("grace notes and sevens take no place of others, so nothing is filled up", () => {
+        const { score, edit } = song(":16 5.6{gr} :4 3.6 :16 3.6{tu 7} 3.6{tu 7} 3.6{tu 7} 3.6{tu 7} 3.6{tu 7} 3.6{tu 7} 3.6{tu 7} :2 3.6 | r.1");
+        const beats = beatsOf(staffOf(score, GUITAR).bars[0]);
+        const count = beats.length;
+        edit((t) => removeNote(beats[1].notes[0], t));
+        expect(beatsOf(staffOf(score, GUITAR).bars[0])).toHaveLength(count);
+    });
+
+    test("an empty bar has rests as long as it is", () => {
+        const { score, edit } = song("\\ts 9 8 3.6.4 r.4 r.4 r.4 r.8 | \\ts 3 4 r.2{d}", "\\ts 9 8 r.1 r.8 | \\ts 3 4 r.2{d}");
+        edit((t) => removeNote(findNote(score, GUITAR, 0, 0, 43)!, t));
+        expect(read(score, GUITAR, 0)).toBe("0+3840:- 3840+480:-");
+        expect(read(score, GUITAR, 1)).toBe("0+2880:-");
+    });
+
     test("what prolongs it goes too, and an empty bar has one rest", () => {
         const { score, edit } = song("r.2 3.6.2 | -.6.4 5.6.4 5.6.2");
         edit((t) => removeNote(findNote(score, GUITAR, 0, 1920, 43)!, t));
@@ -163,5 +178,16 @@ describe("strings", () => {
         const chord = fingering(staff(), [43, 47, 50, 55, 59, 67], 3)!;
         expect(chord.map((c) => c.fret)).toEqual([3, 2, 0, 0, 0, 3]);
         expect(fingering(staff(), [40, 41], 3)).toBe(null);
+    });
+
+    test("frets are counted from the capo", () => {
+        const { score, edit } = song("\\capo 3 r.1 | r.1");
+        expect(positions(staffOf(score, GUITAR), 48)).toEqual([
+            { string: 2, fret: 0 },
+            { string: 1, fret: 5 },
+        ]);
+        edit((t) => placeNotes(score, GUITAR, 0, [{ tick: 0, length: 3840, pitch: 44 }], t));
+        const [note] = beatsOf(staffOf(score, GUITAR).bars[0])[0].notes;
+        expect([note.string, note.fret, pitchOf(note)]).toEqual([1, 1, 44]);
     });
 });

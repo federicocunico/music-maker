@@ -6,17 +6,16 @@ const FOLDER = process.env.STUDIO_TEST!;
 const project = (song: string, file: string) => join(FOLDER, "workspace", song, file);
 const decision = (song: string, name: string) => JSON.parse(readFileSync(project(song, "decisions.json"), "utf8"))[name];
 
-/** Drop a file on the page, as a hand would. */
-async function drop(page: Page, name: string): Promise<void> {
-    const bytes = readFileSync(join(FOLDER, name)).toString("base64");
-    const data = await page.evaluateHandle(
-        ([content, title]) => {
-            const transfer = new DataTransfer();
+/** Drop files on the page, as a hand would. */
+async function drop(page: Page, ...names: string[]): Promise<void> {
+    const files = names.map((name) => [readFileSync(join(FOLDER, name)).toString("base64"), name]);
+    const data = await page.evaluateHandle((given) => {
+        const transfer = new DataTransfer();
+        for (const [content, title] of given) {
             transfer.items.add(new File([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], title));
-            return transfer;
-        },
-        [bytes, name],
-    );
+        }
+        return transfer;
+    }, files);
     await page.locator(".drop").dispatchEvent("drop", { dataTransfer: data });
 }
 
@@ -398,4 +397,80 @@ test("a failure shows its reason, and the run continues after the repair", async
     writeFileSync(project("broken", "repaired"), "");
     await page.getByRole("button", { name: "Continue from here" }).click();
     await expect(page.getByRole("tab", { name: "Guitar" })).toBeVisible();
+});
+
+test("pictures dropped together are the pages of one sheet", async ({ page }) => {
+    await page.goto("/");
+    await drop(page, "Cutting 2.png", "Cutting 1.png");
+    await expect(page.getByRole("button", { name: /^GP from Sheet/ })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /^Ask me/ }).click();
+    await page.getByRole("button", { name: "Make the tab" }).click();
+    await expect(page.getByRole("heading", { name: "Which tracks are these?" })).toBeVisible({ timeout: 30_000 });
+    await page.goto("/");
+    await expect(page.getByRole("listitem").filter({ hasText: "Sheet, 2 pages" })).toHaveCount(1);
+});
+
+const LONG = "Acoustic-Grand-Piano-with-a-name-that-has-no-spaces-and-goes-on-and-on-and-on";
+test("a dropped sheet is made into a tab, played without a recording and checked beside its picture", async ({ page }) => {
+    await page.goto("/");
+    await drop(page, "Sheet.pdf");
+    await expect(page.getByRole("button", { name: /^GP from Sheet/ })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: /^Ask me/ }).click();
+    await page.getByRole("button", { name: "Make the tab" }).click();
+
+    await test.step("tracks: split, join and rename", async () => {
+        await expect(page.getByRole("heading", { name: "Which tracks are these?" })).toBeVisible();
+        const guitar = page.getByRole("group", { name: "Guitar", exact: true });
+        await page.getByRole("button", { name: "Split Guitar" }).click();
+        await expect(guitar.getByText("Staff", { exact: true })).toBeVisible();
+        await guitar.getByRole("combobox", { name: "Join Guitar with" }).selectOption({ index: 1 });
+        await expect(guitar.getByText("Staff and tab")).toBeVisible();
+        await guitar.getByRole("textbox", { name: "Name" }).fill("Lead");
+        await guitar.getByRole("textbox", { name: "Name" }).blur();
+        const piano = page.getByRole("group", { name: "Piano", exact: true }).getByRole("textbox", { name: "Name" });
+        await piano.fill(LONG);
+        await piano.blur();
+        await page.getByRole("link", { name: "All songs" }).click();
+        await expect(page.getByRole("heading", { name: "Leave without saving?" })).toBeVisible();
+        await page.getByRole("button", { name: "Stay here" }).click();
+        await page.getByRole("button", { name: "Write the tab" }).click();
+    });
+
+    await test.step("tab: the sound moves the sheet, and a doubt that is settled stays so", async () => {
+        const sheet = page.getByRole("region", { name: "The sheet" });
+        await expect(sheet.getByText("Bar 1 on the sheet, page 1")).toBeVisible();
+        expect(decision("sheet", "tracks").tracks[0].name).toBe("Lead");
+        await expect(sheet.locator("img")).toHaveJSProperty("complete", true);
+        expect(await sheet.locator("img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(1000);
+        // A name as long as this pushes nothing out of its place.
+        await page.getByRole("tab", { name: LONG }).click();
+        const mixer = page.getByRole("complementary", { name: "Mixer" });
+        expect(await mixer.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+        const inside = (await mixer.boundingBox())!;
+        for (const name of [`Mute ${LONG}, Played by the computer`, `Play ${LONG.toLowerCase()} only`]) {
+            const at = (await mixer.getByRole("button", { name }).boundingBox())!;
+            expect(at.x + at.width).toBeLessThan(inside.x + inside.width);
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+        await page.getByRole("tab", { name: "Lead" }).click();
+        await page.getByRole("button", { name: "Play from here" }).click();
+        await expect(sheet.getByText("Bar 2 on the sheet, page 1")).toBeVisible();
+        // Three seconds, though the sheet repeats its two bars: then the sound has ended.
+        await expect(page.getByRole("button", { name: "Play from here" })).toBeVisible({ timeout: 8000 });
+
+        await page.getByRole("button", { name: "Next", exact: true }).click();
+        await expect(page.getByText("An unknown sign.")).toBeVisible();
+        await page.getByRole("button", { name: "It is right" }).click();
+        await expect(page.getByText("Nothing left to check.")).toBeVisible();
+        await page.getByRole("button", { name: "Save a version" }).click();
+        await expect(page.getByLabel("Version")).toHaveValue("1");
+        await page.reload();
+        await expect(page.getByText("Nothing left to check.")).toBeVisible();
+    });
+
+    await test.step("export: a small file, without a recording", async () => {
+        await page.getByRole("button", { name: "Export", exact: true }).click();
+        await expect(page.getByRole("dialog").getByRole("link")).toHaveCount(2);
+        await expect(page.getByRole("dialog").getByRole("link", { name: /\.gp$/ })).toBeVisible();
+    });
 });

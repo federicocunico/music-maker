@@ -2,7 +2,7 @@
 /** The small windows of the tab screen. Adapted from the dialogs of its-mytabs (see THIRD_PARTY.md). */
 import { computed, reactive, ref } from "vue";
 import type { Kinds } from "../api.ts";
-import { colorOf } from "../common.ts";
+import { colorOf, stringNames, tuningName } from "../common.ts";
 import ModalDialog from "../components/ModalDialog.vue";
 import { KEYMAP } from "../editor/keymap.ts";
 import { BEND_PRESETS } from "../editor/mutations/effects.ts";
@@ -15,7 +15,8 @@ const emit = defineEmits<{ close: [] }>();
 const c = props.session.controller;
 const at = c.cursor.resolve()!;
 
-function apply(...changes: Parameters<Session["run"]>[0][]) {
+type Change = Parameters<Session["run"]>[0];
+function apply(...changes: Change[]) {
     if (changes.every((change) => props.session.run(change))) {
         emit("close");
     }
@@ -43,9 +44,9 @@ const bar = reactive({
 });
 const before = { ...bar };
 function applyBar() {
-    const changes: Parameters<typeof apply> = [];
-    if (bar.beats !== before.beats || bar.value !== before.value) {
-        changes.push(() => c.setTimeSignatureAtCursor(bar.beats, bar.value, bar.following));
+    const changes: Change[] = [];
+    if ((bar.beats !== before.beats || bar.value !== before.value) && !props.session.setTime(bar.beats, bar.value, bar.following)) {
+        return;
     }
     if (bar.key !== before.key || bar.minor !== before.minor) {
         changes.push(() => c.setKeySignatureAtCursor(bar.key, bar.minor, bar.following));
@@ -77,7 +78,6 @@ function remove(index: number) {
 const addable = computed(() => props.kinds.kinds.filter((k) => k.id !== "drums"));
 const added = ref("guitar");
 const tuningsOf = (kind: string) => props.kinds.tunings.filter((t) => t.kind === kind);
-const words = (name: string) => name.replace(/^(guitar|bass)-/, "").replaceAll("-", " ");
 function add() {
     const kind = addable.value.find((k) => k.id === added.value)!;
     const taken = new Set(tracks.value.map((t) => t.name));
@@ -151,7 +151,11 @@ const groups = computed(() => [...new Set(KEYMAP.map((k) => k.group))].map((name
                 <span class="color" :style="{ background: colorOf(t.kind) }" />
                 <input class="field name" :value="t.name" :aria-label="`Name of part ${i + 1}`" @change="rename(i, $event)" />
                 <select v-if="t.strings" class="field" :value="tunings[i]" :aria-label="`Tuning of ${t.name}`" @change="retune(i, $event)">
-                    <option v-for="o in tuningsOf(t.strings < 6 ? 'bass' : 'guitar')" :key="o.name" :value="o.strings.join()">{{ words(o.name) }}</option>
+                    <!-- A sheet can have one that is not in the list. -->
+                    <option v-if="!tuningsOf(t.strings < 6 ? 'bass' : 'guitar').some((o) => o.strings.join() === tunings[i])" :value="tunings[i]">
+                        {{ stringNames(tunings[i].split(",").map(Number)) }}
+                    </option>
+                    <option v-for="o in tuningsOf(t.strings < 6 ? 'bass' : 'guitar')" :key="o.name" :value="o.strings.join()">{{ tuningName(o.name) }}</option>
                 </select>
                 <span v-else />
                 <span class="row">

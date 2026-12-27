@@ -18,7 +18,7 @@ const props = defineProps<{
     /** Start of every bar and the end of the last. */
     barTimes?: number[] | null;
     ranges?: Range[];
-    /** Doubtful notes in each bar. */
+    /** Things to check in each bar. */
     doubts?: number[];
     /** How much of the song is done, 0 to 1. */
     done?: number;
@@ -42,7 +42,7 @@ const cells = computed(() =>
 
 <template>
     <div class="strip" role="group" aria-label="The whole song">
-        <div v-if="doubts" class="doubts" role="img" aria-label="Doubtful notes in each bar">
+        <div v-if="doubts" class="doubts" role="img" aria-label="How much there is to check in each bar">
             <span
                 v-for="c in cells"
                 :key="c.start"
@@ -50,7 +50,8 @@ const cells = computed(() =>
             />
         </div>
         <div class="sound">
-            <WaveForm :song="song" stem="mix" :height="52" :points="1000" />
+            <!-- A song without a recording shows something else here, as high as this. -->
+            <slot><WaveForm :song="song" stem="mix" :height="52" :points="1000" /></slot>
             <div v-if="done !== undefined" class="veil" :style="{ left: `${100 * done}%` }" />
             <div v-if="position !== undefined" class="head" :style="{ left: pct(position) }" />
             <input

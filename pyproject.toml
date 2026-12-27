@@ -17,7 +17,14 @@ dependencies = [
     "mido>=1.3",
     "muscriptor==0.4.0",
     "numpy>=2",
+    # Reads the words of a sheet that is a picture. Only its model of letters is used, with onnxruntime.
+    "onnxruntime>=1.20",
+    "rapidocr-onnxruntime==1.4.4",
+    "pillow>=11",
+    # Both read sheets. Another version may give other strokes, and so another tab.
+    "pdfplumber==0.11.11",
     "pretty-midi>=0.2.10",
+    "pypdfium2==5.16.1",
     "rich>=13",
     "scipy>=1.13",
     "soundfile>=0.13",
@@ -51,6 +58,10 @@ packages = ["src/music_maker"]
 # hf-midi-transcription asks for this one from git; the archive holds the same files and needs no git.
 override-dependencies = [
     "piano-transcription-inference @ https://github.com/xavriley/piano_transcription_inference/archive/7568dc7f78b625e40cf9776e2806d164006610e3.tar.gz",
+    # rapidocr-onnxruntime asks for these, but not to read its model. OpenCV needs libraries of the system.
+    "opencv-python; sys_platform == 'never'",
+    "pyclipper; sys_platform == 'never'",
+    "shapely; sys_platform == 'never'",
 ]
 environments = [
     "sys_platform == 'win32' and platform_machine == 'AMD64'",

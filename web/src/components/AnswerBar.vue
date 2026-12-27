@@ -25,7 +25,7 @@ const settled = computed(() => props.song.ready && !props.changed);
     <footer class="bar">
         <div class="small soft">
             <span v-if="error" role="alert" class="problem">{{ error }}</span>
-            <span v-else-if="active">A run is in progress. Stop it in Listen to change this answer.</span>
+            <span v-else-if="active">A run is in progress. Stop it in {{ song.source === "sheet" ? "Reading" : "Listen" }} to change this answer.</span>
             <span v-else-if="settled">This is the answer in use. Change something to write the tab again.</span>
             <span v-else>{{ text }}</span>
         </div>

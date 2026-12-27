@@ -19,6 +19,7 @@ from .stages import (
     parts,
     rhythm,
     separate,
+    sheet,
     techniques,
     transcribe,
 )
@@ -125,6 +126,31 @@ STAGES = [
 ]
 CHECKPOINTS = tuple(s.checkpoint for s in STAGES if s.checkpoint)
 
+# A song made from a sheet. Only the last two read the answer, so that another tuning or another
+# kind of track does not read the pages again. They have the names of those of a recording, because
+# versions, exports and pages find the tab by them.
+SHEET_STAGES = [
+    Stage("pages", sheet.run_pages, title="Reading the pages"),
+    Stage(
+        "staves",
+        sheet.run_staves,
+        title="Finding staves and tracks",
+        needs=("pages",),
+        checkpoint="tracks",
+        check=sheet.check,
+    ),
+    Stage("notes", sheet.run_notes, title="Reading the notes", needs=("pages", "staves")),
+    Stage(
+        "arrange",
+        sheet.run_arrange,
+        title="Writing the tab",
+        needs=("staves", "notes"),
+        decisions=("tracks",),
+    ),
+    Stage("export", export.run, title="Exporting", needs=("arrange",)),
+]
+SHEET_CHECKPOINTS = tuple(s.checkpoint for s in SHEET_STAGES if s.checkpoint)
+
 # Added for songs that ask for lead and rhythm guitar apart, and needed by the stages that use it.
 LEAD_RHYTHM = Stage(
     "lead_rhythm", lead_rhythm.run, title="Separating lead and rhythm guitar", gpu=True, needs=("separate",)
@@ -157,8 +183,13 @@ def stages_of(split: bool, chords: bool = False) -> list[Stage]:
     return found
 
 
-# Every stage a song can have, by name.
-KNOWN_STAGES = {s.name: s for s in stages_of(True, True)}
+# Every stage a song can have, by name. Those that both kinds of song have share title and needs of the card.
+KNOWN_STAGES = {s.name: s for s in [*SHEET_STAGES, *stages_of(True, True)]}
+
+
+def checkpoints_of(project: Project) -> tuple[str, ...]:
+    """The questions this song can ask."""
+    return CHECKPOINTS if project.has_sound else SHEET_CHECKPOINTS
 
 
 def pipeline_settings(chosen: Settings) -> dict:
@@ -176,6 +207,8 @@ def make_pipeline(
 ) -> Pipeline:
     """The pipeline of a song, with what was last chosen for it. ``choices`` are saved first."""
     chosen = configure(project, **choices)
+    if not project.has_sound:
+        return Pipeline(project, SHEET_STAGES, {}, on_event)
     if chosen.engine is None and not chosen.fallback:
         # Made before the models were remembered: whose transcriptions are these?
         for engine in ENGINES:
@@ -203,8 +236,11 @@ def to_run(project: Project, on_event: Callable[[Event], None] = lambda e: None,
 
     A song that has transcriptions keeps their models: others would make them all again, and when
     the better ones are out of reach, replace good notes with worse ones without a word.
+    A sheet needs none.
     """
     pipeline, chosen = make_pipeline(project, on_event, **choices), load(project)
+    if not project.has_sound:
+        return pipeline
     if chosen.fallback or chosen.lighter or heard_with(pipeline):
         engine = chosen.models
     else:

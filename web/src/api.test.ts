@@ -39,6 +39,44 @@ describe("a song from a link", () => {
         answers('{"detail": "nope"}\n');
         await expect(api.link("x", () => {})).rejects.toThrow("nope");
         answers('{"fraction": 0.5}\n');
-        await expect(api.link("x", () => {})).rejects.toThrow("The studio is not running");
+        await expect(api.link("x", () => {})).rejects.toThrow("The studio is not running. Start it again with make studio, then reload this page.");
+    });
+});
+
+describe("files that are sent", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** Stands for the request of the browser, and keeps what was asked. */
+    async function asked(...files: File[]) {
+        const seen: { url?: string; body?: Blob } = {};
+        vi.stubGlobal(
+            "XMLHttpRequest",
+            class {
+                upload = {};
+                status = 200;
+                responseText = '{"id": "tune"}';
+                onload = () => {};
+                open(_: string, url: string) {
+                    seen.url = url;
+                }
+                send(body: Blob) {
+                    seen.body = body;
+                    this.onload();
+                }
+            },
+        );
+        expect(await api.upload(files, () => {})).toEqual({ id: "tune" });
+        return seen;
+    }
+
+    test("one is the body itself", async () => {
+        const file = new File(["abc"], "My song & I.pdf");
+        expect(await asked(file)).toEqual({ url: "/api/songs?filename=My%20song%20%26%20I.pdf", body: file });
+    });
+
+    test("several come one after the other, each with its size", async () => {
+        const seen = await asked(new File(["abc"], "1.png"), new File(["de"], "2.png"));
+        expect(seen.url).toBe("/api/songs?filename=1.png&filename=2.png&size=3&size=2");
+        expect(seen.body!.size).toBe(5);
     });
 });

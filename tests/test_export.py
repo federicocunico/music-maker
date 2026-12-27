@@ -53,6 +53,7 @@ def test_audio_and_sync_points_survive_with_a_pickup(tmp_path, score):
 
 def test_compare_notices_a_changed_note(score):
     found = {
+        "title": score["title"],
         "bars": len(score["tempos"]),
         "beats_per_bar": 4,
         "audio_bytes": 0,
@@ -70,6 +71,7 @@ def test_compare_notices_a_note_on_another_string(score):
     first = next(n for bar in moved[0]["bars"] for beat in bar for n in beat["notes"])
     first["string"], first["fret"] = first["string"] + 1, first["fret"] + 5
     found = {
+        "title": score["title"],
         "bars": len(score["tempos"]),
         "beats_per_bar": 4,
         "audio_bytes": 0,
@@ -114,6 +116,21 @@ def test_embedded_audio_is_always_mp3_at_44100(tmp_path, rate, kept):
     project = import_song(song, tmp_path / "workspace")
     audio = export.embedded_audio(project, tmp_path)
     assert (audio == project.original) is kept and sf.info(str(audio)).samplerate == 44100
+
+
+@pytest.mark.parametrize("title", ["春" * 90, "ж" * 130, "a" * 150, "🎸" * 70])
+def test_a_long_title_fits_the_name_of_a_file_whatever_its_letters(tmp_path, title):
+    project = Project(tmp_path / "song")
+    write_json(project.root / "project.json", {"title": title})
+    results = project.stage_dir("export")
+    results.mkdir(parents=True)
+    for name in export.FILES:
+        (results / name).write_text("the first tab")
+    names = [p.name for p in export.publish(project, label=" (edit 12)")]
+    # Linux allows 255 bytes, and a second file of the same name gets a number.
+    assert all(
+        len(name.encode()) <= 250 and title.startswith(name.split(" (")[0].split(".")[0]) for name in names
+    )
 
 
 def test_edited_export_is_kept(tmp_path):

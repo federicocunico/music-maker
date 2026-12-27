@@ -25,8 +25,12 @@ def write_json(path: Path, data: Any) -> None:
     """Write through a temporary file so a reader never sees half a document."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")  # its own, if two are written at once
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    _retry(lambda: os.replace(tmp, path))
+    try:
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        _retry(lambda: os.replace(tmp, path))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class Kept:

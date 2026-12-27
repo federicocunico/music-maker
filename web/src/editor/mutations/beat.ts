@@ -5,6 +5,7 @@
 import * as alphaTab from "@coderline/alphatab";
 
 type Beat = alphaTab.model.Beat;
+type Note = alphaTab.model.Note;
 type Voice = alphaTab.model.Voice;
 
 export function setBeatDuration(beat: Beat, duration: alphaTab.model.Duration): void {
@@ -36,128 +37,140 @@ export function deleteBeat(voice: Voice, index: number): void {
     voice.beats.splice(index, 1);
 }
 
-/**
- * Plain-JSON snapshot of a beat for copy/paste. Captures rhythm, beat effects
- * and per-note effects (the Phase-1/2 editable surface).
- */
-export interface BeatData {
-    duration: number;
-    dots: number;
-    tupletNumerator: number;
-    tupletDenominator: number;
-    tap: boolean;
-    slap: boolean;
-    pop: boolean;
-    pickStroke: number;
-    brushType: number;
-    graceType: number;
-    tremoloSpeed: number | null;
-    text: string | null;
-    notes: Array<{
-        string: number;
-        fret: number;
-        isTieDestination: boolean;
-        isPalmMute: boolean;
-        isLetRing: boolean;
-        isStaccato: boolean;
-        isGhost: boolean;
-        isDead: boolean;
-        vibrato: number;
-        accentuated: number;
-        dynamics: number;
-        harmonicType: number;
-        harmonicValue: number;
-        isHammerPullOrigin: boolean;
-        slideInType: number;
-        slideOutType: number;
-        bendType: number;
-        bendPoints: Array<{ offset: number; value: number }>;
-        trillValue: number;
-        trillSpeed: number;
-    }>;
+/** Which note it is. Another part can have other strings, or its drums in another order. */
+const WHICH = ["string", "fret", "octave", "tone", "percussionArticulation"] as const satisfies readonly (keyof Note)[];
+/** How a note is played and written, which is the same in every part. */
+const HOW = [
+    "isPalmMute",
+    "isLetRing",
+    "isStaccato",
+    "isGhost",
+    "isDead",
+    "isLeftHandTapped",
+    "isHammerPullOrigin",
+    "vibrato",
+    "accentuated",
+    "dynamics",
+    "harmonicType",
+    "harmonicValue",
+    "slideInType",
+    "slideOutType",
+    "bendType",
+    "bendStyle",
+    "isContinuedBend",
+    "trillValue",
+    "trillSpeed",
+    "ornament",
+    "leftHandFinger",
+    "rightHandFinger",
+    "showStringNumber",
+    "accidentalMode",
+    "durationPercent",
+    "isVisible",
+] as const satisfies readonly (keyof Note)[];
+const BEAT = [
+    "duration",
+    "dots",
+    "tupletNumerator",
+    "tupletDenominator",
+    "graceType",
+    "tap",
+    "slap",
+    "pop",
+    "slashed",
+    "deadSlapped",
+    "pickStroke",
+    "brushType",
+    "brushDuration",
+    "rasgueado",
+    "golpe",
+    "isLegatoOrigin",
+    "whammyBarType",
+    "whammyStyle",
+    "isContinuedWhammy",
+    "vibrato",
+    "fade",
+    "crescendo",
+    "dynamics",
+    "wahPedal",
+    "ottava",
+    "barreFret",
+    "barreShape",
+    "chordId",
+    "text",
+    "showTimer",
+    "timer",
+    "overrideDisplayDuration",
+    "invertBeamDirection",
+    "preferredBeamDirection",
+    "beamingMode",
+] as const satisfies readonly (keyof Beat)[];
+
+const pick = <T, K extends keyof T>(from: T, keys: readonly K[]) => Object.fromEntries(keys.map((k) => [k, from[k]])) as Pick<T, K>;
+
+interface Point {
+    offset: number;
+    value: number;
+}
+const points = (list: Point[] | null) => list?.map(({ offset, value }) => ({ offset, value })) ?? [];
+const point = ({ offset, value }: Point) => new alphaTab.model.BendPoint(offset, value);
+
+type How = Pick<Note, (typeof HOW)[number]> & { bendPoints: Point[] };
+export type NoteData = Pick<Note, (typeof WHICH)[number] | "isTieDestination"> & How;
+
+/** Plain-JSON snapshot of a beat for copy/paste: all that is written in it, and nothing that follows from its place. */
+export type BeatData = Pick<Beat, (typeof BEAT)[number]> & {
+    lyrics: string[] | null;
+    whammyBarPoints: Point[];
+    tremolo: { marks: number; style: alphaTab.model.TremoloPickingStyle } | null;
+    notes: NoteData[];
+};
+
+const howPlayed = (note: Note): How => ({ ...pick(note, HOW), bendPoints: points(note.bendPoints) });
+
+function playAs(note: Note, { bendPoints, ...how }: How): void {
+    Object.assign(note, how);
+    note.bendPoints = null;
+    bendPoints.forEach((p) => note.addBendPoint(point(p)));
+}
+
+/** Play a note as another one is played, when it has moved to another part. */
+export function copyPlaying(from: Note, to: Note): void {
+    playAs(to, howPlayed(from));
 }
 
 export function serializeBeat(beat: Beat): BeatData {
+    const { tremoloPicking: tremolo } = beat;
     return {
-        duration: beat.duration,
-        dots: beat.dots,
-        tupletNumerator: beat.tupletNumerator,
-        tupletDenominator: beat.tupletDenominator,
-        tap: beat.tap,
-        slap: beat.slap,
-        pop: beat.pop,
-        pickStroke: beat.pickStroke,
-        brushType: beat.brushType,
-        graceType: beat.graceType,
-        tremoloSpeed: beat.tremoloSpeed ?? null,
-        text: beat.text ?? null,
-        notes: beat.notes.map((n) => ({
-            string: n.string,
-            fret: n.fret,
-            isTieDestination: n.isTieDestination,
-            isPalmMute: n.isPalmMute,
-            isLetRing: n.isLetRing,
-            isStaccato: n.isStaccato,
-            isGhost: n.isGhost,
-            isDead: n.isDead,
-            vibrato: n.vibrato,
-            accentuated: n.accentuated,
-            dynamics: n.dynamics,
-            harmonicType: n.harmonicType,
-            harmonicValue: n.harmonicValue,
-            isHammerPullOrigin: n.isHammerPullOrigin,
-            slideInType: n.slideInType,
-            slideOutType: n.slideOutType,
-            bendType: n.bendType,
-            bendPoints: (n.bendPoints ?? []).map((p) => ({ offset: p.offset, value: p.value })),
-            trillValue: n.trillValue,
-            trillSpeed: n.trillSpeed,
-        })),
+        ...pick(beat, BEAT),
+        lyrics: beat.lyrics && [...beat.lyrics],
+        whammyBarPoints: points(beat.whammyBarPoints),
+        tremolo: tremolo ? { marks: tremolo.marks, style: tremolo.style } : null,
+        notes: beat.notes.map((note) => ({ ...pick(note, WHICH), isTieDestination: note.isTieDestination, ...howPlayed(note) })),
     };
 }
 
 /** Overwrite `beat` with a previously serialized beat (paste). */
-export function applyBeatData(beat: Beat, data: BeatData): void {
-    beat.duration = data.duration;
-    beat.dots = data.dots;
-    beat.tupletNumerator = data.tupletNumerator;
-    beat.tupletDenominator = data.tupletDenominator;
-    beat.tap = data.tap;
-    beat.slap = data.slap;
-    beat.pop = data.pop;
-    beat.pickStroke = data.pickStroke;
-    beat.brushType = data.brushType;
-    beat.graceType = data.graceType;
-    beat.tremoloSpeed = data.tremoloSpeed;
-    beat.text = data.text ?? null;
+export function applyBeatData(beat: Beat, { notes, lyrics, whammyBarPoints, tremolo, ...written }: BeatData): void {
+    Object.assign(beat, written);
+    if (beat.chordId && !beat.voice.bar.staff.hasChord(beat.chordId)) {
+        beat.chordId = null; // the diagram belongs to the other part
+    }
+    beat.lyrics = lyrics && [...lyrics];
+    beat.whammyBarPoints = null;
+    whammyBarPoints.forEach((p) => beat.addWhammyBarPoint(point(p)));
+    beat.tremoloPicking = undefined;
+    if (tremolo) {
+        beat.tremoloPicking = Object.assign(new alphaTab.model.TremoloPickingEffect(), tremolo);
+    }
 
     for (const note of [...beat.notes]) {
         beat.removeNote(note);
     }
-    for (const n of data.notes) {
+    for (const { string, fret, octave, tone, percussionArticulation, isTieDestination, ...how } of notes) {
         const note = new alphaTab.model.Note();
-        note.string = n.string;
-        note.fret = n.fret;
-        note.isTieDestination = n.isTieDestination;
-        note.isPalmMute = n.isPalmMute;
-        note.isLetRing = n.isLetRing;
-        note.isStaccato = n.isStaccato;
-        note.isGhost = n.isGhost;
-        note.isDead = n.isDead;
-        note.vibrato = n.vibrato;
-        note.accentuated = n.accentuated;
-        note.dynamics = n.dynamics;
-        note.harmonicType = n.harmonicType;
-        note.harmonicValue = n.harmonicValue;
-        note.isHammerPullOrigin = n.isHammerPullOrigin;
-        note.slideInType = n.slideInType;
-        note.slideOutType = n.slideOutType;
-        note.bendType = n.bendType;
-        for (const p of n.bendPoints) {
-            note.addBendPoint(new alphaTab.model.BendPoint(p.offset, p.value));
-        }
-        note.trillValue = n.trillValue;
-        note.trillSpeed = n.trillSpeed;
+        Object.assign(note, { string, fret, octave, tone, percussionArticulation, isTieDestination });
+        playAs(note, how);
         beat.addNote(note);
         beat.isEmpty = false;
     }

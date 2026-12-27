@@ -90,7 +90,7 @@ def until(condition, seconds=30):
 def every_route(app):
     """Each address of the interface, asking for Marta's song and everything in it."""
     values = {"name": "tune", "owner": "marta", "stem": "mix", "checkpoint": "lineup", "token": "0" * 32}
-    values |= {"version": "generated", "number": "1", "file": "Tune.gp"}
+    values |= {"version": "generated", "number": "1", "file": "Tune.gp", "page": "1"}
     # Included routers are not among app.routes, but they are here.
     for template, methods in app.openapi()["paths"].items():
         path = re.sub(r"{(\w+)}", lambda m: values[m[1]], template)

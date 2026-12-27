@@ -7,6 +7,8 @@ import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 REPO = Path(__file__).resolve().parents[2]
+PAGE_SECONDS, SHEET_SECONDS = "MUSIC_MAKER_PAGE_SECONDS", "MUSIC_MAKER_SHEET_SECONDS"
+SHEET_MEMORY = "MUSIC_MAKER_SHEET_MEMORY"
 
 
 def workspace_dir() -> Path:
@@ -19,6 +21,27 @@ def models_dir() -> Path:
 
 def in_container() -> bool:
     return bool(os.environ.get("MUSIC_MAKER_SHOWN_WORKSPACE"))
+
+
+def page_seconds() -> float | None:
+    """The longest a page of a sheet may take to be read. Only the server sets it, for what others send."""
+    limit = os.environ.get(PAGE_SECONDS)
+    return float(limit) if limit else None
+
+
+def sheet_seconds() -> float | None:
+    """The longest a run of a sheet may take in all. Only the server sets it too."""
+    limit = os.environ.get(SHEET_SECONDS)
+    return float(limit) if limit else None
+
+
+def sheet_memory() -> int:
+    """The most memory that what opens a PDF may take, in bytes: 1 GB.
+
+    Pages are read one at a time, so an honest sheet takes under 200 MB, whatever its length. Five times
+    that leaves room for a page with large pictures, and two at once still fit in a computer of 8 GB.
+    """
+    return int(os.environ.get(SHEET_MEMORY) or 1 << 30)
 
 
 def in_client() -> bool:

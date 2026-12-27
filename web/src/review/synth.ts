@@ -1,4 +1,5 @@
-/** The tab as sound, made by alphaTab's synthesizer and placed on the time of the recording. */
+/** The tab as sound, made by alphaTab's synthesizer and placed on the time of the recording, or of the
+ * sheet when there is none. */
 import * as alphaTab from "@coderline/alphatab";
 import type { Samples } from "../playback/mixer.ts";
 import { RATE } from "../playback/wav.ts";
@@ -19,9 +20,9 @@ function soundFont(): Promise<Uint8Array> {
 }
 
 /**
- * Play one track. Every bar gets the tempo that makes it last as long as it does
- * in the recording. alphaTab can also follow sync points by itself, but it was
- * up to 0.15 s off in a song with a changing tempo.
+ * Play one track, each bar once: the cursor and the bar times know no repeats. Every bar
+ * gets the tempo that makes it last as long as it does in the recording. alphaTab can also
+ * follow sync points by itself, but it was up to 0.15 s off in a song with a changing tempo.
  */
 export async function synthesize(api: alphaTab.AlphaTabApi, score: Score, track: number, times: number[], seconds: number): Promise<Samples> {
     const options = new alphaTab.synth.AudioExportOptions();
@@ -34,14 +35,19 @@ export async function synthesize(api: alphaTab.AlphaTabApi, score: Score, track:
     const { tracks, masterBars } = score;
     tracks.forEach((_, i) => options.trackVolume.set(i, i === track ? 1 : 0));
 
-    const written = masterBars.map((bar) => bar.tempoAutomations);
-    masterBars.forEach((bar, i) => {
-        const bpm = (bar.calculateDuration() / 960) * (60 / (times[i + 1] - times[i]));
-        bar.tempoAutomations = [alphaTab.model.Automation.buildTempoAutomation(false, 0, bpm, 0)];
-    });
-    // The notes are read before the first wait, so the score can be put back at once.
-    const started = api.exportAudio(options);
-    masterBars.forEach((bar, i) => (bar.tempoAutomations = written[i]));
+    const written = masterBars.map(({ tempoAutomations, repeatCount, alternateEndings, directions }) => ({ tempoAutomations, repeatCount, alternateEndings, directions }));
+    let started: ReturnType<typeof api.exportAudio>;
+    try {
+        masterBars.forEach((bar, i) => {
+            const bpm = (bar.calculateDuration() / 960) * (60 / (times[i + 1] - times[i]));
+            const tempoAutomations = [alphaTab.model.Automation.buildTempoAutomation(false, 0, bpm, 0)];
+            Object.assign(bar, { tempoAutomations, repeatCount: 0, alternateEndings: 0, directions: null });
+        });
+        // The notes are read before the first wait, so the score can be put back at once.
+        started = api.exportAudio(options);
+    } finally {
+        masterBars.forEach((bar, i) => Object.assign(bar, written[i]));
+    }
     const exporter = await started;
 
     const left = new Int16Array(Math.ceil(seconds * RATE));

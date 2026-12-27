@@ -1,25 +1,38 @@
-"""A song project: one folder per song, holding the audio, results and decisions."""
+"""A song project: one folder per song, holding its recording or its sheet, results and decisions."""
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
 import unicodedata
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .sheet import importing
 from .storage import move_new, read_json, remove_tree, sha256_file, write_json
 
 # Characters and names that Windows or Linux do not allow in a file name.
 UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 RESERVED = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)(\..*)?", re.IGNORECASE)
+# Held while a sheet looks whether its file has a song already and takes a name: the same file may be
+# sent twice at once under two names.
+SETTLING = threading.Lock()
 AUDIO_SUFFIXES = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mp4")
 # Of these only the sound is kept.
 VIDEO_SUFFIXES = (".mp4",)
+# Several of these together are the pages of one sheet.
+PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg")
+SHEET_SUFFIXES = (".pdf", *PICTURE_SUFFIXES)
+# ``source`` in project.json of a song made from a sheet. Without it a song is a recording.
+SHEET, SOUND = "sheet", "sound"
 # ffmpeg goes by the content of a file, whatever its name. A playlist would make it open other
 # files, or addresses, so only formats that hold their sound themselves are read.
 READ_ONLY_SOUND = [
@@ -63,10 +76,15 @@ def discard(folder: Path) -> None:
         remove_tree(gone)
 
 
+def shortened(name: str, most: int = 200) -> str:
+    """The beginning of a name for a file, by its bytes: Linux allows 255, and a Japanese letter takes three."""
+    return name.encode("utf-8", "ignore")[:most].decode("utf-8", "ignore")
+
+
 def file_name(sent: str) -> str:
     """The name of a file someone sent, as one this computer can write."""
     name = Path(UNSAFE.sub("_", Path(sent.replace("\\", "/")).name))
-    stem = name.stem[:150].encode("utf-8", "ignore")[:200].decode("utf-8", "ignore")
+    stem = shortened(name.stem[:150])
     return ("_" if RESERVED.fullmatch(stem) or not stem.strip(". ") else "") + stem + name.suffix[:10]
 
 
@@ -92,6 +110,42 @@ class Project:
         return read_json(self.root / "project.json")
 
     @property
+    def has_sound(self) -> bool:
+        """False for a song made from a sheet, which has neither ``original`` nor ``mix``."""
+        return self.info.get("source") != SHEET
+
+    @property
+    def sheet(self) -> Path:
+        """The PDF a song was made from."""
+        return self.root / "sheet" / self.info["sheet"]
+
+    @property
+    def duration(self) -> float | None:
+        """Seconds of music. That of a sheet follows from its tempo and bars, so it is None until they are read."""
+        info = self.info
+        if info.get("source") != SHEET:
+            return info["duration"]
+        try:
+            return read_json(self.stage_dir("arrange") / "report.json").get("duration")
+        except (FileNotFoundError, PermissionError):
+            return None  # missing, or being replaced at this moment by a run in progress
+
+    @property
+    def length(self) -> float:
+        """What the time of its steps grows with: seconds of music, or pages of a sheet."""
+        info = self.info
+        return info["pages"] if info.get("source") == SHEET else info["duration"]
+
+    @property
+    def pictures(self) -> float:
+        """Which share of the pages of a sheet are pictures, which take longer to read."""
+        info = self.info
+        return len(info["pictures"]) / info["pages"] if info.get("source") == SHEET else 0.0
+
+    def rename(self, title: str) -> None:
+        write_json(self.root / "project.json", {**self.info, "title": title})
+
+    @property
     def original(self) -> Path:
         return self.root / "audio" / self.info["audio"]
 
@@ -110,6 +164,10 @@ class Project:
     @property
     def exports(self) -> Path:
         return self.root / "exports"
+
+
+def supported() -> str:
+    return f"{', '.join(sorted(AUDIO_SUFFIXES))}, or a sheet as {', '.join(SHEET_SUFFIXES)}"
 
 
 def slugify(text: str) -> str:
@@ -186,9 +244,7 @@ def import_song(source: Path, workspace: Path, longest: float | None = None) -> 
     if not source.is_file():
         raise ImportFailed(f"File not found: {source}")
     if source.suffix.lower() not in AUDIO_SUFFIXES:
-        raise ImportFailed(
-            f"Unsupported file type {source.suffix or '(none)'}: {source}. Use {', '.join(sorted(AUDIO_SUFFIXES))}."
-        )
+        raise ImportFailed(f"Unsupported file type {source.suffix or '(none)'}: {source}. Use {supported()}.")
     digest = sha256_file(source)
     slug = slugify(source.stem)
     root, made = _place(workspace, slug, digest)
@@ -224,25 +280,103 @@ def import_song(source: Path, workspace: Path, longest: float | None = None) -> 
             tmp / "project.json",
             {"title": source.stem, "audio": audio, "sha256": digest, "duration": duration},
         )
-        while True:  # another import may have taken the place while this one was decoding
-            root, made = _place(workspace, slug, digest)
-            if made:
-                remove_tree(tmp)
-                break
-            try:
-                move_new(tmp, root)
-                break
-            except OSError:
-                if not root.exists():
-                    raise
+        return _settle(tmp, workspace, slug, digest)
     except BaseException:
         remove_tree(tmp)
         raise
-    return Project(root)
+
+
+def import_sheet(source: Path | Sequence[Path], workspace: Path, most_pages: int | None = None) -> Project:
+    """Create a project for the PDF of a sheet, or for pictures of its pages, or return the one it has.
+
+    Its title is the name of the file until the pages are read, and the one printed on them after.
+    """
+    files = in_order([Path(source)] if isinstance(source, str | Path) else [*map(Path, source)])
+    for file in files:
+        if not file.is_file():
+            raise ImportFailed(f"File not found: {file}")
+        if len(files) > 1 and not is_picture_file(file):
+            raise ImportFailed(
+                f"{file.name} is not a picture. Only PNG and JPEG pictures are added together."
+            )
+    digests = [sha256_file(file) for file in files]
+    # The one of a single file is its own, so that of a PDF is what it always was.
+    digest = digests[0] if len(files) == 1 else hashlib.sha256("".join(digests).encode()).hexdigest()
+    if same := _same_sheet(workspace, digest):
+        return same
+    title = common_name([file.stem for file in files])
+    slug = slugify(title)
+    tmp = workspace / f".{slug}-{uuid.uuid4().hex[:8]}.tmp"
+    (tmp / "sheet").mkdir(parents=True)
+    try:
+        name = "original.pdf"
+        try:
+            found = importing.look(files, tmp / "sheet" / name, most_pages)
+        except importing.Unreadable as e:
+            raise ImportFailed(str(e)) from e.__cause__
+        write_json(
+            tmp / "project.json",
+            {
+                "title": title,
+                "source": SHEET,
+                "sheet": name,
+                "file": files[0].name,
+                "sha256": digest,
+                **found,
+            },
+        )
+        with SETTLING:
+            if same := _same_sheet(workspace, digest):
+                remove_tree(tmp)
+                return same
+            return _settle(tmp, workspace, slug, digest)
+    except BaseException:
+        remove_tree(tmp)
+        raise
+
+
+def in_order(files: Sequence[Path]) -> list[Path]:
+    """By their names as people count: page 2 before page 10."""
+
+    def counted(file: Path) -> list[tuple[int, str]]:
+        parts = re.split(r"([0-9]+)", file.stem)
+        return [(int(part), "") if part.isdecimal() else (-1, part.lower()) for part in parts]
+
+    return sorted(files, key=counted)
+
+
+def common_name(names: Sequence[str]) -> str:
+    """What the names of the pages begin with, without "page" and the number, or the first of them."""
+    shared = os.path.commonprefix(names) if len(names) > 1 else ""
+    if any(name[len(shared) :][:1].isalpha() for name in names):  # inside a word
+        shared = re.sub(r"[^\W_]+$", "", shared)
+    end = r"([\W_]+(page|pagina|p))?[\W_]*\d*$"
+    return re.sub(end, "", shared, flags=re.IGNORECASE) or names[0]
+
+
+def _same_sheet(workspace: Path, digest: str) -> Project | None:
+    """The song of a file, whatever its name: browsers save the same sheet again as "Song (1).pdf"."""
+    projects = (p for p in list_projects(workspace) if not p.has_sound)
+    return next((p for p in projects if p.info["sha256"] == digest), None)
+
+
+def _settle(tmp: Path, workspace: Path, slug: str, digest: str) -> Project:
+    """Give a finished project its name, or drop it for the one its file already has."""
+    while True:  # another import may have taken the place while this one was working
+        root, made = _place(workspace, slug, digest)
+        if made:
+            remove_tree(tmp)
+            return Project(root)
+        try:
+            move_new(tmp, root)
+            return Project(root)
+        except OSError:
+            if not root.exists():
+                raise
 
 
 def _place(workspace: Path, slug: str, digest: str) -> tuple[Path, bool]:
-    """The folder of this recording and True, or a free one for it and False."""
+    """The folder of this recording or sheet and True, or a free one for it and False."""
     root, n = workspace / slug, 2
     while root.exists():
         if (root / "project.json").exists() and read_json(root / "project.json")["sha256"] == digest:
@@ -251,12 +385,27 @@ def _place(workspace: Path, slug: str, digest: str) -> tuple[Path, bool]:
     return root, False
 
 
+def is_sheet_file(name: str | Path) -> bool:
+    return Path(name).suffix.lower() in SHEET_SUFFIXES
+
+
+def is_picture_file(name: str | Path) -> bool:
+    return Path(name).suffix.lower() in PICTURE_SUFFIXES
+
+
+def known_project(name: str, workspace: Path) -> Project | None:
+    """The project of this name, if there is one."""
+    root = workspace / name
+    known = re.fullmatch(r"[A-Za-z0-9-]+", name) and (root / "project.json").exists()
+    return Project(root) if known else None
+
+
 def find_project(name_or_file: str, workspace: Path) -> Project:
-    """Accept either an audio file or the name of an existing project."""
-    root = workspace / name_or_file
-    if re.fullmatch(r"[A-Za-z0-9-]+", name_or_file) and (root / "project.json").exists():
-        return Project(root)
-    return import_song(Path(name_or_file), workspace)
+    """Accept the name of an existing project, an audio file or a sheet."""
+    if known := known_project(name_or_file, workspace):
+        return known
+    make = import_sheet if is_sheet_file(name_or_file) else import_song
+    return make(Path(name_or_file), workspace)
 
 
 def remove_deleted(workspace: Path) -> None:

@@ -3,7 +3,7 @@
 import pytest
 
 from music_maker import timing
-from music_maker.song import KNOWN_STAGES, STAGES
+from music_maker.song import SHEET_STAGES, STAGES, stages_of
 from music_maker.timing import Now, Times, Way, remaining
 
 STEPS = [s.name for s in STAGES]
@@ -17,7 +17,8 @@ def times(tmp_path):
 
 def test_every_step_has_a_time_before_it_ever_ran():
     for rates in timing.RATES.values():
-        assert set(rates) == set(KNOWN_STAGES)
+        assert set(rates) == {s.name for s in stages_of(True, True)}
+    assert set(timing.A_PAGE) == {s.name for s in SHEET_STAGES}
     assert timing.RATES.keys() == timing.FALLBACK.keys() == timing.LIGHTER_TAKES.keys()
     asks_models = {s.name for s in STAGES if "engine" in s.settings}
     assert asks_models == set(timing.TRANSCRIPTION)

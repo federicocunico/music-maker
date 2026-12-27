@@ -1,0 +1,1427 @@
+{
+ "source": "sheet",
+ "title": "One pair of sticks",
+ "beats_per_bar": 4,
+ "times": [
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ],
+  [
+   4,
+   4
+  ]
+ ],
+ "tempos": [
+  110,
+  110,
+  110,
+  110,
+  110,
+  110,
+  110,
+  110,
+  110
+ ],
+ "keys": [
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0
+ ],
+ "bar_times": [
+  0,
+  2.181818,
+  4.363636,
+  6.545455,
+  8.727273,
+  10.909091,
+  13.090909,
+  15.272727,
+  17.454545,
+  19.636364
+ ],
+ "marks": [
+  {
+   "bar": 0,
+   "repeat_start": true
+  },
+  {
+   "bar": 1,
+   "repeat_end": 2
+  },
+  {
+   "bar": 3,
+   "section": "Ride"
+  }
+ ],
+ "tracks": [
+  {
+   "id": "t1",
+   "kind": "drums",
+   "name": "Drums",
+   "program": 0,
+   "percussion": true,
+   "strings": null,
+   "capo": 0,
+   "bars": [
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 49,
+        "percussion": 49,
+        "id": 0
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 1
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 2
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 3
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 4
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 5
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 6
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 7
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 8
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 9
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 10
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 11
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 12
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 13
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 14
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 15
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 16
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 17
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 18
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 19
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 20
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 21
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 22
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 23
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 24
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 46,
+        "percussion": 46,
+        "id": 25
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 26
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 27
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 3,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 28
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 29
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 9,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 30
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 31
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 32
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 15,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 33
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 34
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 35
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 21,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 36
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 37
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 27,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 38
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 39
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 40
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 33,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 41
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 42
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 43
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 39,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 44
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 46,
+        "percussion": 46,
+        "id": 45
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 45,
+      "ticks": 3,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 46
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 47
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 48
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 49
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 50
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 51
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 53,
+        "percussion": 53,
+        "id": 52
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 53
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 54
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 53,
+        "percussion": 53,
+        "id": 55
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 56
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 57
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 58
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 37,
+        "percussion": 37,
+        "id": 59
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 12,
+      "ticks": 4,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 60
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 61
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 16,
+      "ticks": 4,
+      "notes": []
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 20,
+      "ticks": 4,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 62
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 63
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 37,
+        "percussion": 37,
+        "id": 64
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 36,
+      "ticks": 4,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 65
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 66
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 40,
+      "ticks": 4,
+      "notes": []
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 3,
+      "start": 44,
+      "ticks": 4,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 51,
+        "percussion": 51,
+        "id": 67
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 68
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 69
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 6,
+      "ticks": 6,
+      "notes": []
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 70
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 42,
+        "percussion": 42,
+        "id": 71
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 18,
+      "ticks": 6,
+      "notes": []
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 72
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 27,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 73
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 50,
+        "percussion": 50,
+        "id": 74
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 33,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 50,
+        "percussion": 50,
+        "id": 75
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 47,
+        "percussion": 47,
+        "id": 76
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 39,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 47,
+        "percussion": 47,
+        "id": 77
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 43,
+        "percussion": 43,
+        "id": 78
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 45,
+      "ticks": 3,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 43,
+        "percussion": 43,
+        "id": 79
+       }
+      ]
+     }
+    ],
+    [
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 49,
+        "percussion": 49,
+        "id": 80
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 81
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "accent": 1,
+        "id": 82
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 83
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 30,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 84
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 36,
+      "ticks": 6,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 85
+       }
+      ]
+     },
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 42,
+      "ticks": 6,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 8,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 0,
+      "grace": true,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 86
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 87
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 0,
+      "grace": true,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 88
+       }
+      ]
+     },
+     {
+      "value": 16,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 0,
+      "grace": true,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 89
+       }
+      ]
+     },
+     {
+      "value": 4,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 12,
+      "ticks": 12,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 38,
+        "percussion": 38,
+        "id": 90
+       }
+      ]
+     },
+     {
+      "value": 2,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 24,
+      "ticks": 24,
+      "notes": []
+     }
+    ],
+    [
+     {
+      "value": 1,
+      "dots": 0,
+      "tuplet": 0,
+      "start": 0,
+      "ticks": 48,
+      "notes": [
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 49,
+        "percussion": 49,
+        "id": 91
+       },
+       {
+        "tie": false,
+        "confidence": 1,
+        "drum": 36,
+        "percussion": 36,
+        "id": 92
+       }
+      ]
+     }
+    ]
+   ]
+  }
+ ]
+}

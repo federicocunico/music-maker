@@ -278,6 +278,161 @@ How many of those notes are in the right part is not known: the song has no
 reference. A song with one guitar and no solo, and a solo without rhythm, have
 not been tried, so the threshold of 10 seconds is a first guess.
 
+## Reading sheets
+
+`uv run music-maker evaluate --sheets FOLDER` reads the PDFs of a folder whose content is
+known, and compares every bar. `tests/sheets` is such a folder, with invented music:
+
+- `--number 100` takes that many sheets from all over the folder, about a minute of work;
+  `--all` takes every one;
+- `--record` keeps the figures in the folder, as `sheet-figures.json`. From then on the command
+  fails, and names what became worse, when a figure falls below them on the same sheets;
+- `--report tables.md` writes the tables below. They name no sheet;
+- `--pictures 200` draws every sheet as a picture of so many dots per inch first and reads that, and
+  `--jpeg 75` also stores the picture as a JPEG of that quality. These figures are kept in a file of
+  their own, such as `sheet-figures-200.json`.
+
+Beside each `NAME.pdf` stands `NAME.content.json`, or `NAME.json` where there is none, with
+
+| Field | Meaning |
+| --- | --- |
+| `piece` | the file that holds what is played: its path in the folder, without `.json`. It has the `tracks` of a `score.json`, as `src/music_maker/sheet/FORMATS.md` describes them. A rest that is not printed has `"hidden": true`. Its `times`, `keys`, `tempos` and `marks` are compared too, each when it is there; a tempo that is not known is `null` |
+| `layout` | `both` for staff and tab, `staff`, `stems` for a tab with stems, or `tab` for a tab alone |
+| `kept_apart` | `true` for a song that nobody looks at while writing the rules: it has tables of its own |
+| `left_out` | the signs that this sheet does not print, such as `["palm", "bend"]`, and `"capo"` when it has one that it does not name |
+| `plain_crosses` | `true` when every cymbal is printed with the same cross. Its place then says all there is: on the first ledger line it can only mean a crash, also where the tab had a splash |
+
+A PDF without this file is passed over. Private sheets and their figures stay out of the
+repository: `data/` and `sheet-figures*.json` are ignored by git.
+
+A bar is right when every note has its place, length, tie and voice, and its string and fret,
+its pitch or its drum. Rests and signs are counted by themselves. The lengths of a tab alone
+are not on the page, so there only the order of the numbers counts. *Marked* bars carry a doubt
+that the user sees; the others are the ones to worry about.
+
+Two more tables say what the bars do not show: times, keys, tempo, repeats, endings and sections, and the
+strings and capo. Whoever answers the question about the tracks is taken to know the tuning, so the bars are
+read with the right one; the second table counts how often the program would have had it right alone, and how
+often it was wrong without saying that it was assumed.
+
+A full run on private sheets, on 27 December 2026: 886 PDFs of songs and exercises whose files are at hand.
+**Every one of them was drawn by alphaTab or by Verovio.** The figures say how well the sheets of these two
+programs are read, and nothing about those of Finale, Sibelius, MuseScore or any other. The rules are not
+written from the songs kept apart.
+
+| Track, sheet | Bars | Right | Wrong, marked | Wrong, not marked | Kept apart: bars | Right | Wrong, marked | Wrong, not marked |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| guitar, staff and tab | 10,430 | 99.99% | 0 | 1 | 2,312 | 99.91% | 2 | 0 |
+| guitar, staff | 9,510 | 99.93% | 7 | 0 | 2,438 | 99.79% | 3 | 2 |
+| guitar, tab with stems | 5,296 | 99.74% | 11 | 3 | 1,274 | 99.69% | 2 | 2 |
+| guitar, tab alone | 2,392 | 99.96% | 0 | 1 | 480 | 100.00% | 0 | 0 |
+| bass, staff and tab | 2,664 | 100.00% | 0 | 0 | 674 | 100.00% | 0 | 0 |
+| bass, staff | 3,401 | 100.00% | 0 | 0 | 714 | 99.86% | 0 | 1 |
+| bass, tab with stems | 1,213 | 98.76% | 0 | 15 | 208 | 100.00% | 0 | 0 |
+| bass, tab alone | 767 | 100.00% | 0 | 0 | 360 | 100.00% | 0 | 0 |
+| piano, staff and tab | 900 | 99.11% | 8 | 0 | 120 | 100.00% | 0 | 0 |
+| piano, staff | 2,248 | 100.00% | 0 | 0 | 432 | 98.84% | 1 | 4 |
+| piano, tab with stems | 900 | 98.56% | 13 | 0 | 120 | 100.00% | 0 | 0 |
+| piano, tab alone | 900 | 99.11% | 0 | 8 | 120 | 100.00% | 0 | 0 |
+| drums, staff | 8,144 | 99.48% | 11 | 31 | 2,078 | 99.09% | 12 | 7 |
+| other, staff and tab | 3,423 | 100.00% | 0 | 0 | 1,140 | 99.91% | 1 | 0 |
+| other, staff | 5,779 | 99.97% | 2 | 0 | 1,380 | 99.78% | 2 | 1 |
+| other, tab with stems | 3,685 | 99.89% | 4 | 0 | 840 | 99.76% | 2 | 0 |
+| other, tab alone | 2,729 | 100.00% | 0 | 0 | 660 | 100.00% | 0 | 0 |
+| all | 64,381 | 99.82% | 56 | 59 | 15,350 | 99.73% | 25 | 17 |
+
+Of the bars that were right, 304 carry a doubt all the same, and 103 of those kept apart. *Other* is every
+other instrument, such as a string or a wind. By element:
+
+| | Right | Missed | Invented | Kept apart: right | Missed | Invented |
+| --- | --- | --- | --- | --- | --- | --- |
+| Notes | 499,138 | 204 | 159 | 150,222 | 62 | 37 |
+| Rests | 36,453 | 11 | 183 | 11,390 | 6 | 39 |
+| Tuplets | 19,568 | 143 | 49 | 11,863 | 85 | 0 |
+| Ties | 7,567 | 38 | 36 | 2,943 | 20 | 7 |
+| Pitches | 271,514 | 33 | 2 | 86,796 | 22 | 14 |
+| Strings and frets | 262,619 | 115 | 108 | 76,920 | 28 | 16 |
+| Drums | 105,378 | 28 | 12 | 30,816 | 26 | 18 |
+| Signs | 12,376 | 36 | 42 | 2,957 | 4 | 21 |
+
+What stands around the notes, where it is known: in how many bars the time, key and tempo were right, and
+how many repeats, endings and sections, with those missed (-) and invented (+).
+
+| | Times | Keys | Tempo | Repeats | Endings | Sections |
+| --- | --- | --- | --- | --- | --- | --- |
+| used for the rules | 40,724 | 20,424 | 12,675 | 2,800 | 836 | 4,889 -3 +3 |
+| kept apart | 10,218 | 5,041 -9 | 2,952 | 592 | 218 | 1,185 -1 |
+
+Of 855 tracks with strings, the program took the tuning of 811 right by itself, and said of the other 44 that it
+was assumed; of 201 kept apart, 191 and 10. The capo is not in this count, because neither program prints it
+on these sheets.
+
+### Sheets of other looks
+
+Guitar Pro 8 exported invented pieces as PDF, joined into long ones. The rules were first written without
+them, and then corrected with them, so they are no test of an unknown program any more. So many bars differ
+from what the pieces hold:
+
+| Sheet | Bars | Not right | Of these without a doubt |
+| --- | --- | --- | --- |
+| guitar, staff and tab | 117 | 11 | 11 |
+| guitar, staff | 117 | 12 | 7 |
+| guitar, tab with stems | 117 | 18 | 11 |
+| piano | 18 | 0 | 0 |
+| drums | 25 | 3 | 3 |
+
+Most of these are not on the page in that form: Guitar Pro prints a tempo of 160.5 as 161, let ring beat by
+beat, and not every rest or second voice of a tab. Seven bars of the tab have two voices on one stem, which
+the rules do not part; six of them are marked.
+
+Verovio also drew random invented music in random looks: four fonts, several sizes and papers. Of 90 such
+sheets, drawn after the last change of a rule and used for none, 1,050 bars of 1,064 were right, 12 wrong and
+marked, and 2 wrong without a mark. The rules as they were a day before got 857 right and left 189 wrong without
+a mark, most of them for a crash that they took for a splash.
+
+### From pictures
+
+The same sheets drawn as pictures, on 27 December 2026, and read without any stroke or letter of the PDF.
+The invented sheets of `tests/sheets`, 608 bars:
+
+| | Right | Wrong, marked | Wrong, not marked |
+| --- | --- | --- | --- |
+| from the strokes | 604 | 4 | 0 |
+| 200 dots per inch | 580 | 26 | 2 |
+| 200 dots per inch, JPEG of quality 75 | 583 | 25 | 0 |
+| 150 dots per inch | 515 | 91 | 2 |
+
+These sheets hold every sign there is, many of them rare. Sixty private sheets at 200 dots per inch, taken
+from all over the folder, of which the strokes give 4,655 bars of 4,658:
+
+| Track, sheet | Bars | Right | Wrong, marked | Wrong, not marked | Kept apart: bars | Right | Wrong, marked | Wrong, not marked |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| guitar, staff and tab | 747 | 98.26% | 13 | 0 | 240 | 99.17% | 2 | 0 |
+| guitar, staff | 433 | 99.08% | 4 | 0 | 300 | 97.00% | 7 | 2 |
+| guitar, tab with stems | 120 | 100.00% | 0 | 0 | 120 | 90.83% | 11 | 0 |
+| guitar, tab alone | 240 | 99.58% | 1 | 0 |  |  |  |  |
+| bass, staff and tab | 60 | 86.67% | 8 | 0 |  |  |  |  |
+| bass, staff | 212 | 100.00% | 0 | 0 | 60 | 95.00% | 0 | 3 |
+| bass, tab with stems | 76 | 100.00% | 0 | 0 |  |  |  |  |
+| bass, tab alone | 60 | 98.33% | 1 | 0 | 60 | 100.00% | 0 | 0 |
+| piano, staff | 244 | 97.95% | 5 | 0 |  |  |  |  |
+| piano, tab with stems | 120 | 100.00% | 0 | 0 |  |  |  |  |
+| piano, tab alone | 120 | 72.50% | 29 | 4 |  |  |  |  |
+| drums, staff | 393 | 96.18% | 15 | 0 | 180 | 98.33% | 3 | 0 |
+| other, staff and tab | 94 | 100.00% | 0 | 0 | 120 | 100.00% | 0 | 0 |
+| other, staff | 60 | 98.33% | 1 | 0 | 60 | 100.00% | 0 | 0 |
+| other, tab with stems | 120 | 100.00% | 0 | 0 |  |  |  |  |
+| other, tab alone | 299 | 99.00% | 1 | 2 | 120 | 98.33% | 1 | 1 |
+| all | 3,398 | 97.53% | 78 | 6 | 1,260 | 97.62% | 24 | 6 |
+
+- Of the 114 wrong bars of these songs 102 carry a mark. In each of the other 12 a tie is missing or invented.
+- A tie is lost where its bow runs along a line for a good part of its length. This happens most in a tab
+  alone: in each of the 33 wrong bars of the piano a tie is missing or invented.
+- Of the names of sections 321 were found, 85 were not, and 21 texts came out that no section has.
+- At 150 dots per inch thin signs go lost, above all in tabs with bends, harmonics and grace notes.
+- A page takes 6 to 10 seconds on a Mac with an M2, and about 20 at 600 dots per inch.
+- Every picture was drawn by a program. No scan and no photograph was tried.
+
 ## Expected times
 
 Songs made through the server on 24 December 2026, on Windows with an RTX 3090, in

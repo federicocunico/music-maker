@@ -1,12 +1,13 @@
 /**
- * Adding, removing and moving notes at a place in a bar. A part has one voice,
- * as the pipeline writes it: a new note ends the one that sounds before it.
+ * Adding, removing and moving notes at a place in a bar. Only the first voice is
+ * written in: a new note ends the one that sounds before it. A recording gives no other.
  * Callers normalise the score afterwards (EditorController.transact does).
  */
 import * as alphaTab from "@coderline/alphatab";
-import { beatTicks } from "../editor/normalize.ts";
+import { applyBeatData, type BeatData, copyPlaying, serializeBeat } from "../editor/mutations/beat.ts";
+import { beatTicks, restsFor } from "../editor/normalize.ts";
 import { EditorValidationError } from "../editor/validation.ts";
-import { type Bar, type Beat, beatsOf, continuations, type Note, pitchOf, type Score, setPitch, type Staff, staffOf } from "./notes.ts";
+import { type Bar, type Beat, beatsOf, besides, continuations, type Note, pitchOf, type Score, setPitch, type Staff, staffOf } from "./notes.ts";
 
 const QUARTER = 960;
 export const MAX_FRET = 24;
@@ -88,7 +89,9 @@ function copyNote(note: Note, tied: boolean): Note {
     copy.tone = note.tone;
     copy.percussionArticulation = note.percussionArticulation;
     copy.isTieDestination = tied;
-    return copy;
+    // What is struck or slid is so once; the rest goes on while the note is held.
+    const { isPalmMute, isLetRing, vibrato, dynamics } = note;
+    return Object.assign(copy, { isPalmMute, isLetRing, vibrato, dynamics });
 }
 
 interface Place {
@@ -170,12 +173,13 @@ function openBeat(bar: Bar, tick: number, length: number): Beat {
     return made;
 }
 
-/** One rest for a bar that lost its last note. */
+/** A bar that lost its last note has one rest, or two where no single one is as long as it. */
 export function tidy(bar: Bar): void {
     const beats = beatsOf(bar);
-    if (beats.length > 1 && beats.every((b) => b.isRest)) {
-        beats.splice(1);
-        write(beats[0], LENGTHS[0]);
+    if (beats.every((b) => b.isRest)) {
+        const rests = restsFor(bar.masterBar.calculateDuration());
+        rests.forEach((rest) => (rest.voice = bar.voices[0]));
+        beats.splice(0, beats.length, ...rests);
     }
 }
 
@@ -186,17 +190,19 @@ export interface Position {
     fret: number;
 }
 
-/** Pitches of the open strings, highest first, as alphaTab keeps them. String 1 is the lowest. */
-type Strings = Pick<Staff, "tuning">;
+/** Pitches of the open strings, highest first, as alphaTab keeps them. String 1 is the lowest.
+ * Frets are counted from the capo. */
+type Strings = Pick<Staff, "tuning"> & Partial<Pick<Staff, "capo">>;
 
 /** Every place where a pitch can be played, from the lowest fret. */
-export function positions({ tuning }: Strings, pitch: number): Position[] {
+export function positions({ tuning, capo = 0 }: Strings, pitch: number): Position[] {
     return tuning
-        .map((_, i) => ({ string: i + 1, fret: pitch - tuning[tuning.length - 1 - i] }))
+        .map((_, i) => ({ string: i + 1, fret: pitch - capo - tuning[tuning.length - 1 - i] }))
         .filter((p) => p.fret >= 0 && p.fret <= MAX_FRET)
         .sort((a, b) => a.fret - b.fret);
 }
 
+const placeOf = ({ string, fret }: Note): Position => ({ string, fret });
 const pressed = (places: Position[]) => places.map((p) => p.fret).filter((f) => f > 0);
 const middle = (frets: number[], otherwise: number) => (frets.length ? frets.reduce((a, b) => a + b) / frets.length : otherwise);
 function span(places: Position[]): number {
@@ -208,14 +214,14 @@ function span(places: Position[]): number {
  * The easiest way to play pitches on different strings, close to where the hand
  * is. Notes in ``fixed`` stay where they are.
  */
-export function fingering(staff: Strings, pitches: number[], near: number, fixed: Position[] = []): Position[] | null {
+export function fingering(staff: Strings, pitches: number[], near: number, fixed: Position[] = [], reach = REACH): Position[] | null {
     let best: Position[] | null = null;
     let cost = Infinity;
     const search = (index: number, chosen: Position[]) => {
         if (index === pitches.length) {
             const at = middle(pressed(chosen), near);
             const total = span(chosen) * 2 + Math.abs(at - near) + Math.max(0, at - 12);
-            if (span(chosen) <= REACH && total < cost) {
+            if (span(chosen) <= reach && total < cost) {
                 [best, cost] = [chosen.slice(fixed.length), total];
             }
             return;
@@ -263,8 +269,8 @@ interface Plan {
     old: Position[] | null;
 }
 
-/** Nothing is changed here, so a note that cannot be played leaves the tab as it was. */
-function plan(staff: Staff, chord: Note[], pitches: number[], near: number): Plan {
+/** Nothing is changed here, so a note that cannot be played leaves the tab as it was. ``others`` stay where they are. */
+function plan(staff: Staff, chord: Note[], pitches: number[], near: number, others: Note[]): Plan {
     const present = new Set(chord.map(pitchOf));
     const wanted = [...new Set(pitches)].filter((p) => !present.has(p));
     if (!staff.tuning.length) {
@@ -276,13 +282,14 @@ function plan(staff: Staff, chord: Note[], pitches: number[], near: number): Pla
     if (wanted.some((p) => !positions(staff, p).length)) {
         throw new EditorValidationError("This note is outside the range of the instrument.");
     }
-    const fixed = chord.map((n) => ({ string: n.string, fret: n.fret }));
+    const fixed = chord.map(placeOf);
+    const beside = others.map(placeOf);
     const hand = middle(pressed(fixed), near);
-    const places = fingering(staff, wanted, hand, fixed);
+    const places = fingering(staff, wanted, hand, [...fixed, ...beside]);
     if (places) {
         return { pitches: wanted, places, old: null };
     }
-    const all = fingering(staff, [...chord.map(pitchOf), ...wanted], hand);
+    const all = fingering(staff, [...chord.map(pitchOf), ...wanted], hand, beside);
     if (!all) {
         throw new EditorValidationError("One hand cannot play this note with the others. Remove or move one of them first.");
     }
@@ -313,37 +320,63 @@ export function placeNotes(score: Score, track: number, bar: number, notes: NewN
     if (!target || tick >= target.masterBar.calculateDuration()) {
         throw new EditorValidationError("This place does not exist in the tab any more.");
     }
-    const { chord, index } = locate(target, tick);
-    const how = plan(staff, chord?.notes ?? [], notes.map((n) => n.pitch), handBefore(beatsOf(target)[index]));
+    const { chord, index, exact } = locate(target, tick);
+    const how = plan(staff, chord?.notes ?? [], notes.map((n) => n.pitch), handBefore(beatsOf(target)[index]), besides(target, exact));
     touched.add(target);
     const beat = chord ?? openBeat(target, tick, Math.max(...notes.map((n) => n.length)));
     apply(beat, staff, how);
     return beat;
 }
 
+/** All that starts at one moment in every voice: one hand plays it. */
+function moments(staff: Staff): Beat[][] {
+    const found = new Map<number, Beat[]>();
+    for (const beat of staff.bars.flatMap((bar) => bar.voices.flatMap((v) => v.beats.filter((b) => b.notes.length)))) {
+        const start = Math.round(beat.absolutePlaybackStart);
+        found.set(start, [...(found.get(start) ?? []), beat]);
+    }
+    return [...found].sort(([a], [b]) => a - b).map(([, beats]) => beats);
+}
+
 /** Give a part other strings. The sound stays the same, the frets are written again. */
 export function retune(score: Score, track: number, tuning: number[], touched: Set<Bar>): void {
     const staff = staffOf(score, track);
+    const strings = { tuning, capo: staff.capo };
+    const together = moments(staff);
     const chosen = new Map<Note, Position>();
     let hand = 3;
     let lost = 0;
-    for (const beat of staff.bars.flatMap(beatsOf)) {
-        const struck = beat.notes.filter((n) => !n.isTieDestination);
+    /** Beats of another voice that are still heard. */
+    let ringing: Beat[] = [];
+    for (const beats of together) {
+        const notes = beats.flatMap((b) => b.notes);
+        const struck = notes.filter((n) => !n.isTieDestination);
         // Tied notes were placed together with the note they prolong.
-        const held = beat.notes.flatMap((n) => (n.isTieDestination ? (chosen.get(n) ?? []) : []));
-        const places = struck.length ? (fingering({ tuning }, struck.map(pitchOf), hand, held) ?? fingering({ tuning }, struck.map(pitchOf), hand)) : [];
+        const held = notes.flatMap((n) => (n.isTieDestination ? (chosen.get(n) ?? []) : []));
+        // Two voices can have the same note, which is played once.
+        const pitches = [...new Set(struck.map(pitchOf))];
+        const start = beats[0].absolutePlaybackStart;
+        ringing = ringing.filter((b) => b.absolutePlaybackStart + b.playbackDuration > start + 1);
+        const others = ringing.flatMap((b) => b.notes.flatMap((n) => chosen.get(n) ?? []));
+        // Better on a free string and within reach. Neither was always so on the sheet, but one string never has two notes at once.
+        const places = pitches.length
+            ? (fingering(strings, pitches, hand, [...held, ...others]) ?? fingering(strings, pitches, hand, held) ?? fingering(strings, pitches, hand, held, Infinity))
+            : [];
+        ringing.push(...beats);
         if (!places) {
             lost += struck.length;
             continue;
         }
-        struck.forEach((note, i) => [note, ...continuations(note)].forEach((n) => chosen.set(n, places[i])));
+        for (const note of struck) {
+            [note, ...continuations(note)].forEach((n) => chosen.set(n, places[pitches.indexOf(pitchOf(n))]));
+        }
         hand = middle(pressed(places), hand);
     }
     if (lost) {
         throw new EditorValidationError(`${lost === 1 ? "One note" : `${lost} notes`} cannot be played with this tuning. Nothing was changed.`);
     }
     staff.stringTuning.tunings = [...tuning];
-    for (const beat of staff.bars.flatMap(beatsOf)) {
+    for (const beat of together.flat()) {
         touched.add(beat.voice.bar);
         beat.noteStringLookup.clear();
         for (const note of beat.notes) {
@@ -351,6 +384,54 @@ export function retune(score: Score, track: number, tuning: number[], touched: S
             beat.noteStringLookup.set(note.string, note);
         }
     }
+}
+
+// --- copied beats ---
+
+/** A beat that was copied, and what its part writes notes with. */
+export interface Copied {
+    beat: BeatData;
+    pitches: number[];
+    part: { tuning: number[]; capo: number; drums: number[] | null };
+}
+
+const partOf = (staff: Staff): Copied["part"] => ({
+    tuning: [...staff.tuning],
+    capo: staff.capo,
+    drums: staff.isPercussion ? staff.track.percussionArticulations.map((a) => a.outputMidiNumber) : null,
+});
+
+export function copyBeat(beat: Beat): Copied {
+    return { beat: serializeBeat(beat), pitches: beat.notes.map(pitchOf), part: partOf(beat.voice.bar.staff) };
+}
+
+/** The copied beat as the part of ``target`` writes it. The notes keep their sound there. */
+export function fitted({ beat, pitches, part }: Copied, target: Beat): BeatData {
+    const { bar } = target.voice;
+    const here = partOf(bar.staff);
+    if (!beat.notes.length || JSON.stringify(here) === JSON.stringify(part)) {
+        return beat;
+    }
+    if (!here.drums !== !part.drums) {
+        throw new EditorValidationError(here.drums ? "These notes cannot be pasted into a drum part." : "Drums can only be pasted into a drum part.");
+    }
+    const none = { string: -1, fret: -1, octave: -1, tone: -1, percussionArticulation: -1 };
+    let which: Partial<typeof none>[];
+    if (here.drums) {
+        which = pitches.map((p) => ({ percussionArticulation: here.drums!.indexOf(p) }));
+        if (which.some((w) => w.percussionArticulation === -1)) {
+            throw new EditorValidationError("This drum sound is not part of the track.");
+        }
+    } else if (here.tuning.length) {
+        const places = fingering(here, pitches, handBefore(target), besides(bar, target.playbackStart).map(placeOf));
+        if (!places) {
+            throw new EditorValidationError("This part cannot play the copied notes here.");
+        }
+        which = places;
+    } else {
+        which = pitches.map((p) => ({ octave: Math.floor(p / 12), tone: p % 12 }));
+    }
+    return { ...beat, notes: beat.notes.map((note, i) => ({ ...note, ...none, ...which[i] })) };
 }
 
 /** Remove a note and what prolongs it. */
@@ -381,16 +462,25 @@ export function moveNotes(score: Score, notes: Note[], target: number, touched: 
         if (beatsOf(to).every((b) => b.isRest)) {
             copyRhythm(from, to);
         }
-        beatsOf(from).forEach((beat, i) => {
-            const tick = beatsOf(from)
-                .slice(0, i)
-                .reduce((sum, b) => sum + beatTicks(b), 0);
-            for (const note of beat.notes.filter((n) => wanted.has(n))) {
+        const starts = new Map<Beat, number>();
+        beatsOf(from).reduce((at, beat) => {
+            starts.set(beat, at);
+            return at + beatTicks(beat);
+        }, 0);
+        // Grace notes take no time of their own. They come before their beat, which must be there first.
+        const [grace, main] = [true, false].map((is) => [...starts].filter(([beat]) => !beatTicks(beat) === is));
+        for (const [beat, tick] of [...main, ...grace]) {
+            const notes = beat.notes.filter((n) => wanted.has(n));
+            if (!beatTicks(beat)) {
+                moved.push(...copyGrace(to, tick, notes));
+                continue;
+            }
+            for (const note of notes) {
                 if (copyInto(to, tick, note)) {
                     moved.push(note);
                 }
             }
-        });
+        }
         tidy(to);
     }
     for (const note of moved) {
@@ -403,10 +493,10 @@ export function moveNotes(score: Score, notes: Note[], target: number, touched: 
 function copyInto(to: Bar, tick: number, note: Note): boolean {
     const { staff } = to;
     const sound = [note, ...continuations(note)].filter((n) => n.beat.voice.bar === note.beat.voice.bar).map((n) => beatTicks(n.beat));
-    const { chord, index } = locate(to, tick);
+    const { chord, index, exact } = locate(to, tick);
     let how: Plan;
     try {
-        how = plan(staff, chord?.notes ?? [], [pitchOf(note)], handBefore(beatsOf(to)[index]));
+        how = plan(staff, chord?.notes ?? [], [pitchOf(note)], handBefore(beatsOf(to)[index]), besides(to, exact));
     } catch {
         return false;
     }
@@ -420,6 +510,9 @@ function copyInto(to: Bar, tick: number, note: Note): boolean {
     const known = new Set(first.notes);
     apply(first, staff, how);
     const added = first.notes.find((n) => !known.has(n));
+    if (added) {
+        copyPlaying(note, added);
+    }
     if (fits && added) {
         sound.slice(1).forEach((_, i) => {
             beats[index + 1 + i].addNote(copyNote(added, true));
@@ -429,17 +522,39 @@ function copyInto(to: Bar, tick: number, note: Note): boolean {
     return true;
 }
 
+/** Write a grace beat before the one that starts at ``tick``. Returns the notes that were written. */
+function copyGrace(to: Bar, tick: number, notes: Note[]): Note[] {
+    const { index, start } = locate(to, tick);
+    const near = beatsOf(to)[index];
+    if (!notes.length || Math.abs(start - tick) > 1 || near.isRest) {
+        return [];
+    }
+    let how: Plan;
+    try {
+        how = plan(to.staff, [], notes.map(pitchOf), handBefore(near), []);
+    } catch {
+        return [];
+    }
+    const copy = copyBeatAlone(notes[0].beat, near);
+    beatsOf(to).splice(index, 0, copy);
+    apply(copy, to.staff, how);
+    how.pitches.forEach((pitch, i) => copyPlaying(notes.find((n) => pitchOf(n) === pitch)!, copy.notes[i]));
+    return notes;
+}
+
+/** A beat as another one is written, without its notes, for the voice of ``near``. */
+function copyBeatAlone(beat: Beat, near: Beat): Beat {
+    const copy = new alphaTab.model.Beat();
+    copy.voice = near.voice;
+    applyBeatData(copy, { ...serializeBeat(beat), notes: [] });
+    return copy;
+}
+
 /** An empty bar takes the rhythm of the notes that move into it. */
 function copyRhythm(from: Bar, to: Bar): void {
     const [near] = beatsOf(to);
-    const copies = beatsOf(from).map((beat) => {
-        const copy = new alphaTab.model.Beat();
-        copy.duration = beat.duration;
-        copy.dots = beat.dots;
-        copy.tupletNumerator = beat.tupletNumerator;
-        copy.tupletDenominator = beat.tupletDenominator;
-        copy.voice = near.voice;
-        return copy;
-    });
+    const copies = beatsOf(from)
+        .filter(beatTicks)
+        .map((beat) => copyBeatAlone(beat, near));
     beatsOf(to).splice(0, beatsOf(to).length, ...copies);
 }

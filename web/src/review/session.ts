@@ -5,7 +5,7 @@
  */
 import { reactive } from "vue";
 import * as alphaTab from "@coderline/alphatab";
-import type { Candidate, Mark, NewNote, Review, Suggestion, SyncPoint, TechniqueSuggestion } from "../api.ts";
+import type { Candidate, Mark, NewNote, Review, SheetDoubt, Suggestion, SyncPoint, TechniqueSuggestion } from "../api.ts";
 import { stringOf } from "../editor/EditorCursor.ts";
 import { type CommandResult, EditorController } from "../editor/EditorController.ts";
 import { deleteBar, insertBar } from "../editor/mutations/bar.ts";
@@ -13,7 +13,7 @@ import { addTrack, moveTrack, removeTrack, type TrackTemplate } from "../editor/
 import { setNoteEffect } from "../editor/mutations/effects.ts";
 import { beatTicks } from "../editor/normalize.ts";
 import { EditorValidationError } from "../editor/validation.ts";
-import { type Bar, type Beat, beatsOf, continuations, findNote, type Note, pitchOf, type Score, setPitch, staffOf } from "./notes.ts";
+import { type Bar, type Beat, beatsOf, besides, continuations, findNote, type Note, pitchOf, type Score, setPitch, staffOf } from "./notes.ts";
 import { moveNotes, placeNotes, positions, removeNote, retune, rewrite, tidy } from "./place.ts";
 
 export interface SessionState {
@@ -35,7 +35,9 @@ export interface SessionState {
     techniques: TechniqueSuggestion[];
     /** Suggestions turned down, remembered so that later runs do not offer them again. */
     rejected: string[];
-    /** The doubtful note being looked at. */
+    /** Places of the sheet that were not clear, for a tab made from one. */
+    doubts: SheetDoubt[];
+    /** The doubtful note, or the doubt about the sheet, being looked at. */
     selected: string | null;
     /** Bars transcribed again, while the user compares them with the notes before. */
     alternative: Alternative | null;
@@ -65,6 +67,14 @@ export class Session {
     readonly silent = new Set<string>();
     private trackIds: { id: string; kind: string }[];
     private readonly barTimes: number[];
+    /** Made from a sheet, so there is no recording to be in time with. */
+    readonly sheet: boolean;
+    /** For a sheet: the printed bar behind each bar of the tab, null for one that was added. */
+    private printed: (number | null)[];
+    /** For a sheet: when each bar starts, until the next change. */
+    private written: number[] | null = null;
+    /** What was clicked, when it is beside the first voice, which alone can be changed. */
+    private apart: "voice" | "staff" | null = null;
     /** The notes behind the marks, while an edit runs. */
     private links = new Map<string, Note>();
 
@@ -76,6 +86,8 @@ export class Session {
     ) {
         this.trackIds = copy(review.tracks);
         this.barTimes = [...review.barTimes];
+        this.sheet = review.doubts !== undefined;
+        this.printed = [...(review.printed ?? score.masterBars.keys())];
         this.state = reactive<SessionState>({
             revision: 0,
             track: 0,
@@ -92,6 +104,7 @@ export class Session {
             suggestions: copy(review.suggestions ?? []),
             techniques: copy(review.techniques ?? []),
             rejected: copy(review.rejected ?? []),
+            doubts: copy(review.doubts ?? []),
             selected: null,
             alternative: null,
         });
@@ -99,7 +112,7 @@ export class Session {
             requestRender: () => this.hooks.render(this.score),
             onScoreReplaced: (next) => this.hooks.render(next),
             onStateChanged: () => this.refresh(),
-            onEdited: ({ structural }) => this.follow(structural),
+            onEdited: ({ structural, touched }) => this.follow(structural, touched),
             side: { save: () => this.save(), restore: (data) => this.restore(data) },
         });
         this.controller.attach(score, settings, 0);
@@ -121,14 +134,15 @@ export class Session {
                 this.links.set(mark.id, note);
             }
         }
-        const { marks, candidates, suggestions, techniques, rejected } = this.state;
-        return copy({ marks, candidates, suggestions, techniques, rejected, trackIds: this.trackIds });
+        const { marks, candidates, suggestions, techniques, rejected, doubts } = this.state;
+        return copy({ marks, candidates, suggestions, techniques, rejected, doubts, trackIds: this.trackIds, printed: this.printed });
     }
 
     private restore(data: unknown): void {
-        const { marks, candidates, suggestions, techniques, rejected, trackIds } = copy(data as ReturnType<Session["save"]>);
-        Object.assign(this.state, { marks, candidates, suggestions, techniques, rejected });
+        const { trackIds, printed, ...lists } = copy(data as ReturnType<Session["save"]>);
+        Object.assign(this.state, lists);
         this.trackIds = trackIds;
+        this.printed = printed;
     }
 
     private allSilent(): void {
@@ -139,11 +153,15 @@ export class Session {
 
     /**
      * After an edit, marks follow their notes. A note that was changed or removed
-     * by hand is no longer in doubt.
+     * by hand is no longer in doubt, nor is a bar of a sheet.
      */
-    private follow(structural: boolean): void {
+    private follow(structural: boolean, touched: ReadonlySet<Bar>): void {
         if (structural) {
             this.allSilent();
+        } else {
+            for (const bar of touched) {
+                this.settleBar(bar.index, this.trackIds[bar.staff.track.index].id);
+            }
         }
         this.state.marks = this.state.marks.flatMap((mark) => {
             const note = structural ? null : this.links.get(mark.id);
@@ -156,7 +174,13 @@ export class Session {
         });
     }
 
+    /** The user has written this bar, so what the sheet has there is no longer in doubt. */
+    private settleBar(bar: number, track?: string): void {
+        this.state.doubts = this.state.doubts.filter((d) => d.bar !== bar || (track && d.track && d.track !== track));
+    }
+
     private refresh(): void {
+        this.written = null;
         const { score, cursor, canUndo, canRedo, dirty } = this.controller;
         Object.assign(this.state, {
             revision: this.state.revision + 1,
@@ -212,6 +236,19 @@ export class Session {
         return this.run(() => this.controller.transact(fn, { structural: true, skipNormalize: true }));
     }
 
+    /** A change at the cursor. It would hit another note than the one that was clicked, when that one is only read here. */
+    here(change: () => void): void {
+        if (this.apart) {
+            this.state.message = `Nothing was changed. The ${this.apartText()}`;
+        } else {
+            change();
+        }
+    }
+
+    private apartText(): string {
+        return `note you clicked is in the second ${this.apart}, which can only be changed in Guitar Pro.`;
+    }
+
     undo(): void {
         this.state.alternative = null;
         this.travel(() => this.controller.undo());
@@ -223,11 +260,18 @@ export class Session {
     }
 
     private travel(go: () => unknown): void {
+        const before = new Set(this.state.doubts.map((d) => d.id));
         go();
+        this.apart = null;
         this.state.message = "";
         this.allSilent();
-        if (!this.state.marks.some((m) => m.id === this.state.selected)) {
+        if (![...this.state.marks, ...this.state.doubts].some((m) => m.id === this.state.selected)) {
             this.state.selected = null;
+        }
+        // A doubt that is open again is the one to look at. Several come back with the bar they are in.
+        const back = this.state.doubts.filter((d) => !before.has(d.id));
+        if (back.length === 1) {
+            this.showDoubt(back[0]);
         }
     }
 
@@ -256,14 +300,41 @@ export class Session {
         }
     }
 
+    /** What the first voice of the first staff has at the moment of a beat. The others are only read here. */
+    inFirstVoice(beat: Beat): Beat {
+        const { staff, index } = beat.voice.bar;
+        if (!beat.voice.index && !staff.index) {
+            return beat;
+        }
+        const beats = beatsOf(staff.track.staves[0].bars[index]);
+        return beats.findLast((b) => b.playbackStart <= beat.playbackStart + 1) ?? beats[0];
+    }
+
     /** Put the cursor on a beat, and on one of its notes when given. */
     goTo(beat: Beat, note: Note | null = null, string?: number): void {
         const { cursor } = this.controller;
-        cursor.setFromBeat(beat);
+        const { index, staff } = beat.voice.bar;
+        const first = this.inFirstVoice(beat);
+        this.apart = first === beat ? null : staff.index ? "staff" : "voice";
+        note = first === beat ? note : null;
+        cursor.setFromBeat(first);
         cursor.pos.string = note ? stringOf(note) : (string ?? cursor.pos.string);
         cursor.clamp();
-        this.state.selected = (note && this.state.marks.find((m) => this.noteOf(m) === note)?.id) ?? null;
+        this.state.selected = this.sheet ? this.doubtIn(index) : ((note && this.state.marks.find((m) => this.noteOf(m) === note)?.id) ?? null);
         this.refresh();
+    }
+
+    /** A click on the score. The message says so when nothing can change what is there. */
+    pick(beat: Beat, note: Note | null, string?: number): void {
+        this.goTo(beat, note, string);
+        this.state.message = this.apart ? `The ${this.apartText()} It is kept as it is.` : "";
+    }
+
+    /** What the shown part has beside its first voice, in words; empty when that is all. */
+    further(): string {
+        const { staves } = this.score.tracks[this.state.track];
+        const voices = staves.some((s) => s.bars.some((bar) => bar.voices.slice(1).some((v) => v.beats.some((b) => !b.isEmpty))));
+        return [voices ? "a second voice" : "", staves.length > 1 ? "a second staff" : ""].filter(Boolean).join(" and ");
     }
 
     /** The marks of the shown part, in the order they are heard. */
@@ -285,6 +356,10 @@ export class Session {
     /** Step to the next doubtful note from the cursor. */
     step(direction: 1 | -1): void {
         this.state.message = "";
+        if (this.sheet) {
+            this.stepDoubt(direction);
+            return;
+        }
         const marks = this.marksHere();
         if (!marks.length) {
             return;
@@ -297,6 +372,73 @@ export class Session {
             at = (after < 0 ? marks.length : after) - (direction === 1 ? 1 : 0);
         }
         this.select(marks[(at + direction + marks.length) % marks.length]);
+    }
+
+    // --- doubts about a sheet ---
+
+    /** Those of every part, one part after the other, each from its start. */
+    doubtsInOrder(): SheetDoubt[] {
+        const place = (d: SheetDoubt) => [d.track ? this.trackIndex(d.track) : -1, d.bar, d.tick ?? 0];
+        return this.state.doubts
+            .map((doubt) => ({ doubt, at: place(doubt) }))
+            .sort(({ at: a }, { at: b }) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+            .map(({ doubt }) => doubt);
+    }
+
+    /** Those to see in the shown part: its own, and those of no part. */
+    doubtsHere(): SheetDoubt[] {
+        return this.doubtsInOrder().filter((d) => !d.track || d.track === this.trackId);
+    }
+
+    /** The doubt to show in a bar: the one being looked at, or the first there. */
+    private doubtIn(bar: number): string | null {
+        const here = this.doubtsHere().filter((d) => d.bar === bar);
+        return (here.find((d) => d.id === this.state.selected) ?? here[0])?.id ?? null;
+    }
+
+    private stepDoubt(direction: 1 | -1): void {
+        const doubts = this.doubtsInOrder();
+        if (!doubts.length) {
+            return;
+        }
+        let at = doubts.findIndex((d) => d.id === this.state.selected);
+        if (at < 0) {
+            const { track, bar } = this.state;
+            const after = doubts.findIndex((d) => {
+                const index = d.track ? this.trackIndex(d.track) : -1;
+                return index > track || (index === track && d.bar >= bar);
+            });
+            at = (after < 0 ? doubts.length : after) - (direction === 1 ? 1 : 0);
+        }
+        this.showDoubt(doubts[(at + direction + doubts.length) % doubts.length]);
+    }
+
+    showDoubt(doubt: SheetDoubt): void {
+        if (doubt.track) {
+            this.showTrack(this.trackIndex(doubt.track));
+        }
+        const beats = beatsOf(staffOf(this.score, this.state.track).bars[doubt.bar]);
+        this.state.selected = doubt.id;
+        this.goTo(beats.findLast((b) => b.playbackStart <= (doubt.tick ?? 0) + 1) ?? beats[0]);
+    }
+
+    /** The tab is right there: the doubt goes, and the next one is shown, after the last the first that is left. */
+    acceptDoubt(doubt: SheetDoubt): void {
+        const doubts = this.doubtsInOrder();
+        const next = doubts[(doubts.findIndex((d) => d.id === doubt.id) + 1) % doubts.length];
+        this.controller.annotate(() => {
+            this.state.doubts = this.state.doubts.filter((d) => d.id !== doubt.id);
+            this.state.selected = null;
+        });
+        this.state.message = "";
+        if (next && next.id !== doubt.id) {
+            this.showDoubt(next);
+        }
+    }
+
+    /** The bar of the sheet that a bar of the tab was read from; null for one that was added, and for a recording. */
+    printedBar(bar: number): number | null {
+        return this.sheet ? (this.printed[bar] ?? null) : null;
     }
 
     // --- doubtful notes ---
@@ -381,22 +523,30 @@ export class Session {
             .flatMap((bar) => beatsOf(bar).flatMap((beat) => beat.notes.filter((n) => !n.isTieDestination)));
     }
 
+    /** The strings of what is struck together with a note, in every voice. */
+    private takenBeside(note: Note): Set<number> {
+        const { beat } = note;
+        return new Set([...beat.notes.filter((n) => n !== note), ...besides(beat.voice.bar, beat.playbackStart)].map((n) => n.string));
+    }
+
     /** Write the same pitch on the next string where it exists. */
     changePosition(note: Note): void {
         const { staff } = note.beat.voice.bar;
         const places = positions(staff, pitchOf(note)).sort((a, b) => a.string - b.string);
-        const taken = new Set(note.beat.notes.filter((n) => n !== note).map((n) => n.string));
+        const taken = this.takenBeside(note);
         const at = places.findIndex((p) => p.string === note.string);
         const place = [...places.slice(at + 1), ...places.slice(0, Math.max(at, 0))].find((p) => !taken.has(p.string));
         if (!place) {
             this.state.message = "No other free string can play this note here.";
             return;
         }
-        this.edit((touched) => {
-            rewrite(note, place);
-            touched.add(note.beat.voice.bar);
-            this.controller.cursor.pos.string = place.string;
-        });
+        this.here(() =>
+            this.edit((touched) => {
+                rewrite(note, place);
+                touched.add(note.beat.voice.bar);
+                this.controller.cursor.pos.string = place.string;
+            }),
+        );
     }
 
     // --- notes that were left out ---
@@ -456,7 +606,7 @@ export class Session {
                 const { staff } = note.beat.voice.bar;
                 if (staff.tuning.length) {
                     // The same string if it can, otherwise the nearest free one.
-                    const taken = new Set(note.beat.notes.filter((n) => n !== note).map((n) => n.string));
+                    const taken = this.takenBeside(note);
                     const place = positions(staff, pitch)
                         .filter((p) => !taken.has(p.string))
                         .sort((a, b) => Math.abs(a.string - note.string) - Math.abs(b.string - note.string))[0];
@@ -653,12 +803,14 @@ export class Session {
             return;
         }
         const note = { tick: r.beat.playbackStart, length: beatTicks(r.beat), pitch };
-        this.edit((touched) => {
-            const beat = placeNotes(this.score, this.state.track, r.bar.index, [note], touched);
-            this.controller.cursor.pos.beatIndex = beat.voice.beats.indexOf(beat);
-            const added = beat.notes.find((n) => pitchOf(n) === pitch);
-            this.controller.cursor.pos.string = added ? stringOf(added) : 1;
-        });
+        this.here(() =>
+            this.edit((touched) => {
+                const beat = placeNotes(this.score, this.state.track, r.bar.index, [note], touched);
+                this.controller.cursor.pos.beatIndex = beat.voice.beats.indexOf(beat);
+                const added = beat.notes.find((n) => pitchOf(n) === pitch);
+                this.controller.cursor.pos.string = added ? stringOf(added) : 1;
+            }),
+        );
     }
 
     changePitch(note: Note, pitch: number): void {
@@ -667,23 +819,27 @@ export class Session {
             this.state.message = "This note is already there, or out of range.";
             return;
         }
-        this.edit((touched) => {
-            for (const n of [note, ...continuations(note)]) {
-                setPitch(n, staff, pitch);
-                touched.add(n.beat.voice.bar);
-            }
-            this.controller.cursor.pos.string = stringOf(note);
-        });
+        this.here(() =>
+            this.edit((touched) => {
+                for (const n of [note, ...continuations(note)]) {
+                    setPitch(n, staff, pitch);
+                    touched.add(n.beat.voice.bar);
+                }
+                this.controller.cursor.pos.string = stringOf(note);
+            }),
+        );
     }
 
     // --- bars and tracks ---
 
     /** Marks and left-out notes stay with their bars. */
     private shiftBars(from: number, by: 1 | -1): void {
-        const move = <T extends Mark>(list: T[]) =>
+        const move = <T extends { bar: number }>(list: T[]) =>
             list.filter((m) => by === 1 || m.bar !== from).map((m) => (m.bar >= from ? { ...m, bar: m.bar + by } : m));
         this.state.marks = move(this.state.marks);
         this.state.candidates = move(this.state.candidates);
+        this.state.doubts = move(this.state.doubts);
+        this.printed.splice(from, by === 1 ? 0 : 1, ...(by === 1 ? [null] : []));
         // A suggestion compares bars by number, which no longer holds.
         this.state.suggestions = [];
         this.state.techniques = this.state.techniques
@@ -707,6 +863,16 @@ export class Session {
         });
     }
 
+    /** Another time for the bar at the cursor, and for those after it when ``following``. */
+    setTime(beats: number, value: number, following: boolean): boolean {
+        const { bar } = this.state;
+        const done = this.run(() => this.controller.setTimeSignatureAtCursor(beats, value, following));
+        if (done) {
+            this.settleBar(bar);
+        }
+        return done;
+    }
+
     addTrack(template: TrackTemplate, kind: string): void {
         const taken = new Set(this.trackIds.map((t) => t.id));
         let n = 1;
@@ -726,7 +892,9 @@ export class Session {
     /** ``tuning`` is highest string first. The notes keep their pitch. */
     retune(index: number, tuning: number[]): void {
         this.showTrack(index);
+        const { doubts } = this.state;
         this.edit((touched) => retune(this.score, index, tuning, touched));
+        this.state.doubts = doubts; // every bar was written again, but none was looked at
     }
 
     removeTrack(index: number): void {
@@ -738,6 +906,7 @@ export class Session {
             this.state.candidates = this.state.candidates.filter((c) => c.track !== id);
             this.state.suggestions = this.state.suggestions.filter((s) => s.track !== id);
             this.state.techniques = this.state.techniques.filter((t) => t.track !== id);
+            this.state.doubts = this.state.doubts.filter((d) => d.track !== id);
             this.state.selected = null;
         });
     }
@@ -757,14 +926,28 @@ export class Session {
     /**
      * Start of every bar in the recording, and the end of the last. Bar 10 of the
      * tab is always heard at the place of bar 10: inserting a bar moves what is
-     * written after it, not the recording.
+     * written after it, not the recording. A sheet has none: its bars last what
+     * their time and the tempo say, each heard once.
      */
     times(): number[] {
+        if (this.sheet) {
+            return (this.written ??= this.timesAsWritten());
+        }
         const bars = this.score.masterBars.length;
         const times = this.barTimes.slice(0, bars + 1);
         const last = this.barTimes[this.barTimes.length - 1] - this.barTimes[this.barTimes.length - 2];
         while (times.length <= bars) {
             times.push(times[times.length - 1] + last);
+        }
+        return times;
+    }
+
+    private timesAsWritten(): number[] {
+        const times = [0];
+        let { tempo } = this.score;
+        for (const bar of this.score.masterBars) {
+            tempo = bar.tempoAutomations.find((a) => a.ratioPosition === 0)?.value ?? tempo;
+            times.push(times[times.length - 1] + ((bar.calculateDuration() / 960) * 60) / tempo);
         }
         return times;
     }
@@ -801,7 +984,8 @@ export class Session {
                 suggestions: copy(this.state.suggestions),
                 techniques: copy(this.state.techniques),
                 rejected: copy(this.state.rejected),
-                barTimes: [...this.barTimes],
+                ...(this.sheet ? { doubts: copy(this.state.doubts), printed: [...this.printed] } : {}),
+                barTimes: this.sheet ? this.times() : [...this.barTimes],
                 tracks: copy(this.trackIds),
                 passes: this.review.passes,
             },

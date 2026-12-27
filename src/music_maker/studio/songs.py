@@ -11,11 +11,14 @@ import numpy as np
 import soundfile as sf
 
 from .. import settings, song
-from ..project import Project
+from ..project import SOUND, Project
 from ..stages.parts import apply_operations
 from ..stems import STEMS
 from ..storage import folder_size, read_json
 from .queue import Job, Queue, Turn, way_of
+from .review import still_open, with_surroundings
+
+UNREAD = 200  # points from the top of a page: a title and the first staff
 
 
 def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None) -> dict:
@@ -39,15 +42,23 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         until = until[until.index(running) :]
     report = project.stage_dir("arrange") / "report.json"
     counts = read_json(report) if ready else {}
+    doubtful = counts.get("doubtful")
+    if ready and not project.has_sound:
+        # Its doubts are settled in the versions that are saved.
+        found = still_open(project)
+        doubtful = doubtful if found is None else found
     # The same time as ``endsAt``; for a song that is not in the queue, what a run would take.
-    way = way_of(chosen, job.device if job else None)
-    left = turn.ends - turn.starts if turn else queue.times.left(way, info["duration"], until)
+    way = way_of(chosen, job.device if job else None, not project.has_sound, project.pictures)
+    left = turn.ends - turn.starts if turn else queue.times.left(way, project.length, until)
     before = turn.before[-1].project if turn and turn.before else None
     return {
         "id": project.name,
         "title": info["title"],
         "url": info.get("url"),  # only for a song added from a link
-        "duration": info["duration"],
+        "source": info.get("source", SOUND),
+        "pages": info.get("pages"),  # only for a sheet
+        "pictures": len(info.get("pictures", ())),  # so many of these pages are read from their pixels
+        "duration": project.duration,  # None for a sheet until its bars are read
         "size": folder_size(project.root),
         "mode": chosen.mode,
         "model": chosen.models,
@@ -57,7 +68,7 @@ def summary(project: Project, queue: Queue, turns: dict[Job, Turn] | None = None
         "waiting": waiting,
         "confirmed": sorted(s.stage.checkpoint for s in steps if s.confirmed),
         "notes": counts.get("notes"),
-        "doubtful": counts.get("doubtful"),
+        "doubtful": doubtful,
         "job": job.as_json() if job else None,
         # Only its owner may know the name of a song.
         "after": before.info["title"] if before and before.root.parent == project.root.parent else None,
@@ -77,6 +88,15 @@ def run_progress(job: Job | None, left: float) -> float | None:
         return None
     spent = job.spent()
     return round(spent / (spent + left), 4) if spent + left > 0 else 0.0
+
+
+def first_line(project: Project) -> tuple[int, float, float]:
+    """The page, top and bottom of the first line of a sheet: of the top of its first page until they are known."""
+    try:
+        first = with_surroundings(read_json(project.stage_dir("staves") / "staves.json"))[0]
+    except (FileNotFoundError, IndexError):
+        return 1, 0, UNREAD
+    return first["page"], first["top"], first["bottom"]
 
 
 def stems(project: Project) -> list[dict]:
